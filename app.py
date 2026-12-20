@@ -1066,6 +1066,10 @@ class Handler(BaseHTTPRequestHandler):
                          else {"ok": False, "erro": "Envie a lista de regras."}) if acao == "regras"
                    else orcamento.ler_extrato(str(body.get("arquivo") or "")) if acao == "extrato"
                    else orcamento.importar(body.get("linhas") or []) if acao == "importar"
+                   else orcamento.lancar_parcelado(str(body.get("data") or ""), body.get("valor"), body.get("parcelas"), body.get("categoria_id"),
+                                                   str(body.get("descricao") or "")) if acao == "parcelado"
+                   else orcamento.salvar_assinatura(body) if acao == "assinatura"
+                   else orcamento.cancelar_assinatura(body.get("id") if str(body.get("id") or "").isdigit() else 0) if acao == "cancelar-assinatura"
                    else {"ok": False, "erro": "Ação desconhecida."})
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
@@ -1472,6 +1476,11 @@ class Handler(BaseHTTPRequestHandler):
             if mid.isdigit():
                 import lancamentos
                 return self._send_json(lancamentos.apagar(int(mid)))
+        if p.startswith("/api/orcamento/parcelas/"):
+            oid = p.split("/")[-1]
+            if oid.isdigit():
+                import orcamento
+                return self._send_json(orcamento.apagar_parcelas(int(oid)))
         if p.startswith("/api/orcamento/despesa/") or p.startswith("/api/orcamento/renda-extra/"):
             oid = p.split("/")[-1]
             if oid.isdigit():

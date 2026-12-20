@@ -3973,3 +3973,15 @@ html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #ta
 .orc-imp-valor.pos { color: var(--up); }
 .orc-imp.off .orc-imp-desc, .orc-imp.off .orc-imp-valor { opacity: .5; }
 .orc-imp.ja { opacity: .5; }
+/* orçamento: parcelas e assinaturas */
+.orc-parc-conta { grid-column: 1 / -1; margin: -8px 0 0; font-size: 12px; color: var(--text-2); }
+.orc-parc-conta:empty { display: none; }
+.orc-apagar-parc { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
+.orc-selo { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); font-size: 11px; color: var(--text-2); }
+.orc-ass-lista { list-style: none; margin: 16px 0 0; padding: 0; }
+.orc-ass-lista li { display: grid; grid-template-columns: minmax(140px, 1.5fr) minmax(110px, auto) minmax(140px, 1fr) auto; align-items: center; gap: 16px; min-height: 56px; }
+.orc-ass-lista li + li { box-shadow: 0 -1px 0 var(--surface-2); }
+.orc-ass-lista li.off { opacity: .5; }
+.orc-ass-acoes { display: flex; gap: 12px; justify-content: flex-end; }
+.orc-aviso-ass { margin: 8px 0 0; font-size: 13px; color: var(--amber); }
+@media (max-width: 767px) { .orc-ass-lista li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 12px 0; } .orc-ass-lista .orc-cat-saldo { grid-column: 1; } }

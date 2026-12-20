@@ -33,6 +33,11 @@ def _tabelas(conn, semente: bool = True) -> None:
         CREATE TABLE IF NOT EXISTS orc_regras (id INTEGER PRIMARY KEY AUTOINCREMENT, contem TEXT NOT NULL, categoria_id INTEGER NOT NULL,
             ordem INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS orc_importados (hash TEXT PRIMARY KEY, tipo TEXT NOT NULL, item_id INTEGER NOT NULL, criado_em TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS orc_parcelas (despesa_id INTEGER PRIMARY KEY, grupo TEXT NOT NULL, numero INTEGER NOT NULL, total INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS orc_assinaturas (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, valor REAL NOT NULL,
+            categoria_id INTEGER NOT NULL, frequencia TEXT NOT NULL, dia INTEGER NOT NULL, inicio TEXT NOT NULL, fim TEXT, criado_em TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS orc_assinatura_lanc (assinatura_id INTEGER NOT NULL, mes TEXT NOT NULL, despesa_id INTEGER,
+            PRIMARY KEY (assinatura_id, mes));
     """)
     if not semente:
         return
@@ -62,6 +67,18 @@ def _dia(d: str) -> str | None:
         return None
 
 
+def _inteiro(v) -> int:
+    """Inteiro digitado: "6" ou 6 vale; 2.9, "2,9", vazio e verdadeiro/falso não."""
+    if isinstance(v, bool):
+        raise ValueError
+    if isinstance(v, int):
+        return v
+    t = str(v if v is not None else "").strip()
+    if not re.fullmatch(r"\d+", t):
+        raise ValueError
+    return int(t)
+
+
 def _valor(v) -> float:
     from dividendos import numero_digitado
     return round(numero_digitado(v), 2)
@@ -73,7 +90,9 @@ def _garantir_mes(conn, mes: str) -> None:
     if conn.execute("SELECT 1 FROM orc_meses WHERE mes = ?", (mes,)).fetchone():
         return
     ant = conn.execute("SELECT mes, renda_base FROM orc_meses WHERE mes < ? ORDER BY mes DESC LIMIT 1", (mes,)).fetchone()
-    conn.execute("INSERT INTO orc_meses (mes, renda_base) VALUES (?, ?)", (mes, float(ant["renda_base"]) if ant else 0.0))
+    # OR IGNORE: duas telas abrindo o mesmo mês ao mesmo tempo; só quem criou o mês copia a divisão
+    if not conn.execute("INSERT OR IGNORE INTO orc_meses (mes, renda_base) VALUES (?, ?)", (mes, float(ant["renda_base"]) if ant else 0.0)).rowcount:
+        return
     if ant:
         # copia a divisão do mês anterior como ela era: categoria arquivada depois continua valendo nos meses de antes
         conn.execute("INSERT INTO orc_alocacao (mes, categoria_id, pct) SELECT ?, categoria_id, pct FROM orc_alocacao WHERE mes = ?", (mes, ant["mes"]))
@@ -88,15 +107,20 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
     with conectar(db_path) as conn:
         _tabelas(conn)
         _garantir_mes(conn, mm)
+        pendentes = _cobrar_assinaturas(conn, mm)
         base = float(conn.execute("SELECT renda_base FROM orc_meses WHERE mes = ?", (mm,)).fetchone()[0])
         rendas = [dict(r) for r in conn.execute("SELECT id, data, descricao, valor FROM orc_rendas WHERE mes = ? ORDER BY data, id", (mm,))]
         cats = [dict(r) for r in conn.execute(
             "SELECT c.id, c.nome, a.pct, COALESCE((SELECT SUM(valor) FROM orc_despesas d WHERE d.mes = ? AND d.categoria_id = c.id), 0) AS gasto "
             "FROM orc_alocacao a JOIN orc_categorias c ON c.id = a.categoria_id WHERE a.mes = ? ORDER BY c.ordem, c.id", (mm, mm))]
         despesas = [dict(r) for r in conn.execute(
-            "SELECT d.id, d.data, d.valor, d.descricao, d.categoria_id, c.nome AS categoria FROM orc_despesas d "
-            "LEFT JOIN orc_categorias c ON c.id = d.categoria_id WHERE d.mes = ? ORDER BY d.data DESC, d.id DESC", (mm,))]
+            "SELECT d.id, d.data, d.valor, d.descricao, d.categoria_id, c.nome AS categoria, p.numero AS parcela, p.total AS parcelas, "
+            "(SELECT COUNT(*) FROM orc_parcelas q WHERE q.grupo = p.grupo AND q.numero > p.numero) AS proximas, "
+            "(SELECT assinatura_id FROM orc_assinatura_lanc l WHERE l.despesa_id = d.id) AS assinatura_id FROM orc_despesas d "
+            "LEFT JOIN orc_categorias c ON c.id = d.categoria_id LEFT JOIN orc_parcelas p ON p.despesa_id = d.id "
+            "WHERE d.mes = ? ORDER BY d.data DESC, d.id DESC", (mm,))]
         regras = _regras(conn)
+        assinaturas = _assinaturas(conn, mm)
     renda = round(base + sum(r["valor"] for r in rendas), 2)
     for c in cats:
         c["limite"] = round(renda * c["pct"] / 100, 2)
@@ -104,7 +128,181 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
         c["saldo"] = round(c["limite"] - c["gasto"], 2)
     gasto = round(sum(d["valor"] for d in despesas), 2)
     return {"ok": True, "mes": mm, "renda_base": base, "rendas": rendas, "renda": renda, "gasto": gasto, "sobra": round(renda - gasto, 2),
-            "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas, "regras": regras}
+            "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas, "regras": regras,
+            "assinaturas": assinaturas, "recorrente_mes": round(sum(a["por_mes"] for a in assinaturas if a["ativa"]), 2),
+            "assinaturas_sem_categoria": pendentes}
+
+
+# ------------------------------------------------------------------ compras parceladas
+def _dia_no_mes(mes: str, dia: int) -> str:
+    import calendar
+    a, m = int(mes[:4]), int(mes[5:7])
+    return f"{mes}-{min(dia, calendar.monthrange(a, m)[1]):02d}"
+
+
+def _soma_meses(mes: str, n: int) -> str:
+    a, m = divmod(int(mes[:4]) * 12 + int(mes[5:7]) - 1 + n, 12)
+    return f"{a:04d}-{m + 1:02d}"
+
+
+def lancar_parcelado(data: str, valor_total, parcelas, categoria_id, descricao: str, db_path: str | None = None) -> dict:
+    """Uma compra em N vezes vira N despesas, uma por mês a partir da data, com "(1/N)" na descrição. O total é
+    dividido em parcelas iguais; os centavos que sobram ficam na primeira."""
+    import uuid
+    d, t = _dia(data), (descricao or "").strip()[:100]
+    try:
+        v, cid, n = _valor(valor_total), int(categoria_id), _inteiro(parcelas)
+    except (ValueError, TypeError):
+        return {"ok": False, "erro": "Informe o valor total, a categoria e o número de parcelas."}
+    if not d or not t or v <= 0:
+        return {"ok": False, "erro": "Informe data, descrição e um valor maior que zero."}
+    if not 2 <= n <= 72:
+        return {"ok": False, "erro": "O parcelamento vai de 2 a 72 vezes."}
+    centavos = round(v * 100)
+    if centavos < n:
+        return {"ok": False, "erro": "O valor é pequeno demais para dividir nessas parcelas."}
+    cada = centavos // n
+    valores = [(cada + centavos - cada * n) / 100] + [cada / 100] * (n - 1)
+    grupo, ids = uuid.uuid4().hex[:16], []
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            for i, val in enumerate(valores):
+                mes = _soma_meses(d[:7], i)
+                _garantir_mes(conn, mes)
+                if not conn.execute("SELECT 1 FROM orc_alocacao WHERE mes = ? AND categoria_id = ?", (mes, cid)).fetchone():
+                    raise _Recusa(f"A categoria não faz parte do orçamento de {mes[5:7]}/{mes[:4]}, mês da parcela {i + 1}. Nada foi lançado.")
+                did = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                                   (mes, _dia_no_mes(mes, int(d[8:10])), cid, val, f"{t} ({i + 1}/{n})", agora_iso())).lastrowid
+                conn.execute("INSERT INTO orc_parcelas (despesa_id, grupo, numero, total) VALUES (?, ?, ?, ?)", (did, grupo, i + 1, n))
+                ids.append(did)
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
+    return {"ok": True, "ids": ids, "mes": d[:7], "parcelas": n, "valor_parcela": valores[-1]}
+
+
+def apagar_parcelas(despesa_id: int, db_path: str | None = None) -> dict:
+    """Apaga a parcela e as próximas da mesma compra (as anteriores, já pagas, ficam)."""
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        p = conn.execute("SELECT grupo, numero FROM orc_parcelas WHERE despesa_id = ?", (int(despesa_id),)).fetchone()
+        if not p:
+            return {"ok": False, "erro": "Essa despesa não é parcela de uma compra."}
+        ids = [r[0] for r in conn.execute("SELECT despesa_id FROM orc_parcelas WHERE grupo = ? AND numero >= ?", (p["grupo"], p["numero"]))]
+        conn.executemany("DELETE FROM orc_despesas WHERE id = ?", [(i,) for i in ids])
+        conn.executemany("DELETE FROM orc_parcelas WHERE despesa_id = ?", [(i,) for i in ids])
+    return {"ok": True, "apagadas": len(ids)}
+
+
+# ------------------------------------------------------------------ assinaturas recorrentes
+PASSO = {"mensal": 1, "trimestral": 3, "anual": 12}
+
+
+def _cobra_em(a, mes: str) -> bool:
+    """A assinatura cobra nesse mês: depois do início, até o mês do cancelamento, no passo da frequência."""
+    if mes < a["inicio"] or (a["fim"] and mes > a["fim"]):
+        return False
+    meses = (int(mes[:4]) * 12 + int(mes[5:7])) - (int(a["inicio"][:4]) * 12 + int(a["inicio"][5:7]))
+    return meses % PASSO.get(a["frequencia"], 1) == 0
+
+
+def _cobrar_assinaturas(conn, mes: str) -> list[str]:
+    """Lança a cobrança das assinaturas no mês aberto, só até o mês atual (mês futuro não tem despesa antes da hora).
+    Cobrança já lançada (ou apagada pela pessoa) não volta. Devolve as que não entraram porque a categoria não faz
+    parte do orçamento desse mês."""
+    if mes > date.today().isoformat()[:7]:
+        return []
+    return [a["nome"] for a in conn.execute("SELECT * FROM orc_assinaturas WHERE inicio <= ? AND (fim IS NULL OR fim >= ?)", (mes, mes)).fetchall()
+            if _cobrar_uma(conn, a, mes) is False]
+
+
+def _cobrar_uma(conn, a, mes: str) -> bool | None:
+    """Lança a cobrança de uma assinatura num mês. None: não cobra nesse mês ou já foi lançada; False: a categoria não
+    faz parte do orçamento do mês (não marca, para entrar quando a categoria voltar); True: lançou."""
+    if not _cobra_em(a, mes) or conn.execute("SELECT 1 FROM orc_assinatura_lanc WHERE assinatura_id = ? AND mes = ?", (a["id"], mes)).fetchone():
+        return None
+    if not conn.execute("SELECT 1 FROM orc_alocacao WHERE mes = ? AND categoria_id = ?", (mes, a["categoria_id"])).fetchone():
+        return False
+    # reserva a competência antes de lançar: duas aberturas do mesmo mês ao mesmo tempo não cobram duas vezes
+    if not conn.execute("INSERT OR IGNORE INTO orc_assinatura_lanc (assinatura_id, mes) VALUES (?, ?)", (a["id"], mes)).rowcount:
+        return None
+    did = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                       (mes, _dia_no_mes(mes, a["dia"]), a["categoria_id"], a["valor"], a["nome"], agora_iso())).lastrowid
+    conn.execute("UPDATE orc_assinatura_lanc SET despesa_id = ? WHERE assinatura_id = ? AND mes = ?", (did, a["id"], mes))
+    return True
+
+
+def _cobrar_passado(conn, a) -> None:
+    """Lança, com as condições de hoje, todas as cobranças devidas até o mês atual. Roda antes de editar: assim a edição
+    só vale daqui para a frente, mesmo nos meses que a pessoa ainda não tinha aberto."""
+    atual = date.today().isoformat()[:7]
+    m = a["inicio"]
+    while m <= atual and (not a["fim"] or m <= a["fim"]):
+        _garantir_mes(conn, m)
+        _cobrar_uma(conn, a, m)
+        m = _soma_meses(m, PASSO.get(a["frequencia"], 1))
+
+
+def _assinaturas(conn, mes: str) -> list[dict]:
+    out = []
+    for a in conn.execute("SELECT s.*, c.nome AS categoria FROM orc_assinaturas s LEFT JOIN orc_categorias c ON c.id = s.categoria_id "
+                          "ORDER BY s.fim IS NOT NULL, s.nome").fetchall():
+        x = dict(a)
+        x["ativa"] = x["inicio"] <= mes and (not x["fim"] or x["fim"] >= mes)
+        x["por_mes"] = round(x["valor"] / PASSO.get(x["frequencia"], 1), 2)
+        ja = {r[0] for r in conn.execute("SELECT mes FROM orc_assinatura_lanc WHERE assinatura_id = ?", (x["id"],))}
+        x["proxima"] = None
+        if not x["fim"] or x["fim"] >= mes:   # anda pela frequência a partir do início até a primeira competência livre
+            passo, m = PASSO.get(x["frequencia"], 1), x["inicio"]
+            while (m < mes or m in ja) and (not x["fim"] or m <= x["fim"]):
+                m = _soma_meses(m, passo)
+            x["proxima"] = m if not x["fim"] or m <= x["fim"] else None
+        out.append(x)
+    return out
+
+
+def salvar_assinatura(dados: dict, db_path: str | None = None) -> dict:
+    """Cria ou edita. Editar muda as próximas cobranças; as já lançadas ficam como foram."""
+    nome = str(dados.get("nome") or "").strip()[:80]
+    freq = str(dados.get("frequencia") or "mensal")
+    inicio = _mes(str(dados.get("inicio") or ""))
+    try:
+        v, cid = _valor(dados.get("valor")), int(dados.get("categoria_id"))
+        dia = _inteiro(dados.get("dia")) if dados.get("dia") not in (None, "") else 1
+    except (ValueError, TypeError):
+        return {"ok": False, "erro": "Informe o valor, a categoria e o dia da cobrança."}
+    if not nome or v <= 0 or freq not in PASSO or not inicio or not 1 <= dia <= 31:
+        return {"ok": False, "erro": "Informe nome, valor maior que zero, frequência, mês de início e um dia de 1 a 31."}
+    aid = dados.get("id")
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        if not conn.execute("SELECT 1 FROM orc_categorias WHERE id = ? AND arquivada = 0", (cid,)).fetchone():
+            return {"ok": False, "erro": "Escolha uma categoria do orçamento."}
+        if str(aid or "").isdigit():
+            antiga = conn.execute("SELECT * FROM orc_assinaturas WHERE id = ?", (int(aid),)).fetchone()
+            if not antiga:
+                return {"ok": False, "erro": "Essa assinatura não existe mais."}
+            _cobrar_passado(conn, antiga)   # o que já venceu fica com as condições antigas
+            atual = date.today().isoformat()[:7]
+            ja_cobrou = antiga["inicio"] <= atual or conn.execute("SELECT 1 FROM orc_assinatura_lanc WHERE assinatura_id = ?", (int(aid),)).fetchone()
+            if ja_cobrou and (freq != antiga["frequencia"] or inicio != antiga["inicio"]):
+                # mudar o ritmo de uma assinatura que já cobra recomeça no mês que vem: não cria cobrança em mês que já passou
+                inicio = max(inicio, _soma_meses(atual, 1))
+            conn.execute("UPDATE orc_assinaturas SET nome = ?, valor = ?, categoria_id = ?, frequencia = ?, dia = ?, inicio = ? WHERE id = ?",
+                         (nome, v, cid, freq, dia, inicio, int(aid)))
+            aid = int(aid)
+        else:
+            aid = conn.execute("INSERT INTO orc_assinaturas (nome, valor, categoria_id, frequencia, dia, inicio, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               (nome, v, cid, freq, dia, inicio, agora_iso())).lastrowid
+    return {"ok": True, "id": aid}
+
+
+def cancelar_assinatura(assinatura_id: int, db_path: str | None = None) -> dict:
+    """Cancela a partir do mês que vem: a cobrança deste mês, se houver, fica."""
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        n = conn.execute("UPDATE orc_assinaturas SET fim = ? WHERE id = ? AND fim IS NULL", (date.today().isoformat()[:7], int(assinatura_id))).rowcount
+    return {"ok": True} if n else {"ok": False, "erro": "Essa assinatura já estava cancelada ou não existe."}
 
 
 # ------------------------------------------------------------------ regras de categoria e importação do extrato
@@ -276,6 +474,8 @@ def apagar(tabela: str, item_id: int, db_path: str | None = None) -> dict:
         n = conn.execute(f"DELETE FROM {t} WHERE id = ?", (int(item_id),)).rowcount
         # linha que veio do extrato: apagar libera a marca, e importar o extrato de novo a traz de volta (para corrigir a categoria)
         conn.execute("DELETE FROM orc_importados WHERE tipo = ? AND item_id = ?", (tabela, int(item_id)))
+        if tabela == "despesa":   # a cobrança de assinatura apagada não volta: o registro em orc_assinatura_lanc fica
+            conn.execute("DELETE FROM orc_parcelas WHERE despesa_id = ?", (int(item_id),))
     return {"ok": bool(n)} if n else {"ok": False, "erro": "Não encontrei esse lançamento."}
 
 

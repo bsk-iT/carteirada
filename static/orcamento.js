@@ -4,6 +4,7 @@
   const e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const brl = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const pct = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "%";
+  const num = (v) => { const t = String(v ?? "").trim().replace(/^R\$\s?/, ""); return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "") : t) || 0; };
   const dataBR = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
   const hojeISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -55,21 +56,64 @@
             <div class="orc-cat-saldo num"><b>${c.saldo < -0.004 ? "passou " + brl(-c.saldo) : brl(c.saldo)}</b><small>${c.saldo < -0.004 ? "acima do limite" : "disponível"}</small></div>
           </li>`; }).join("")}</ul>
       </div>
+      ${assinaturasHtml()}
       <div class="card">
         <div class="card-head-row"><div><h3>Despesas de ${MESES[+D.mes.slice(5, 7) - 1]}</h3></div></div>
         ${D.despesas.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="num">Valor</th><th></th></tr></thead>
-          <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}</td><td>${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
-            <td class="num"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar</button></td></tr>`).join("")}</tbody></table></div>`
+          <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}${x.assinatura_id ? ` <span class="orc-selo">assinatura</span>` : ""}</td><td>${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
+            <td class="num">${x.proximas ? `<span class="orc-apagar-parc"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">só esta</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="parcelas/${x.id}">esta e as ${x.proximas} próximas</button></span>`
+              : `<button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar</button>`}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted orc-vazio">Nenhuma despesa lançada neste mês. Use <b>Lançar despesa</b>; ela entra na categoria e o disponível se ajusta.</p>`}
       </div>`;
+  }
+
+  const FREQ = { mensal: "por mês", trimestral: "a cada 3 meses", anual: "por ano" };
+  function assinaturasHtml() {
+    const as = D.assinaturas || [], sem = D.assinaturas_sem_categoria || [];
+    return `<div class="card orc-ass">
+      <div class="card-head-row"><div><h3>Assinaturas</h3>
+        <p class="muted">${as.some((a) => a.ativa) ? `${brl(D.recorrente_mes)} por mês em cobranças recorrentes. Cada cobrança vira despesa sozinha no mês dela.` : "Streaming, academia, seguro: cadastre uma vez e a cobrança vira despesa todo mês sozinha."}</p>
+        ${sem.length ? `<p class="orc-aviso-ass">${e(sem.join(", "))}: a categoria não faz parte deste mês, e a cobrança não entrou. Edite a assinatura e escolha outra categoria.</p>` : ""}</div>
+        <div class="card-acoes"><button type="button" class="pill-btn" data-orc-ass="nova">Nova assinatura</button></div></div>
+      ${as.length ? `<ul class="orc-ass-lista">${as.map((a) => `<li class="${a.fim ? "off" : ""}">
+          <div class="orc-cat-nome"><b>${e(a.nome)}</b><small>${e(a.categoria || "—")} · dia ${a.dia}</small></div>
+          <div class="orc-cat-num num"><b>${brl(a.valor)}</b><small>${FREQ[a.frequencia] || ""}</small></div>
+          <div class="orc-cat-saldo"><small>${a.fim ? "cancelada · última cobrança em " + nomeMes(a.fim) : a.proxima ? "próxima em " + nomeMes(a.proxima) : ""}</small></div>
+          <div class="orc-ass-acoes">${a.fim ? "" : `<button type="button" class="link-btn" data-orc-ass="${a.id}">editar</button><button type="button" class="link-btn mov-apagar" data-orc-cancelar="${a.id}">cancelar</button>`}</div>
+        </li>`).join("")}</ul>` : ""}
+    </div>`;
+  }
+
+  function abrirAssinatura(a) {
+    const opcoes = D.categorias.map((c) => `<option value="${c.id}" ${a && a.categoria_id === c.id ? "selected" : ""}>${e(c.nome)}</option>`).join("");
+    window.abrirGaveta({
+      titulo: a ? a.nome : "Nova assinatura",
+      ajuda: "A cobrança vira despesa no mês dela, a partir do início, até o mês atual. Mudar valor ou categoria vale para as próximas cobranças; as que já venceram ficam como foram. Mudar a frequência ou o início de uma assinatura que já cobra recomeça no mês que vem.",
+      campos: `<input type="hidden" name="id" value="${a ? a.id : ""}">
+        <label class="fld fld-wide"><span>Nome</span><input name="nome" value="${e(a?.nome || "")}" maxlength="80" placeholder="Streaming" required></label>
+        <label class="fld"><span>Valor, em R$</span><input name="valor" inputmode="decimal" value="${a ? String(a.valor).replace(".", ",") : ""}" placeholder="39,90" required></label>
+        <label class="fld"><span>Frequência</span><select name="frequencia">${Object.entries({ mensal: "Mensal", trimestral: "Trimestral", anual: "Anual" }).map(([v, t]) => `<option value="${v}" ${(a?.frequencia || "mensal") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="fld"><span>Dia da cobrança</span><input name="dia" type="number" min="1" max="31" value="${a?.dia || 10}" required></label>
+        <label class="fld"><span>Primeira cobrança</span><input name="inicio" type="month" value="${a?.inicio || MES}" placeholder="AAAA-MM" pattern="\\d{4}-\\d{2}" required></label>
+        <label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${opcoes}</select></label>`,
+      enviar: a ? "Salvar assinatura" : "Criar assinatura",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/assinatura", v);
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.(a ? "Assinatura salva." : "Assinatura criada. As cobranças até este mês já entraram como despesa.", "ok");
+        carregar();
+      },
+    });
   }
 
   function abrirDespesa() {
     const hoje = hojeISO(), dia = MES === hoje.slice(0, 7) ? hoje : MES + "-01";
     window.abrirGaveta({
-      titulo: "Lançar despesa", ajuda: "O valor sai da fatia da categoria no mês da data.",
-      campos: `<label class="fld"><span>Valor, em R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="120,00" required></label>
+      titulo: "Lançar despesa", ajuda: "O valor sai da fatia da categoria no mês da data. Compra parcelada: informe o total e o número de parcelas; cada mês recebe a sua.",
+      campos: `<label class="fld"><span data-orc-rot-valor>Valor, em R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="120,00" required></label>
         <label class="fld"><span>Data</span><input name="data" type="date" value="${dia}" required></label>
+        <label class="fld"><span>Parcelas</span><input name="parcelas" type="number" min="1" max="72" value="1" inputmode="numeric"></label>
+        <p class="orc-parc-conta" id="orc-parc-conta" aria-live="polite"></p>
         <label class="fld fld-wide"><span>Descrição</span><input name="descricao" autocomplete="off" placeholder="Mercado" maxlength="120" required></label>
         <label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${D.categorias.map((c) => `<option value="${c.id}">${e(c.nome)}</option>`).join("")}</select></label>`,
       enviar: "Lançar despesa",
@@ -81,11 +125,18 @@
           const cid = mexeu ? null : regraPara(form.descricao.value);
           if (cid && D.categorias.some((c) => c.id === cid)) form.categoria_id.value = String(cid);
         });
+        const conta = () => {
+          const n = Math.trunc(Number(form.parcelas.value) || 1), v = num(form.valor.value);
+          dlg.querySelector("[data-orc-rot-valor]").textContent = n > 1 ? "Valor total da compra, em R$" : "Valor, em R$";
+          dlg.querySelector("#orc-parc-conta").textContent = n > 1 && v > 0 ? `${n} parcelas de cerca de ${brl(v / n)}, uma por mês a partir da data.` : "";
+        };
+        form.addEventListener("input", conta);
       },
       aoEnviar: async (v, dlg) => {
-        const r = await manda("/api/orcamento/despesa", v);
+        const n = Math.trunc(Number(v.parcelas) || 1);
+        const r = await manda(n > 1 ? "/api/orcamento/parcelado" : "/api/orcamento/despesa", v);
         if (!r.ok) { dlg.erro(r.erro || "Não deu para lançar."); return false; }
-        window.toast?.("Despesa lançada.", "ok");
+        window.toast?.(n > 1 ? `Compra lançada em ${r.parcelas} parcelas.` : "Despesa lançada.", "ok");
         MES = r.mes; carregar();
       },
     });
@@ -252,11 +303,20 @@
     if (m) { MES = somaMes(MES, +m.dataset.orcMes); return carregar(); }
     const a = ev.target.closest("[data-orc]");
     if (a) return a.dataset.orc === "despesa" ? abrirDespesa() : a.dataset.orc === "renda" ? abrirRenda() : a.dataset.orc === "regras" ? abrirRegras() : abrirCategorias();
+    const as = ev.target.closest("[data-orc-ass]");
+    if (as) return abrirAssinatura(as.dataset.orcAss === "nova" ? null : D.assinaturas.find((x) => String(x.id) === as.dataset.orcAss));
+    const ca = ev.target.closest("[data-orc-cancelar]");
+    if (ca) {
+      if (!ca.dataset.confirma) { ca.dataset.confirma = "1"; ca.textContent = "cancelar mesmo?"; ca.classList.add("perigo"); return; }
+      const r = await manda("/api/orcamento/cancelar-assinatura", { id: ca.dataset.orcCancelar });
+      window.toast?.(r.ok ? "Assinatura cancelada: a cobrança deste mês, se já entrou, fica." : (r.erro || "Não deu para cancelar."), r.ok ? "ok" : "erro");
+      return carregar();
+    }
     const ap = ev.target.closest("[data-orc-apagar]");
     if (ap) {
       if (!ap.dataset.confirma) { ap.dataset.confirma = "1"; ap.textContent = "apagar mesmo?"; ap.classList.add("perigo"); return; }
       const r = await manda("/api/orcamento/" + ap.dataset.orcApagar, null, "DELETE");
-      window.toast?.(r.ok ? "Despesa apagada." : (r.erro || "Não deu para apagar."), r.ok ? "ok" : "erro");
+      window.toast?.(r.ok ? (r.apagadas ? `${r.apagadas} parcelas apagadas.` : "Despesa apagada.") : (r.erro || "Não deu para apagar."), r.ok ? "ok" : "erro");
       carregar();
     }
   });

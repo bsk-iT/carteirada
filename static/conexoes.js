@@ -12,8 +12,9 @@
     bolsa: svg('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.700 3.100 3 7 3s7-1.300 7-3V6"/><path d="M5 12v6c0 1.700 3.100 3 7 3s7-1.300 7-3v-6"/>'),
     guia: svg('<circle cx="12" cy="12" r="9"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/>'),
     termos: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 16h5"/>'),
+    dados: svg('<path d="M12 3v12"/><path d="M7.500 10.500L12 15l4.500-4.500"/><path d="M4 17v3h16v-3"/>'),
   };
-  let P = [], C = {}, BOLSA = {}, testeIA = null;
+  let P = [], C = {}, BOLSA = {}, testeIA = null, restaurar = null;
 
   const provedor = (id) => P.find((x) => x.id === id) || null;
   const inteiro = (n) => Number(n || 0).toLocaleString("pt-BR");
@@ -58,6 +59,11 @@
         <div class="card av-canal"><div class="av-canal-topo"><span class="av-marca">${IC.bolsa}</span><div><h3>Memória da bolsa</h3><p class="av-estado ${bolsaEstado[0]}"><i></i>${e(bolsaEstado[1])}</p></div></div>
           <p class="av-oque">A história inteira dos pregões da B3 fica guardada neste computador. É ela que deixa as telas rápidas e funcionando sem internet.</p>
           <div class="av-canal-acoes"><button type="button" class="pill-btn" data-cx="bolsa">Ver o andamento</button></div></div>
+        <div class="card av-canal"><div class="av-canal-topo"><span class="av-marca">${IC.dados}</span><div><h3>Backup da carteira</h3><p class="av-estado on"><i></i>Cópia num arquivo só</p></div></div>
+          <p class="av-oque">Baixa a carteira inteira: lançamentos, proventos, metas e ajustes. Guarde em lugar seguro: o arquivo leva tudo, inclusive a chave da IA. A memória da bolsa não entra, ela baixa sozinha.</p>
+          <div class="av-canal-acoes"><a class="pill-btn" href="/api/backup" download>Baixar backup</a>
+            <label class="pill-btn">Restaurar<input type="file" id="cx-restaurar" accept=".db,application/vnd.sqlite3" hidden></label></div>
+          <p class="em-status" id="cx-backup-status" role="status"></p></div>
         <div class="card av-canal"><div class="av-canal-topo"><span class="av-marca">${IC.guia}</span><div><h3>Primeiros passos</h3><p class="av-estado on"><i></i>Já feitos neste computador</p></div></div>
           <p class="av-oque">A apresentação de quando o Carteirada abre pela primeira vez: como começar a carteira e o que está sendo baixado.</p>
           <div class="av-canal-acoes"><button type="button" class="pill-btn" data-cx="guia">Ver de novo</button></div></div>
@@ -169,6 +175,22 @@
     return false;
   }
 
+  // restaurar troca a carteira inteira: escolher o arquivo só prepara, a troca pede um clique a mais
+  document.addEventListener("change", (ev) => {
+    if (ev.target.id !== "cx-restaurar") return;
+    const f = ev.target.files?.[0], st = $("#cx-backup-status");
+    if (!f) return;
+    const leitor = new FileReader();
+    leitor.onload = () => {
+      restaurar = { dados: String(leitor.result) };
+      st.className = "em-status";
+      st.innerHTML = `“${e(f.name)}” vai substituir a carteira atual. A atual fica guardada numa cópia antes.
+        <span class="cx-restaurar-acoes"><button type="button" class="pill-btn pill-orange" data-cx="restaurar-agora">Restaurar agora</button><button type="button" class="link-btn" data-cx="restaurar-cancelar">Cancelar</button></span>`;
+    };
+    leitor.onerror = () => { st.className = "em-status ruim"; st.textContent = "Não consegui ler o arquivo."; };
+    leitor.readAsDataURL(f);
+  });
+
   document.addEventListener("click", async (ev) => {
     const tela = ev.target.closest("#tab-config");
     if (!tela) return;
@@ -176,6 +198,16 @@
     if (pv) return abrirIA(pv.dataset.cxProv);
     if (!a) return;
     const q = a.dataset.cx;
+    if (q === "restaurar-cancelar") { restaurar = null; $("#cx-restaurar").value = ""; $("#cx-backup-status").innerHTML = ""; return; }
+    if (q === "restaurar-agora" && restaurar) {
+      const st = $("#cx-backup-status");
+      st.className = "em-status"; st.textContent = "Restaurando…";
+      const r = await manda("/api/backup/restaurar", { arquivo: restaurar.dados });
+      restaurar = null;
+      if (!r.ok) { $("#cx-restaurar").value = ""; st.className = "em-status ruim"; st.textContent = r.erro || "Não deu para restaurar."; return; }
+      st.className = "em-status ok"; st.textContent = `Carteira restaurada. A anterior ficou guardada em data/backups/${r.guardado}. Recarregando…`;
+      return setTimeout(() => location.reload(), 1500);
+    }
     if (q === "ia") return abrirIA();
     if (q === "brapi") return abrirBrapi();
     if (q === "bolsa") return window.SincroniaBolsa?.abrir();

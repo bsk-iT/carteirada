@@ -406,6 +406,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "imposto.js"), "application/javascript; charset=utf-8")
         if p == "/nota.js":
             return self._send_file(os.path.join(STATIC_DIR, "nota.js"), "application/javascript; charset=utf-8")
+        if p == "/privacidade.js":
+            return self._send_file(os.path.join(STATIC_DIR, "privacidade.js"), "application/javascript; charset=utf-8")
         if p == "/avisos.js":
             return self._send_file(os.path.join(STATIC_DIR, "avisos.js"), "application/javascript; charset=utf-8")
         if p == "/pedagio-pix.svg":
@@ -669,6 +671,17 @@ class Handler(BaseHTTPRequestHandler):
             from imposto import apurar
             a = (qs.get("ano", [""])[0] or "")
             return self._send_json(apurar(int(a) if a.isdigit() else None))
+        if p == "/api/backup":
+            import backup
+            dados, nome = backup.exportar()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.sqlite3")
+            self.send_header("Content-Disposition", f'attachment; filename="{nome}"')
+            self.send_header("Content-Length", str(len(dados)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(dados)
+            return
         if p == "/api/imposto/arquivo":
             # pacote do ano para baixar: planilhas + relatório para imprimir
             from imposto_arquivo import montar_pacote
@@ -784,6 +797,8 @@ class Handler(BaseHTTPRequestHandler):
             vivo.invalidar()
         parsed = urlparse(self.path)
         p = parsed.path
+        if p == "/api/backup/restaurar" and int(self.headers.get("Content-Length", "0") or 0) > 300 * 1024 * 1024:
+            return self._send_json({"ok": False, "erro": "O arquivo passa de 200 MB: não parece um backup da carteira."}, 413)
         body = self._read_json()
         if p == "/api/notificacoes/fila/processar" and ROTINAS.modo_offline:
             return self._send_json({"ok":False,"erro":"O envio está pausado no modo offline."})
@@ -1019,6 +1034,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": False, "erro": "Informe o ticker."}, 400)
             pct = body.get("pct")
             return self._send_json(definir_ideal(tk, float(pct) if pct not in (None, "") else None))
+        if p == "/api/backup/restaurar":
+            import backup
+            res = backup.restaurar(str(body.get("arquivo") or ""))
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
             import nota_corretagem
             res = nota_corretagem.salvar(str(body.get("data") or ""), str(body.get("corretora") or ""), body.get("taxas"),

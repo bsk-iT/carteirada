@@ -3902,3 +3902,17 @@ body.bv-sinc .bv .bv-palco, body.bv-sinc .bv .bv-fundo { display: none; }
   .nc-nova input[data-k="quantidade"], .nc-nova input[data-k="preco"] { grid-row: 2; }
   .nc-nova input[data-k="quantidade"] { grid-column: 1 / 2; } .nc-nova input[data-k="preco"] { grid-column: 2 / -1; }
 }
+
+/* ===== MODO PRIVACIDADE: valores da carteira viram "R$ •••••" (privacidade.js) ===== */
+#btn-privacidade .ico-olho-off, html.privado #btn-privacidade .ico-olho { display: none; }
+html.privado #btn-privacidade .ico-olho-off { display: block; }
+html.privado #btn-privacidade { color: var(--amber); }
+/* UI.dinheiro separa os centavos num <i>: sem o número, eles sobrariam soltos */
+html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #tab-dividendos, #tab-imposto, #tab-metas, dialog.gaveta) .cent { display: none; }
+
+/* backup na tela de Conexões */
+.cx-restaurar-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.av-canal-acoes label.pill-btn { cursor: pointer; }
+.av-canal-acoes a.pill-btn { text-decoration: none; }
+/* com o botão do olho, títulos longos ("Conexões: APIs e IA") passavam por cima dos botões no celular */
+@media (max-width: 767px) { .top-titulo { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } }

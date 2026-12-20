@@ -350,6 +350,23 @@ def _ler_estado(conn: sqlite3.Connection) -> dict:
 def _pid_vivo(pid) -> bool:
     if not pid:
         return False
+    if os.name == "nt":
+        # no Windows, os.kill(pid, 0) é CTRL_C_EVENT: manda Ctrl+C para o console inteiro e derruba o próprio servidor
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            return False
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
+        h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        codigo = ctypes.c_ulong()
+        try:
+            return bool(k32.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(codigo))) and codigo.value == 259   # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(ctypes.c_void_p(h))
     try:
         os.kill(int(pid), 0)
         return True

@@ -56,15 +56,89 @@
             <div class="orc-cat-saldo num"><b>${c.saldo < -0.004 ? "passou " + brl(-c.saldo) : brl(c.saldo)}</b><small>${c.saldo < -0.004 ? "acima do limite" : "disponível"}</small></div>
           </li>`; }).join("")}</ul>
       </div>
+      ${metasHtml()}
       ${assinaturasHtml()}
       <div class="card">
         <div class="card-head-row"><div><h3>Despesas de ${MESES[+D.mes.slice(5, 7) - 1]}</h3></div></div>
         ${D.despesas.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="num">Valor</th><th></th></tr></thead>
-          <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}${x.assinatura_id ? ` <span class="orc-selo">assinatura</span>` : ""}</td><td>${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
+          <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}${x.assinatura_id ? ` <span class="orc-selo">assinatura</span>` : ""}${x.meta_id ? ` <span class="orc-selo">meta</span>` : ""}</td><td>${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
             <td class="num">${x.proximas ? `<span class="orc-apagar-parc"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">só esta</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="parcelas/${x.id}">esta e as ${x.proximas} próximas</button></span>`
               : `<button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar</button>`}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted orc-vazio">Nenhuma despesa lançada neste mês. Use <b>Lançar despesa</b>; ela entra na categoria e o disponível se ajusta.</p>`}
       </div>`;
+  }
+
+  function metasHtml() {
+    const ms = D.metas || [];
+    const situacao = (m) => m.falta <= 0 ? { b: "meta atingida", s: m.guardado > m.alvo ? `${brl(m.guardado - m.alvo)} além do alvo` : "chegou no valor" }
+      : m.atrasada ? { b: "faltam " + brl(m.falta), s: "o prazo passou" }
+      : m.por_mes ? { b: brl(m.por_mes) + " por mês", s: `faltam ${brl(m.falta)}` }
+      : { b: "faltam " + brl(m.falta), s: "sem prazo" };
+    return `<div class="card orc-metas">
+      <div class="card-head-row"><div><h3>Metas de economia</h3>
+        <p class="muted">${ms.length ? "O depósito numa meta entra como despesa na categoria que você escolher; a retirada volta como renda extra." : "Viagem, reserva, carro: defina o valor e, se quiser, o prazo. Cada depósito sai da sobra do mês."}</p></div>
+        <div class="card-acoes"><button type="button" class="pill-btn" data-orc-meta="nova">Nova meta</button></div></div>
+      ${ms.length ? `<ul class="orc-metas-lista">${ms.map((m) => { const s = situacao(m), uso = Math.min(1, m.guardado / m.alvo); return `<li class="${m.falta <= 0 ? "feita" : m.atrasada ? "atrasada" : ""}">
+          <div class="orc-cat-nome"><b>${e(m.nome)}</b><small>${m.prazo ? "até " + nomeMes(m.prazo) : "sem prazo"}</small></div>
+          <div class="orc-barra" role="img" aria-label="${e(m.nome)}: ${brl(m.guardado)} de ${brl(m.alvo)}"><i style="width:${(uso * 100).toFixed(1)}%"></i></div>
+          <div class="orc-cat-num num"><b>${brl(m.guardado)}</b><small>de ${brl(m.alvo)}</small></div>
+          <div class="orc-cat-saldo num"><b>${s.b}</b><small>${s.s}</small></div>
+          <div class="orc-ass-acoes"><button type="button" class="link-btn" data-orc-mov="deposito" data-meta="${m.id}">depositar</button>${m.guardado > 0 ? `<button type="button" class="link-btn" data-orc-mov="retirada" data-meta="${m.id}">retirar</button>` : ""}<button type="button" class="link-btn" data-orc-meta="${m.id}">editar</button></div>
+        </li>`; }).join("")}</ul>` : ""}
+    </div>`;
+  }
+
+  function abrirMeta(m) {
+    window.abrirGaveta({
+      titulo: m ? m.nome : "Nova meta",
+      ajuda: "Com prazo, o app mostra quanto guardar por mês para chegar lá, contando o mês atual. Mudar o valor ou o prazo não mexe nos depósitos já feitos.",
+      campos: `<input type="hidden" name="id" value="${m ? m.id : ""}">
+        <label class="fld fld-wide"><span>Nome</span><input name="nome" value="${e(m?.nome || "")}" maxlength="80" placeholder="Viagem" required></label>
+        <label class="fld"><span>Valor da meta, em R$</span><input name="alvo" inputmode="decimal" autocomplete="off" value="${m ? m.alvo.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : ""}" placeholder="10.000,00" required></label>
+        <label class="fld"><span>Prazo (opcional)</span><input name="prazo" type="month" value="${m?.prazo || ""}" placeholder="AAAA-MM" pattern="\\d{4}-\\d{2}"></label>
+        ${m ? `<div class="orc-extras"><strong>Depósitos e retiradas</strong>
+          ${m.movimentos.length ? `<ul class="lc-linhas">${m.movimentos.map((x) => `<li><span class="num">${dataBR(x.data)}/${x.data.slice(2, 4)}</span><span>${x.valor < 0 ? "retirada" : "depósito"}</span><span class="num lc-q ${x.valor < 0 ? "neg" : ""}">${x.valor < 0 ? "−" + brl(-x.valor) : brl(x.valor)}</span>
+            <button type="button" class="link-btn mov-apagar" data-orc-apagar-mov="${x.id}">apagar</button></li>`).join("")}</ul>` : `<p class="muted">Nenhum ainda.</p>`}</div>` : ""}`,
+      extra: m ? `<button type="button" class="link-btn mov-apagar" data-orc-arquivar="${m.id}">Tirar da lista</button>` : "",
+      enviar: m ? "Salvar meta" : "Criar meta",
+      aoAbrir: (dlg) => dlg.addEventListener("click", async (ev) => {
+        const b = ev.target.closest("[data-orc-apagar-mov], [data-orc-arquivar]");
+        if (!b) return;
+        if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = b.dataset.orcArquivar ? "tirar mesmo?" : "apagar mesmo?"; b.classList.add("perigo"); return; }
+        const r = b.dataset.orcArquivar ? await manda("/api/orcamento/arquivar-meta", { id: b.dataset.orcArquivar })
+          : await manda("/api/orcamento/meta-movimento/" + b.dataset.orcApagarMov, null, "DELETE");
+        if (!r.ok) { dlg.erro(r.erro || "Não deu para apagar."); return; }
+        if (b.dataset.orcArquivar) { window.toast?.("Meta tirada da lista. Os depósitos continuam como despesas nos meses deles.", "ok"); dlg.close(); }
+        else b.closest("li").remove();
+        carregar();
+      }),
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/meta", v);
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.(m ? "Meta salva." : "Meta criada. Use depositar para guardar dinheiro nela.", "ok");
+        carregar();
+      },
+    });
+  }
+
+  function abrirMovimento(m, tipo) {
+    const hoje = hojeISO(), dia = MES === hoje.slice(0, 7) ? hoje : MES + "-01";
+    const padrao = (D.categorias.find((c) => /invest/i.test(c.nome)) || D.categorias[0])?.id;
+    const dep = tipo === "deposito";
+    window.abrirGaveta({
+      titulo: `${dep ? "Depositar em" : "Retirar de"} ${m.nome}`,
+      ajuda: dep ? "O depósito entra como despesa na categoria escolhida e sai da sobra do mês da data." : `A meta tem ${brl(m.guardado)} guardados. A retirada volta para o mês da data como renda extra.`,
+      campos: `<label class="fld"><span>Valor, em R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="${dep && m.por_mes ? String(m.por_mes.toFixed(2)).replace(".", ",") : "500,00"}" required></label>
+        <label class="fld"><span>Data</span><input name="data" type="date" value="${dia}" required></label>
+        ${dep ? `<label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${D.categorias.map((c) => `<option value="${c.id}" ${c.id === padrao ? "selected" : ""}>${e(c.nome)}</option>`).join("")}</select></label>` : ""}`,
+      enviar: dep ? "Depositar" : "Retirar",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/meta-movimento", { ...v, meta_id: m.id, tipo });
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.(dep ? "Depósito feito." : "Retirada feita.", "ok");
+        MES = r.mes; carregar();
+      },
+    });
   }
 
   const FREQ = { mensal: "por mês", trimestral: "a cada 3 meses", anual: "por ano" };
@@ -303,6 +377,10 @@
     if (m) { MES = somaMes(MES, +m.dataset.orcMes); return carregar(); }
     const a = ev.target.closest("[data-orc]");
     if (a) return a.dataset.orc === "despesa" ? abrirDespesa() : a.dataset.orc === "renda" ? abrirRenda() : a.dataset.orc === "regras" ? abrirRegras() : abrirCategorias();
+    const mt = ev.target.closest("[data-orc-meta]");
+    if (mt) return abrirMeta(mt.dataset.orcMeta === "nova" ? null : D.metas.find((x) => String(x.id) === mt.dataset.orcMeta));
+    const mv = ev.target.closest("[data-orc-mov]");
+    if (mv) return abrirMovimento(D.metas.find((x) => String(x.id) === mv.dataset.meta), mv.dataset.orcMov);
     const as = ev.target.closest("[data-orc-ass]");
     if (as) return abrirAssinatura(as.dataset.orcAss === "nova" ? null : D.assinaturas.find((x) => String(x.id) === as.dataset.orcAss));
     const ca = ev.target.closest("[data-orc-cancelar]");

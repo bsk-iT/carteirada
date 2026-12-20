@@ -1070,6 +1070,9 @@ class Handler(BaseHTTPRequestHandler):
                                                    str(body.get("descricao") or "")) if acao == "parcelado"
                    else orcamento.salvar_assinatura(body) if acao == "assinatura"
                    else orcamento.cancelar_assinatura(body.get("id") if str(body.get("id") or "").isdigit() else 0) if acao == "cancelar-assinatura"
+                   else orcamento.salvar_meta(body) if acao == "meta"
+                   else orcamento.movimentar_meta(body) if acao == "meta-movimento"
+                   else orcamento.arquivar_meta(body.get("id") if str(body.get("id") or "").isdigit() else 0) if acao == "arquivar-meta"
                    else {"ok": False, "erro": "Ação desconhecida."})
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
@@ -1481,6 +1484,11 @@ class Handler(BaseHTTPRequestHandler):
             if oid.isdigit():
                 import orcamento
                 return self._send_json(orcamento.apagar_parcelas(int(oid)))
+        if p.startswith("/api/orcamento/meta-movimento/"):
+            oid = p.split("/")[-1]
+            if oid.isdigit():
+                import orcamento
+                return self._send_json(orcamento.apagar_movimento(int(oid)))
         if p.startswith("/api/orcamento/despesa/") or p.startswith("/api/orcamento/renda-extra/"):
             oid = p.split("/")[-1]
             if oid.isdigit():

@@ -38,6 +38,11 @@ def _tabelas(conn, semente: bool = True) -> None:
             categoria_id INTEGER NOT NULL, frequencia TEXT NOT NULL, dia INTEGER NOT NULL, inicio TEXT NOT NULL, fim TEXT, criado_em TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS orc_assinatura_lanc (assinatura_id INTEGER NOT NULL, mes TEXT NOT NULL, despesa_id INTEGER,
             PRIMARY KEY (assinatura_id, mes));
+        CREATE TABLE IF NOT EXISTS orc_metas (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, alvo REAL NOT NULL, prazo TEXT,
+            arquivada INTEGER NOT NULL DEFAULT 0, criado_em TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS orc_meta_mov (id INTEGER PRIMARY KEY AUTOINCREMENT, meta_id INTEGER NOT NULL, data TEXT NOT NULL,
+            valor REAL NOT NULL, despesa_id INTEGER, renda_id INTEGER, criado_em TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS orc_meta_mov_meta ON orc_meta_mov (meta_id);
     """)
     if not semente:
         return
@@ -116,11 +121,13 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
         despesas = [dict(r) for r in conn.execute(
             "SELECT d.id, d.data, d.valor, d.descricao, d.categoria_id, c.nome AS categoria, p.numero AS parcela, p.total AS parcelas, "
             "(SELECT COUNT(*) FROM orc_parcelas q WHERE q.grupo = p.grupo AND q.numero > p.numero) AS proximas, "
-            "(SELECT assinatura_id FROM orc_assinatura_lanc l WHERE l.despesa_id = d.id) AS assinatura_id FROM orc_despesas d "
+            "(SELECT assinatura_id FROM orc_assinatura_lanc l WHERE l.despesa_id = d.id) AS assinatura_id, "
+            "(SELECT meta_id FROM orc_meta_mov v WHERE v.despesa_id = d.id) AS meta_id FROM orc_despesas d "
             "LEFT JOIN orc_categorias c ON c.id = d.categoria_id LEFT JOIN orc_parcelas p ON p.despesa_id = d.id "
             "WHERE d.mes = ? ORDER BY d.data DESC, d.id DESC", (mm,))]
         regras = _regras(conn)
         assinaturas = _assinaturas(conn, mm)
+        metas = _metas(conn)
     renda = round(base + sum(r["valor"] for r in rendas), 2)
     for c in cats:
         c["limite"] = round(renda * c["pct"] / 100, 2)
@@ -130,7 +137,7 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
     return {"ok": True, "mes": mm, "renda_base": base, "rendas": rendas, "renda": renda, "gasto": gasto, "sobra": round(renda - gasto, 2),
             "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas, "regras": regras,
             "assinaturas": assinaturas, "recorrente_mes": round(sum(a["por_mes"] for a in assinaturas if a["ativa"]), 2),
-            "assinaturas_sem_categoria": pendentes}
+            "assinaturas_sem_categoria": pendentes, "metas": metas}
 
 
 # ------------------------------------------------------------------ compras parceladas
@@ -305,6 +312,163 @@ def cancelar_assinatura(assinatura_id: int, db_path: str | None = None) -> dict:
     return {"ok": True} if n else {"ok": False, "erro": "Essa assinatura já estava cancelada ou não existe."}
 
 
+# ------------------------------------------------------------------ metas de economia
+def _brl(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+VALOR_MAX = 1_000_000_000.0   # acima disso é erro de digitação, e a conta por mês estouraria o float
+
+
+def _id(v) -> int | None:
+    """Id que veio da tela: inteiro positivo que cabe no sqlite; "1.9", texto e números gigantes não."""
+    try:
+        n = _inteiro(v)
+    except ValueError:
+        return None
+    return n if 0 < n < 2 ** 63 else None
+
+
+def _metas(conn) -> list[dict]:
+    """Metas ativas com o guardado (depósitos menos retiradas) e, com prazo, quanto guardar por mês até lá."""
+    import math
+    atual = date.today().isoformat()[:7]
+    out = []
+    for m in conn.execute("SELECT id, nome, alvo, prazo FROM orc_metas WHERE arquivada = 0 ORDER BY prazo IS NULL, prazo, id").fetchall():
+        x = dict(m)
+        x["movimentos"] = [dict(r) for r in conn.execute(
+            "SELECT id, data, valor FROM orc_meta_mov WHERE meta_id = ? ORDER BY data DESC, id DESC", (x["id"],))]
+        x["guardado"] = round(sum(r["valor"] for r in x["movimentos"]), 2)
+        x["falta"] = round(max(0.0, x["alvo"] - x["guardado"]), 2)
+        x["atrasada"] = bool(x["prazo"] and x["falta"] > 0 and x["prazo"] < atual)
+        x["por_mes"] = None
+        if x["prazo"] and x["falta"] > 0 and not x["atrasada"]:   # conta o mês atual: o prazo é o último mês para guardar
+            meses = (int(x["prazo"][:4]) - int(atual[:4])) * 12 + int(x["prazo"][5:7]) - int(atual[5:7]) + 1
+            x["por_mes"] = math.ceil(round(x["falta"] * 100 / meses, 6)) / 100   # para cima: guardar isso todo mês chega lá
+        out.append(x)
+    return out
+
+
+def salvar_meta(dados: dict, db_path: str | None = None) -> dict:
+    """Cria ou edita nome, valor-alvo e prazo (mês, opcional). Os depósitos já feitos não mudam."""
+    nome = str(dados.get("nome") or "").strip()[:80]
+    prazo_txt = str(dados.get("prazo") or "").strip()
+    prazo = _mes(prazo_txt) if re.fullmatch(r"\d{4}-\d{2}", prazo_txt) else None
+    try:
+        alvo = _valor(dados.get("alvo"))
+    except (ValueError, TypeError, OverflowError):
+        return {"ok": False, "erro": "Informe o valor da meta em reais."}
+    if not nome or not 0 < alvo <= VALOR_MAX:
+        return {"ok": False, "erro": "Informe o nome e um valor maior que zero, até R$ 1 bilhão."}
+    if prazo_txt and not prazo:
+        return {"ok": False, "erro": "O prazo precisa ser um mês, como 2027-06."}
+    tem_id = str(dados.get("id") if dados.get("id") is not None else "").strip() != ""
+    mid = _id(dados.get("id")) if tem_id else None
+    if tem_id and not mid:
+        return {"ok": False, "erro": "Essa meta não existe mais."}
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        if mid:
+            if not conn.execute("UPDATE orc_metas SET nome = ?, alvo = ?, prazo = ? WHERE id = ? AND arquivada = 0",
+                                (nome, alvo, prazo, mid)).rowcount:
+                return {"ok": False, "erro": "Essa meta não existe mais."}
+            return {"ok": True, "id": mid}
+        mid = conn.execute("INSERT INTO orc_metas (nome, alvo, prazo, criado_em) VALUES (?, ?, ?, ?)", (nome, alvo, prazo, agora_iso())).lastrowid
+    return {"ok": True, "id": mid}
+
+
+def arquivar_meta(meta_id: int, db_path: str | None = None) -> dict:
+    """Tira a meta da lista. Os depósitos continuam como despesas nos meses deles."""
+    mid = _id(meta_id)
+    if not mid:
+        return {"ok": False, "erro": "Essa meta já tinha saído da lista ou não existe."}
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        n = conn.execute("UPDATE orc_metas SET arquivada = 1 WHERE id = ? AND arquivada = 0", (mid,)).rowcount
+    return {"ok": True} if n else {"ok": False, "erro": "Essa meta já tinha saído da lista ou não existe."}
+
+
+def _imediato(conn) -> None:
+    """Trava a escrita até o fim: o guardado lido para retirar ou apagar não muda até gravar (duas telas juntas não passam
+    do guardado). `_tabelas` pode ter deixado a semente das categorias numa transação aberta: ela vai junto antes."""
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+
+
+def _guardado(conn, meta_id: int) -> float:
+    return round(float(conn.execute("SELECT COALESCE(SUM(valor), 0) FROM orc_meta_mov WHERE meta_id = ?", (meta_id,)).fetchone()[0]), 2)
+
+
+def movimentar_meta(dados: dict, db_path: str | None = None) -> dict:
+    """Depósito vira despesa na categoria escolhida (sai da sobra do mês); retirada vira renda extra (volta para a sobra),
+    para o dinheiro gasto depois de retirado não ser descontado duas vezes."""
+    tipo, d, mid = dados.get("tipo"), _dia(str(dados.get("data") or "")), _id(dados.get("meta_id"))
+    try:
+        v = _valor(dados.get("valor"))
+    except (ValueError, TypeError, OverflowError):
+        return {"ok": False, "erro": "Informe o valor em reais."}
+    if not mid:
+        return {"ok": False, "erro": "Essa meta não existe mais."}
+    if tipo not in ("deposito", "retirada") or not d or not 0 < v <= VALOR_MAX:
+        return {"ok": False, "erro": "Informe a data e um valor maior que zero, até R$ 1 bilhão."}
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            _imediato(conn)
+            meta = conn.execute("SELECT nome FROM orc_metas WHERE id = ? AND arquivada = 0", (mid,)).fetchone()
+            if not meta:
+                raise _Recusa("Essa meta não existe mais.")
+            _garantir_mes(conn, d[:7])
+            despesa_id = renda_id = None
+            if tipo == "deposito":
+                cid = _id(dados.get("categoria_id"))
+                if not cid or not conn.execute("SELECT 1 FROM orc_alocacao WHERE mes = ? AND categoria_id = ?", (d[:7], cid)).fetchone():
+                    raise _Recusa("Escolha uma categoria que faz parte do orçamento desse mês.")
+                despesa_id = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                                          (d[:7], d, cid, v, f"Meta: {meta['nome']}", agora_iso())).lastrowid
+            else:
+                saldo = _guardado(conn, mid)
+                if v > saldo + 0.004:
+                    raise _Recusa(f"A meta tem {_brl(saldo)} guardados: não dá para retirar {_brl(v)}.")
+                renda_id = conn.execute("INSERT INTO orc_rendas (mes, data, descricao, valor, criado_em) VALUES (?, ?, ?, ?, ?)",
+                                        (d[:7], d, f"Retirada da meta: {meta['nome']}", v, agora_iso())).lastrowid
+            conn.execute("INSERT INTO orc_meta_mov (meta_id, data, valor, despesa_id, renda_id, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                         (mid, d, v if tipo == "deposito" else -v, despesa_id, renda_id, agora_iso()))
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
+    return {"ok": True, "mes": d[:7]}
+
+
+def _tirar_movimento(conn, coluna: str, item_id: int) -> bool:
+    """Apaga o movimento da meta e o lançamento dele no orçamento. Recusa se o guardado ficaria negativo
+    (apagar um depósito que já foi retirado)."""
+    mv = conn.execute(f"SELECT * FROM orc_meta_mov WHERE {coluna} = ?", (item_id,)).fetchone()
+    if not mv:
+        return False
+    if _guardado(conn, mv["meta_id"]) - mv["valor"] < -0.004:
+        raise _Recusa("Esse depósito já foi retirado da meta. Apague a retirada antes.")
+    conn.execute("DELETE FROM orc_meta_mov WHERE id = ?", (mv["id"],))
+    if mv["despesa_id"]:
+        conn.execute("DELETE FROM orc_despesas WHERE id = ?", (mv["despesa_id"],))
+    if mv["renda_id"]:
+        conn.execute("DELETE FROM orc_rendas WHERE id = ?", (mv["renda_id"],))
+    return True
+
+
+def apagar_movimento(mov_id: int, db_path: str | None = None) -> dict:
+    if not _id(mov_id):
+        return {"ok": False, "erro": "Não encontrei esse movimento."}
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            _imediato(conn)
+            tirou = _tirar_movimento(conn, "id", _id(mov_id))
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
+    return {"ok": True} if tirou else {"ok": False, "erro": "Não encontrei esse movimento."}
+
+
 # ------------------------------------------------------------------ regras de categoria e importação do extrato
 def _regras(conn) -> list[dict]:
     return [dict(r) for r in conn.execute(
@@ -469,13 +633,19 @@ def apagar(tabela: str, item_id: int, db_path: str | None = None) -> dict:
     t = {"despesa": "orc_despesas", "renda": "orc_rendas"}.get(tabela)
     if not t:
         return {"ok": False, "erro": "Item inválido."}
-    with conectar(db_path) as conn:
-        _tabelas(conn)
-        n = conn.execute(f"DELETE FROM {t} WHERE id = ?", (int(item_id),)).rowcount
-        # linha que veio do extrato: apagar libera a marca, e importar o extrato de novo a traz de volta (para corrigir a categoria)
-        conn.execute("DELETE FROM orc_importados WHERE tipo = ? AND item_id = ?", (tabela, int(item_id)))
-        if tabela == "despesa":   # a cobrança de assinatura apagada não volta: o registro em orc_assinatura_lanc fica
-            conn.execute("DELETE FROM orc_parcelas WHERE despesa_id = ?", (int(item_id),))
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            _imediato(conn)
+            # depósito ou retirada de meta: sai da meta junto, senão o guardado mostraria dinheiro que o orçamento já não tem
+            tirou = _tirar_movimento(conn, "despesa_id" if tabela == "despesa" else "renda_id", int(item_id))
+            n = tirou or conn.execute(f"DELETE FROM {t} WHERE id = ?", (int(item_id),)).rowcount
+            # linha que veio do extrato: apagar libera a marca, e importar o extrato de novo a traz de volta (para corrigir a categoria)
+            conn.execute("DELETE FROM orc_importados WHERE tipo = ? AND item_id = ?", (tabela, int(item_id)))
+            if tabela == "despesa":   # a cobrança de assinatura apagada não volta: o registro em orc_assinatura_lanc fica
+                conn.execute("DELETE FROM orc_parcelas WHERE despesa_id = ?", (int(item_id),))
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
     return {"ok": bool(n)} if n else {"ok": False, "erro": "Não encontrei esse lançamento."}
 
 
@@ -518,6 +688,7 @@ def salvar_categorias(m: str, categorias: list, db_path: str | None = None) -> d
 
 def _salvar_categorias(conn, mm: str, linhas: list) -> None:
     _tabelas(conn)
+    _imediato(conn)   # um depósito de meta ou despesa gravado no meio não fica numa categoria que acabou de sair
     _garantir_mes(conn, mm)
     antes = {r[0] for r in conn.execute("SELECT categoria_id FROM orc_alocacao WHERE mes = ?", (mm,))}
     saem = antes - {int(cid) for cid, _, _ in linhas if str(cid or "").isdigit()}

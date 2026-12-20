@@ -3985,3 +3985,18 @@ html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #ta
 .orc-ass-acoes { display: flex; gap: 12px; justify-content: flex-end; }
 .orc-aviso-ass { margin: 8px 0 0; font-size: 13px; color: var(--amber); }
 @media (max-width: 767px) { .orc-ass-lista li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 12px 0; } .orc-ass-lista .orc-cat-saldo { grid-column: 1; } }
+/* orçamento: metas de economia */
+.orc-metas-lista { list-style: none; margin: 16px 0 0; padding: 0; }
+.orc-metas-lista li { display: grid; grid-template-columns: minmax(120px, 1.2fr) minmax(120px, 2fr) minmax(110px, auto) minmax(130px, auto) auto; align-items: center; gap: 16px; min-height: 64px; }
+.orc-metas-lista li + li { box-shadow: 0 -1px 0 var(--surface-2); }
+.orc-metas-lista li.feita .orc-barra i { background: var(--up); }
+.orc-metas-lista li.feita .orc-cat-saldo b { color: var(--up); }
+.orc-metas-lista li.atrasada .orc-cat-saldo small { color: var(--amber); }
+.orc-extras .lc-q.neg { color: var(--down); }
+@media (max-width: 767px) {
+  .orc-metas-lista li { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 0; }
+  .orc-metas-lista .orc-barra { grid-column: 1 / -1; grid-row: 2; }
+  .orc-metas-lista .orc-cat-num { display: flex; grid-column: 1; grid-row: 3; align-items: flex-start; text-align: left; }
+  .orc-metas-lista .orc-cat-saldo { grid-column: 2; grid-row: 3; }
+  .orc-metas-lista .orc-ass-acoes { grid-column: 1 / -1; justify-content: flex-start; }
+}

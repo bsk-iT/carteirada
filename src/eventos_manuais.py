@@ -9,22 +9,21 @@
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from db import agora_iso, conectar
 
 
 def _dia(data: str) -> str | None:
-    d = (data or "").strip()[:10]
-    try:
-        date.fromisoformat(d)
+    try:   # isoformat: "20250401" também é aceito pelo fromisoformat e precisa virar 2025-04-01
+        d = date.fromisoformat((data or "").strip()[:10]).isoformat()
     except ValueError:
         return None
     return d if d <= date.today().isoformat() else None
 
 
 def _numero(v, nome: str) -> float:
-    from dividendos import _numero as n
+    from dividendos import numero_digitado as n
     try:
         return n(v)
     except ValueError:
@@ -52,10 +51,16 @@ def incorporar(antigo: str, novo: str, data: str, qtd_saida, qtd_entrada, observ
         return {"ok": False, "erro": str(ex)}
     if sai <= 0 or entra <= 0:
         return {"ok": False, "erro": "As duas quantidades precisam ser maiores que zero."}
-    tinha = L._posicao_livro(a, d)["qtd"]
+    # a conta do imposto aplica a incorporação antes das compras e vendas do mesmo dia: vale o que havia na véspera
+    vespera = (date.fromisoformat(d) - timedelta(days=1)).isoformat()
+    tinha = L._posicao_livro(a, vespera)["qtd"]
     if sai - tinha > 1e-6:
-        return {"ok": False, "erro": f"Em {_br(d)} o livro tinha {L._num(tinha)} de {a}. Não dá para sair {L._num(sai)}."
-                                     " Lance antes as compras desse papel, ou importe o extrato."}
+        return {"ok": False, "erro": f"Na véspera de {_br(d)} o livro tinha {L._num(tinha)} de {a}. Não dá para sair {L._num(sai)}."
+                                     " A incorporação conta antes das compras do próprio dia; lance antes as compras desse papel, ou importe o extrato."}
+    with conectar(db_path) as conn:
+        # o imposto junta o custo de todas as saídas do dia e divide entre as entradas: duas conversões no mesmo dia se misturariam
+        if conn.execute("SELECT 1 FROM movimentacoes WHERE data = ? AND tipo IN ('incorporacao_saida', 'incorporacao_entrada')", (d,)).fetchone():
+            return {"ok": False, "erro": f"Já existe uma incorporação em {_br(d)}. Só dá para registrar uma por dia; apague a outra antes, se for o caso."}
     obs = (observacao or "").strip() or f"{a} → {b}"
     r1 = registrar_movimentacao(a, d, "incorporacao_saida", sai, 0, observacao=obs, db_path=db_path)
     if not r1.get("ok"):

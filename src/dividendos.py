@@ -617,6 +617,23 @@ def _numero(v) -> float:
     return float(t or 0)
 
 
+def numero_digitado(v) -> float:
+    """Número que a pessoa digitou na tela: "1.000" é mil (ponto de milhar), não 1,0 como no `_numero`.
+    Número que já chega como número (JSON) fica como está."""
+    import math
+    import re
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        n = float(v)
+    else:
+        t = str(v if v is not None else "").strip().replace("R$", "").replace(" ", "")
+        if "," not in t and re.fullmatch(r"[-+]?\d{1,3}(\.\d{3})+", t):
+            t = t.replace(".", "")
+        n = _numero(t)
+    if not math.isfinite(n):
+        raise ValueError("número inválido")
+    return n
+
+
 def detalhar_lancamento(mov_id: int, corretora: str | None = None, custos=None, db_path: str | None = None) -> dict:
     """Completa (ou corrige) a corretora e os custos da nota de uma compra ou venda já lançada."""
     with conectar(db_path) as conn:

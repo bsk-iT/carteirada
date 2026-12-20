@@ -476,16 +476,30 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
     """Apaga uma linha do livro. Se a carteira acompanhava o livro nesse papel, continua acompanhando."""
     from dividendos import excluir_movimentacao
     with conectar(db_path) as conn:
-        row = conn.execute("SELECT ticker FROM movimentacoes WHERE id = ?", (int(mov_id),)).fetchone()
+        row = conn.execute("SELECT ticker, data, tipo FROM movimentacoes WHERE id = ?", (int(mov_id),)).fetchone()
         if not row:
             return {"ok": False, "erro": "Movimentação não encontrada."}
-        tk = str(row["ticker"]).upper()
-        a = _ativo(conn, tk)
-    antes = _posicao_livro(tk)
-    acompanhava = (a is not None and abs(float(a["quantidade"]) - antes["qtd"]) <= 1e-6) or (a is None and antes["qtd"] <= EPS)
-    r = excluir_movimentacao(int(mov_id), db_path=db_path)
-    if r.get("ok") and acompanhava:
-        r["posicao"] = sincronizar_posicao(tk, db_path=db_path)
+        # incorporação é um par (sai um papel, entra outro) e o custo do dia se divide entre as pontas: uma ponta sozinha
+        # deixaria o papel novo sem custo. Apagar uma apaga as conversões do dia inteiras.
+        linhas = conn.execute("SELECT id, ticker FROM movimentacoes WHERE data = ? AND tipo IN ('incorporacao_saida', 'incorporacao_entrada')",
+                              (row["data"],)).fetchall() if str(row["tipo"]).startswith("incorporacao") else [(int(mov_id), row["ticker"])]
+        tks = sorted({str(t).upper() for _, t in linhas})
+        ativos = {tk: _ativo(conn, tk) for tk in tks}
+    acompanha = {}
+    for tk in tks:
+        a, q = ativos[tk], _posicao_livro(tk)["qtd"]
+        acompanha[tk] = (a is not None and abs(float(a["quantidade"]) - q) <= 1e-6) or (a is None and q <= EPS)
+    r = {"ok": True}
+    for mid, _ in linhas:
+        r = excluir_movimentacao(int(mid), db_path=db_path)
+        if not r.get("ok"):
+            break
+    if r.get("ok"):
+        for tk in tks:
+            if acompanha[tk]:
+                r["posicao"] = sincronizar_posicao(tk, db_path=db_path)
+        if len(linhas) > 1:
+            r["apagadas"] = len(linhas)
     _invalidar()
     return r
 

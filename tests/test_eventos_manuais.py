@@ -47,6 +47,21 @@ class TestEventosManuais(unittest.TestCase):
         with conectar() as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM movimentacoes").fetchone()[0], 1)
 
+    def test_incorporacao_no_dia_da_compra_e_recusada(self):
+        import eventos_manuais as E
+        import lancamentos as L
+        L.lancar("KNRI11", "compra", EVENTO, 10, 150)
+        self.assertFalse(E.incorporar("KNRI11", "KNRX11", EVENTO, 10, 10)["ok"])
+
+    def test_apagar_uma_ponta_apaga_a_incorporacao_inteira(self):
+        import eventos_manuais as E
+        import lancamentos as L
+        r = E.incorporar("IRDM11", "IRIM11", EVENTO, 100, 50)
+        self.assertTrue(L.apagar(r["ids"][0])["ok"])
+        self.assertIsNone(self._pos("IRIM11"))
+        self.assertEqual(self._pos("IRDM11"), (100, 80.0))
+        self.assertTrue(E.incorporar("IRDM11", "IRIM11", EVENTO, 100, 50)["ok"])   # o dia ficou livre de novo
+
     def test_amortizacao_abate_o_custo_sem_mudar_quantidade(self):
         import eventos_manuais as E
         r = E.amortizar("IRDM11", EVENTO, "2,50")

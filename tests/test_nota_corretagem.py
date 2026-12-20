@@ -89,6 +89,24 @@ class TestNota(unittest.TestCase):
             self.assertEqual(c.execute("SELECT COUNT(*) FROM movimentacoes").fetchone()[0], antes)
         self.assertEqual(self._mov(self.petr)["custos"], 0)
 
+    def test_taxa_de_operacao_ja_lancada_entra_no_preco_medio(self):
+        import nota_corretagem as N
+        from db import conectar
+        self.assertTrue(N.salvar(DIA, "XP", "10", existentes=[self.petr])["ok"])
+        with conectar() as c:
+            self.assertAlmostEqual(c.execute("SELECT preco_medio FROM ativos WHERE ticker = 'PETR4'").fetchone()[0], 38.6)
+
+    def test_venda_invalida_nao_apaga_posicao_que_ja_estava_na_carteira(self):
+        import nota_corretagem as N
+        from db import conectar
+        with conectar() as c:   # posição digitada à mão, sem histórico no livro
+            c.execute("INSERT INTO ativos (ticker, nome, classe, setor, quantidade, preco_medio, exemplo, criado_em) VALUES ('WEGE3','WEG','acao_br','Bens',50,40,0,?)", (DIA + "T00:00:00",))
+        r = N.salvar(DIA, "XP", "5", novas=[{"ticker": "WEGE3", "tipo": "compra", "quantidade": 10, "preco": 45},
+                                            {"ticker": "WEGE3", "tipo": "venda", "quantidade": 500, "preco": 46}])
+        self.assertFalse(r["ok"])
+        with conectar() as c:
+            self.assertEqual(c.execute("SELECT quantidade FROM ativos WHERE ticker = 'WEGE3'").fetchone()[0], 50)
+
     def test_recusa_operacao_de_outra_corretora(self):
         import nota_corretagem as N
         r = N.salvar(DIA, "XP", "5", existentes=[self.itub])

@@ -1366,7 +1366,9 @@ document.getElementById("mov-lista-box")?.addEventListener("click", async (e) =>
   }
   const b = e.target.closest("[data-mov-apagar]");
   if (!b) return;
-  if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = "apagar mesmo?"; b.classList.add("perigo"); setTimeout(() => { if (b.isConnected) { delete b.dataset.confirma; b.textContent = "apagar"; b.classList.remove("perigo"); } }, 4000); return; }
+  // incorporação apaga as conversões do dia inteiras (lancamentos.apagar): o botão avisa antes
+  const incorp = /incorporação/.test(b.closest("tr")?.textContent || "");
+  if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = incorp ? "apagar a incorporação do dia?" : "apagar mesmo?"; b.classList.add("perigo"); setTimeout(() => { if (b.isConnected) { delete b.dataset.confirma; b.textContent = "apagar"; b.classList.remove("perigo"); } }, 4000); return; }
   await fetch(`/api/movimentacoes/${b.dataset.movApagar}`, { method: "DELETE" });
   window.toast?.("Operação apagada.", "ok");
   await carregarMovimentacoesUI();

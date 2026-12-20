@@ -63,6 +63,54 @@ class TestBackup(unittest.TestCase):
         self.assertEqual(self._tickers(), ["PETR4"])
         self.assertFalse(os.path.isdir(os.path.join(self.tmp.name, "backups")))
 
+    def test_banco_com_tabelas_de_mesmo_nome_mas_outro_formato_nao_troca_a_carteira(self):
+        import backup
+        import lancamentos as L
+        import sqlite3
+        from contextlib import closing
+        L.lancar("PETR4", "compra", DIA, 10, 30)
+        outro = os.path.join(self.tmp.name, "estranho.db")
+        with closing(sqlite3.connect(outro)) as c:
+            c.executescript("CREATE TABLE ativos (x); CREATE TABLE movimentacoes (x); CREATE TABLE config (x);")
+            c.commit()
+        with open(outro, "rb") as f:
+            r = backup.restaurar(base64.b64encode(f.read()).decode())
+        self.assertFalse(r["ok"])
+        self.assertEqual(self._tickers(), ["PETR4"])
+
+    def test_banco_sem_coluna_obrigatoria_nao_troca_a_carteira(self):
+        import backup
+        import lancamentos as L
+        import sqlite3
+        from contextlib import closing
+        L.lancar("PETR4", "compra", DIA, 10, 30)
+        outro = os.path.join(self.tmp.name, "sem_coluna.db")
+        with closing(sqlite3.connect(outro)) as c:
+            c.executescript("CREATE TABLE ativos (id INTEGER PRIMARY KEY, ticker TEXT, classe TEXT, quantidade REAL, preco_medio REAL); "
+                            "CREATE TABLE movimentacoes (id INTEGER PRIMARY KEY, ticker TEXT, data TEXT, tipo TEXT, quantidade REAL, preco_unitario REAL); "
+                            "CREATE TABLE config (chave TEXT PRIMARY KEY, valor TEXT);")
+            c.commit()
+        with open(outro, "rb") as f:
+            self.assertFalse(backup.restaurar(base64.b64encode(f.read()).decode())["ok"])
+        self.assertEqual(self._tickers(), ["PETR4"])
+
+    def test_tabela_do_orcamento_com_outro_formato_nao_troca_a_carteira(self):
+        import backup
+        import orcamento as O
+        import sqlite3
+        from contextlib import closing
+        O.mes("2026-03")
+        dados, _ = backup.exportar()
+        estranho = os.path.join(self.tmp.name, "orc.db")
+        with open(estranho, "wb") as f:
+            f.write(dados)
+        with closing(sqlite3.connect(estranho)) as c:
+            c.execute("ALTER TABLE orc_despesas RENAME COLUMN valor TO quanto")
+            c.commit()
+        with open(estranho, "rb") as f:
+            self.assertFalse(backup.restaurar(base64.b64encode(f.read()).decode())["ok"])
+        self.assertTrue(O.mes("2026-03")["ok"])
+
     def test_backup_de_outro_pc_nao_finge_chave_de_ia_no_cofre(self):
         import backup
         from db import get_config, set_config

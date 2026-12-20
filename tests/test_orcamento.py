@@ -1,0 +1,102 @@
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+
+class TestOrcamento(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"CARTEIRADA_DB_PATH": os.path.join(self.tmp.name, "p.db"),
+                                                "CARTEIRADA_BOLSA_DB_PATH": os.path.join(self.tmp.name, "b.db")})
+        self.env.start()
+        from db import init_db
+        init_db(popular_exemplos=False)
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_mes_novo_comeca_no_50_30_20(self):
+        import orcamento as O
+        m = O.mes("2026-03")
+        self.assertEqual([(c["nome"], c["pct"]) for c in m["categorias"]], [("Despesas fixas", 50), ("Lazer", 30), ("Investimento", 20)])
+
+    def test_limite_gasto_e_saldo_seguem_a_renda_do_mes(self):
+        import orcamento as O
+        O.salvar_renda("2026-03", "5.000,00")
+        O.lancar_renda_extra("2026-03-10", "freela", "1.000")   # ponto de milhar, como a pessoa digita
+        fixas = O.mes("2026-03")["categorias"][0]["id"]
+        O.lancar_despesa("2026-03-05", "1.200,50", fixas, "aluguel")
+        m = O.mes("2026-03")
+        self.assertEqual(m["renda"], 6000.0)
+        c = m["categorias"][0]
+        self.assertEqual((c["limite"], c["gasto"], c["saldo"]), (3000.0, 1200.5, 1799.5))
+        self.assertEqual(m["sobra"], 4799.5)
+
+    def test_mes_seguinte_herda_renda_e_divisao_sem_reescrever_o_anterior(self):
+        import orcamento as O
+        O.salvar_renda("2026-03", 4000)
+        cats = O.mes("2026-03")["categorias"]
+        r = O.salvar_categorias("2026-04", [{"id": cats[0]["id"], "nome": "Fixas", "pct": 60}, {"id": cats[1]["id"], "nome": "Lazer", "pct": 20},
+                                            {"id": cats[2]["id"], "nome": "Investimento", "pct": 20}])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(O.mes("2026-04")["renda_base"], 4000)
+        self.assertEqual([c["pct"] for c in O.mes("2026-03")["categorias"]], [50, 30, 20])
+        self.assertEqual([c["pct"] for c in O.mes("2026-05")["categorias"]], [60, 20, 20])
+
+    def test_nao_passa_de_100_e_nao_tira_categoria_com_despesa(self):
+        import orcamento as O
+        cats = O.mes("2026-03")["categorias"]
+        self.assertFalse(O.salvar_categorias("2026-03", [{"id": c["id"], "nome": c["nome"], "pct": 50} for c in cats])["ok"])
+        O.lancar_despesa("2026-03-02", 30, cats[1]["id"], "cinema")
+        r = O.salvar_categorias("2026-03", [{"id": cats[0]["id"], "nome": "Despesas fixas", "pct": 70}, {"id": cats[2]["id"], "nome": "Investimento", "pct": 30}])
+        self.assertFalse(r["ok"])
+        self.assertEqual([c["nome"] for c in O.mes("2026-03")["categorias"]], ["Despesas fixas", "Lazer", "Investimento"])
+        self.assertEqual(O.mes("2026-03")["categorias"][0]["pct"], 50)
+
+    def test_recusa_nao_cria_o_mes_nem_congela_a_renda(self):
+        import orcamento as O
+        from db import conectar
+        O.salvar_renda("2026-03", 4000)
+        self.assertFalse(O.lancar_despesa("2026-05-02", 10, 999999, "x")["ok"])
+        O.salvar_renda("2026-04", 5000)
+        self.assertEqual(O.mes("2026-05")["renda_base"], 5000)   # maio herda de abril, não de antes da recusa
+
+    def test_data_compacta_cai_no_mes_certo(self):
+        import orcamento as O
+        cid = O.mes("2025-04")["categorias"][0]["id"]
+        self.assertEqual(O.lancar_despesa("20250401", 10, cid, "x")["mes"], "2025-04")
+
+    def test_categoria_arquivada_depois_continua_no_mes_de_antes(self):
+        import orcamento as O
+        O.mes("2026-01")
+        cats = O.mes("2026-03")["categorias"]
+        self.assertTrue(O.salvar_categorias("2026-03", [{"id": cats[0]["id"], "nome": "Despesas fixas", "pct": 80}, {"id": cats[2]["id"], "nome": "Investimento", "pct": 20}])["ok"])
+        self.assertEqual(len(O.mes("2026-02")["categorias"]), 3)
+
+    def test_mesmo_id_duas_vezes_e_recusado(self):
+        import orcamento as O
+        c = O.mes("2026-03")["categorias"][0]
+        self.assertFalse(O.salvar_categorias("2026-03", [{"id": c["id"], "nome": "A", "pct": 50}, {"id": "0" + str(c["id"]), "nome": "B", "pct": 50}])["ok"])
+
+    def test_mes_aberto_antes_de_todos_comeca_na_divisao_inicial(self):
+        import orcamento as O
+        cats = O.mes("2026-03")["categorias"]
+        O.salvar_categorias("2026-03", [{"id": cats[0]["id"], "nome": "Despesas fixas", "pct": 80}, {"id": cats[1]["id"], "nome": "Lazer", "pct": 20}])
+        self.assertEqual([c["pct"] for c in O.mes("2026-02")["categorias"]], [50, 30, 20])
+
+    def test_numero_que_chega_como_numero_nao_vira_milhar(self):
+        from dividendos import numero_digitado
+        self.assertEqual(numero_digitado(0.125), 0.125)
+        self.assertEqual(numero_digitado("1.000"), 1000.0)
+        self.assertEqual(numero_digitado("1,5"), 1.5)
+        with self.assertRaises(ValueError):
+            numero_digitado(float("nan"))
+
+
+if __name__ == "__main__":
+    unittest.main()

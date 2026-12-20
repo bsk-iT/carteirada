@@ -23,6 +23,7 @@
       <button class="nav-item" data-area="mercado" title="Mercado"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8a9 9 0 1 1-4-4M17 11a5 5 0 1 1-4-4M12 12l9-9"/></svg><span>Mercado</span></button>
       <button class="nav-item" data-area="trader" title="Trader"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v5m0 9v4M3.5 8h5v9h-5ZM17 3v3m0 7v8M14.5 6h5v7h-5Z"/></svg><span>Trader</span></button>
       <button class="nav-item" data-area="estrategias" title="Estratégias"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h6v6H3ZM15 15h6v6h-6ZM6 9v6q0 3 3 3h6M15 6h6m-3-3 3 3-3 3"/></svg><span>Estratégias</span></button>
+      <button class="nav-item" data-area="orcamento" title="Orçamento"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v3"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21 9h-5a2.5 2.5 0 0 0 0 5h5Z"/></svg><span>Orçamento</span></button>
       <button class="nav-item" data-area="alertas" title="Alertas"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18h16l-2-4V9a6 6 0 0 0-12 0v5ZM10 21h4"/></svg><span>Alertas</span><i id="rail-alertas-n" class="rail-n" hidden></i></button>
       <button class="nav-item nav-catraca" data-area="pedagio" title="Pedágio: o app é de graça, o pedágio é seguir quem fez"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 21V8.5a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2V21Z"/><g class="catraca-gira"><path d="M11 12h9.5M11 12l4.6-7.6M11 12l4.6 7.6"/></g><circle cx="11" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg><span>Pedágio</span></button>
     </div>
@@ -1327,6 +1328,7 @@
           <div id="ia-resposta" class="ia-resposta hidden"></div>
         </div>
       </section>
+      <section id="tab-orcamento" class="view"><div id="orc-root" class="orc-root"></div></section>
       <section id="tab-config" class="view">
         <div id="cx-tela" class="cx-tela"></div>
       </section>
@@ -1378,6 +1380,7 @@
   <script src="/nota.js"></script>
   <script src="/privacidade.js"></script>
   <script src="/eventos.js"></script>
+  <script src="/orcamento.js"></script>
   <script src="/avisos.js"></script>
   <script src="/conexoes.js"></script>
   <script src="/boasvindas.js"></script>

@@ -410,6 +410,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "privacidade.js"), "application/javascript; charset=utf-8")
         if p == "/eventos.js":
             return self._send_file(os.path.join(STATIC_DIR, "eventos.js"), "application/javascript; charset=utf-8")
+        if p == "/orcamento.js":
+            return self._send_file(os.path.join(STATIC_DIR, "orcamento.js"), "application/javascript; charset=utf-8")
         if p == "/avisos.js":
             return self._send_file(os.path.join(STATIC_DIR, "avisos.js"), "application/javascript; charset=utf-8")
         if p == "/pedagio-pix.svg":
@@ -537,6 +539,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/preco-no-dia":
             import lancamentos
             return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
+        if p == "/api/orcamento":
+            import orcamento
+            res = orcamento.mes((qs.get("mes") or [""])[0])
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
             import nota_corretagem
             res = nota_corretagem.operacoes_do_dia((qs.get("data") or [""])[0], (qs.get("corretora") or [""])[0])
@@ -1046,6 +1052,15 @@ class Handler(BaseHTTPRequestHandler):
             import eventos_manuais
             res = eventos_manuais.lancar(body)
             return self._send_json(res, 200 if res.get("ok") else 400)
+        if p.startswith("/api/orcamento/"):
+            import orcamento
+            acao = p.rsplit("/", 1)[-1]
+            res = (orcamento.salvar_renda(str(body.get("mes") or ""), body.get("renda_base")) if acao == "renda"
+                   else orcamento.lancar_renda_extra(str(body.get("data") or ""), str(body.get("descricao") or ""), body.get("valor")) if acao == "renda-extra"
+                   else orcamento.lancar_despesa(str(body.get("data") or ""), body.get("valor"), body.get("categoria_id"), str(body.get("descricao") or "")) if acao == "despesa"
+                   else orcamento.salvar_categorias(str(body.get("mes") or ""), body.get("categorias") or []) if acao == "categorias"
+                   else {"ok": False, "erro": "Ação desconhecida."})
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
             import nota_corretagem
             res = nota_corretagem.salvar(str(body.get("data") or ""), str(body.get("corretora") or ""), body.get("taxas"),
@@ -1450,6 +1465,11 @@ class Handler(BaseHTTPRequestHandler):
             if mid.isdigit():
                 import lancamentos
                 return self._send_json(lancamentos.apagar(int(mid)))
+        if p.startswith("/api/orcamento/despesa/") or p.startswith("/api/orcamento/renda-extra/"):
+            oid = p.split("/")[-1]
+            if oid.isdigit():
+                import orcamento
+                return self._send_json(orcamento.apagar("despesa" if "/despesa/" in p else "renda", int(oid)))
         if p.startswith("/api/anotacoes/"):
             nid = p.split("/")[-1]
             if nid.isdigit():

@@ -26,6 +26,7 @@ const AREAS = [
   { id: "mercado", nome: "Mercado", abas: [["mercado", "Explorar B3"], ["pagadoras", "Pagadoras da bolsa"], ["lobos", "Lente dos lobos"], ["crises", "Crises e PDFs"]] },
   { id: "trader", nome: "Trader", abas: [["pregao", "Pregão ao vivo"], ["terminal", "Gráfico"], ["opcoes", "Opções"], ["simulacao", "Backtest e replay"]] },
   { id: "estrategias", nome: "Estratégias", abas: [["estrategias", "Métodos"], ["regra", "Criar regra"], ["carteiras-teste", "Carteiras de teste"]] },
+  { id: "orcamento", nome: "Orçamento", abas: [["orcamento", "Mês"]] },
   { id: "alertas", nome: "Alertas", abas: [["alertas", "Alertas"]] },
   { id: "pedagio", nome: "Pedágio", abas: [["pedagio", "Pedágio"]] },
   { id: "ajustes", nome: "Conexões: APIs e IA", abas: [["config", "Conexões"]] },

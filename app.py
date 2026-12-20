@@ -404,6 +404,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/imposto.js":
             return self._send_file(os.path.join(STATIC_DIR, "imposto.js"), "application/javascript; charset=utf-8")
+        if p == "/nota.js":
+            return self._send_file(os.path.join(STATIC_DIR, "nota.js"), "application/javascript; charset=utf-8")
         if p == "/avisos.js":
             return self._send_file(os.path.join(STATIC_DIR, "avisos.js"), "application/javascript; charset=utf-8")
         if p == "/pedagio-pix.svg":
@@ -531,6 +533,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/preco-no-dia":
             import lancamentos
             return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
+        if p == "/api/movimentacoes/nota":
+            import nota_corretagem
+            res = nota_corretagem.operacoes_do_dia((qs.get("data") or [""])[0], (qs.get("corretora") or [""])[0])
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes":
             tk = (qs.get("ticker") or [""])[0]
             from dividendos import corretoras_usadas
@@ -1013,6 +1019,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": False, "erro": "Informe o ticker."}, 400)
             pct = body.get("pct")
             return self._send_json(definir_ideal(tk, float(pct) if pct not in (None, "") else None))
+        if p == "/api/movimentacoes/nota":
+            import nota_corretagem
+            res = nota_corretagem.salvar(str(body.get("data") or ""), str(body.get("corretora") or ""), body.get("taxas"),
+                                         existentes=body.get("existentes") or [], novas=body.get("novas") or [],
+                                         simular=bool(body.get("simular")), liquido=body.get("liquido"))
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p in ("/api/movimentacoes/corretora", "/api/movimentacoes/detalhes"):
             from dividendos import detalhar_lancamento
             try:

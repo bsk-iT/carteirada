@@ -190,6 +190,15 @@
       <div class="fd-papeis">${it.map((x) => `<span>${e(x.ticker)} · ${dataBR(x.data)}</span>`).join("")}</div></div>`;
   }
 
+  /* O extrato da B3 não traz as taxas: compra e venda sem elas deixam o imposto no teto. A nota de corretagem resolve. */
+  function notaCardHtml() {
+    const n = AP?.sem_custos || 0;
+    if (!n || !window.abrirNotaCorretagem) return "";
+    return `<div class="card fd-card"><div class="card-head-row"><div><h3>${n === 1 ? "1 operação sem as taxas da nota" : `${n} operações sem as taxas da nota`}</h3>
+        <p class="muted">Corretagem, emolumentos e liquidação somam no custo da compra e saem do valor da venda: reduzem o imposto. Informe o total de cada nota e o app divide entre as operações do pregão.</p></div>
+        <div class="card-acoes"><button type="button" class="pill-btn pill-orange" data-nota-abrir>Informar nota de corretagem</button></div></div></div>`;
+  }
+
   function abrirBonus() {
     const it = AP?.bonificacoes_sem_custo || [];
     if (!it.length || !window.abrirGaveta) return;
@@ -232,6 +241,7 @@
         <p class="ir-veredito ${r.darf_total ? "deve" : "ok"}">${veredito(r)}</p></div>
       ${fd}
       ${bonusCardHtml()}
+      ${notaCardHtml()}
       ${UI.faixa([
         { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"} · código 6015${r.darf_total_hoje > r.darf_total + 0.004 ? ` · ${brl(r.darf_total_hoje)} pagando hoje, com multa e juros dos vencidos` : ""}${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
         { rot: "Lucro que ficou isento", val: UI.dinheiro(r.ganho_isento), cls: r.ganho_isento ? "pos" : "", sub: "ações em meses com vendas até R$ 20 mil não pagam IR" },
@@ -255,6 +265,7 @@
     if (!ev.target.closest("#ir-root")) return;
     if (ev.target.closest("[data-fd-abrir]")) { window.FaltamDatas?.abrir(() => { AP = null; carregar(); }); return; }
     if (ev.target.closest("[data-bonus-abrir]")) { abrirBonus(); return; }
+    if (ev.target.closest("[data-nota-abrir]")) { window.abrirNotaCorretagem({ aoSalvar: () => { AP = null; carregar(); } }); return; }
     const a = ev.target.closest("[data-ano]");
     if (a) { ANO = +a.dataset.ano; AP = null; DARF = null; carregar(); return; }
     const ab = ev.target.closest("[data-ir-aba]");

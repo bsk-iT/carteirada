@@ -498,15 +498,15 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
     if sem_taxa:
         avisos.append(f"{sem_taxa} compra{'s' if sem_taxa > 1 else ''} e venda{'s' if sem_taxa > 1 else ''} sem os custos da nota de corretagem "
                       "(corretagem, emolumentos e taxa de liquidação): o extrato da B3 não traz esses valores. Eles entram no custo da compra e "
-                      "diminuem o valor da venda, ou seja, reduzem o imposto: sem eles, o valor aqui é o teto. Informe os custos de cada nota "
-                      "em Compras e vendas (campo \"Custos da nota\"). O IR retido na fonte (\"dedo-duro\") é calculado pela regra e confere com a nota.")
+                      "diminuem o valor da venda, ou seja, reduzem o imposto: sem eles, o valor aqui é o teto. Informe o total de taxas de cada nota "
+                      "em Compras e vendas, no botão \"Nota de corretagem\": o app divide entre as operações do pregão. O IR retido na fonte (\"dedo-duro\") é calculado pela regra e confere com a nota.")
     if any(v["tipo"] == "unit" for v in r["vendas"]):
         avisos.append("Units foram tratadas sem a isenção de R$ 20 mil (posição conservadora): a Receita não deixa claro e há contadores que consideram isenta.")
     if any(v["tipo"] == "outro" for v in r["vendas"]):
         avisos.append("Há papéis sem classificação conhecida, tratados como operação comum (15%): " +
                       ", ".join(sorted({v['ticker'] for v in r['vendas'] if v['tipo'] == 'outro'})) + ".")
     return {
-        "ok": True, "ano": ano, "anos": anos, "meses": saida,
+        "ok": True, "ano": ano, "anos": anos, "meses": saida, "sem_custos": sem_taxa,
         "resumo": {"darf_total": round(total_darf, 2), "darfs": sum(1 for m in saida if m["darf"]),
                    "darf_total_hoje": round(sum((m["darf"].get("atraso") or {}).get("total", m["darf"]["valor"]) for m in saida if m["darf"]), 2),
                    "abaixo_de_10_guardado": round(saida[-1]["acumulado_para_proximo"], 2) if saida else 0.0,

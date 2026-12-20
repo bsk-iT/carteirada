@@ -1,0 +1,100 @@
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+DIA = (date.today() - timedelta(days=10)).isoformat()
+
+
+class TestRateio(unittest.TestCase):
+    def test_proporcional_ao_valor_e_soma_exata(self):
+        from nota_corretagem import ratear
+        partes = ratear([3850.0, 1000.0, 150.0], 12.47)
+        self.assertAlmostEqual(sum(partes), 12.47, places=9)
+        self.assertEqual(partes[1:], [2.49, 0.37])   # truncadas; o centavo que sobra vai para a maior linha
+        self.assertEqual(partes[0], 9.61)
+
+    def test_muitas_linhas_iguais_nunca_ficam_negativas(self):
+        from nota_corretagem import ratear
+        partes = ratear([100.0] * 10, 0.06)
+        self.assertTrue(all(p >= 0 for p in partes))
+        self.assertAlmostEqual(sum(partes), 0.06, places=9)
+
+    def test_taxa_zero_zera_os_custos(self):
+        from nota_corretagem import ratear
+        self.assertEqual(ratear([10.0, 20.0], 0), [0.0, 0.0])
+
+
+class TestNota(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"CARTEIRADA_DB_PATH": os.path.join(self.tmp.name, "p.db"),
+                                                "CARTEIRADA_BOLSA_DB_PATH": os.path.join(self.tmp.name, "b.db")})
+        self.env.start()
+        from db import init_db
+        init_db(popular_exemplos=False)
+        import lancamentos as L
+        self.petr = L.lancar("PETR4", "compra", DIA, 100, 38.5, corretora="XP")["id"]
+        self.vale = L.lancar("VALE3", "compra", DIA, 10, 60, corretora="")["id"]   # veio do extrato sem corretora
+        self.itub = L.lancar("ITUB4", "compra", DIA, 10, 30, corretora="Rico")["id"]
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def _mov(self, mid):
+        from db import conectar
+        with conectar() as c:
+            return dict(c.execute("SELECT custos, instituicao FROM movimentacoes WHERE id = ?", (mid,)).fetchone())
+
+    def test_lista_so_a_corretora_e_as_sem_corretora(self):
+        import nota_corretagem as N
+        ids = {m["id"] for m in N.operacoes_do_dia(DIA, "XP")["operacoes"]}
+        self.assertEqual(ids, {self.petr, self.vale})
+
+    def test_simular_nao_grava(self):
+        import nota_corretagem as N
+        r = N.salvar(DIA, "XP", "4,50", existentes=[self.petr, self.vale], simular=True, liquido="-4.454,50")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["diferenca_liquido"], 0.0)
+        self.assertEqual(self._mov(self.petr)["custos"], 0)
+
+    def test_grava_rateio_preenche_corretora_e_lanca_linha_nova(self):
+        import nota_corretagem as N
+        from db import conectar
+        r = N.salvar(DIA, "XP", "10", existentes=[self.petr, self.vale],
+                     novas=[{"ticker": "BBAS3", "tipo": "compra", "quantidade": "50", "preco": "27,50"}])
+        self.assertTrue(r["ok"], r)
+        nova = r["novas"][0]
+        self.assertAlmostEqual(self._mov(self.petr)["custos"] + self._mov(self.vale)["custos"] + self._mov(nova["id"])["custos"], 10.0)
+        self.assertEqual(self._mov(self.vale)["instituicao"], "XP")
+        self.assertEqual(self._mov(nova["id"])["instituicao"], "XP")
+        with conectar() as c:
+            self.assertEqual(c.execute("SELECT quantidade FROM ativos WHERE ticker = 'BBAS3'").fetchone()[0], 50)
+
+    def test_venda_acima_da_posicao_nao_grava_nada(self):
+        import nota_corretagem as N
+        from db import conectar
+        with conectar() as c:
+            antes = c.execute("SELECT COUNT(*) FROM movimentacoes").fetchone()[0]
+        r = N.salvar(DIA, "XP", "5", existentes=[self.petr],
+                     novas=[{"ticker": "BBAS3", "tipo": "compra", "quantidade": 10, "preco": 20},
+                            {"ticker": "PETR4", "tipo": "venda", "quantidade": 500, "preco": 40}])
+        self.assertFalse(r["ok"])
+        with conectar() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM movimentacoes").fetchone()[0], antes)
+        self.assertEqual(self._mov(self.petr)["custos"], 0)
+
+    def test_recusa_operacao_de_outra_corretora(self):
+        import nota_corretagem as N
+        r = N.salvar(DIA, "XP", "5", existentes=[self.itub])
+        self.assertFalse(r["ok"])
+        self.assertIn("RICO", r["erro"])
+
+
+if __name__ == "__main__":
+    unittest.main()

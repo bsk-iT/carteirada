@@ -3851,3 +3851,54 @@ body.bv-sinc .bv .bv-palco, body.bv-sinc .bv .bv-fundo { display: none; }
 .mov-custos .mov-corretora-in { min-width: 90px; text-align: right; }
 .ir-origem.ir-conferido { color: var(--amber); }
 .mov-dica { margin: 0 0 12px; padding: 10px 14px; border-left: 2px solid var(--amber); color: var(--text); font-size: 13px; line-height: 1.5; }
+
+/* ===== NOTA DE CORRETAGEM: as taxas da nota divididas entre as operações do pregão ===== */
+.nc-pendentes { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin-top: -4px; }
+.nc-pendentes[hidden] { display: none; }
+.nc-pendentes > span { font-size: 12px; color: var(--text-2); }
+.nc-pendentes > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.nc-chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--surface-2);
+  color: var(--text-2); font: 500 12px/1 var(--font-board); font-variant-numeric: tabular-nums; cursor: pointer; transition: background 140ms ease, color 140ms ease; }
+.nc-chip small { font-size: 11px; color: var(--muted); }
+.nc-chip:hover { color: var(--text); }
+.nc-chip.on { background: var(--tinta-ambar); color: var(--amber); }
+.nc-bloco { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.nc-bloco > h4 { margin: 0 0 4px; font: 700 15px/24px var(--font-head); letter-spacing: .04em; text-transform: uppercase; }
+.nc-vazio { margin: 0; padding: 12px 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.nc-op { display: grid; grid-template-columns: 20px 72px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; cursor: pointer; }
+.nc-op + .nc-op { box-shadow: 0 -1px 0 var(--surface-2); }
+.nc-op .mov-tipo { justify-self: start; }
+.nc-op.off .nc-papel, .nc-op.off .nc-valor, .nc-op.off .mov-tipo { opacity: .45; }
+.nc-papel, .nc-valor { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nc-papel b { font-size: 14px; }
+.nc-papel small, .nc-valor small { font-size: 12px; color: var(--text-2); }
+.nc-valor { align-items: flex-end; text-align: right; }
+.nc-valor b { font-family: var(--font-board); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.nc-valor small { font-family: var(--font-board); font-variant-numeric: tabular-nums; }
+.nc-valor s { color: var(--muted); margin-right: 4px; }
+.nc-nova { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px 96px 32px; align-items: center; gap: 8px; padding: 8px 0; box-shadow: 0 -1px 0 var(--surface-2); }
+.nc-nova input { width: 100%; min-width: 0; }
+.nc-nova input[data-k="ticker"] { text-transform: uppercase; }
+.nc-nova input[data-k="ticker"]::placeholder { text-transform: none; }
+.nc-tipo { height: 32px; border: 0; cursor: pointer; }
+.nc-tirar { width: 32px; height: 32px; font-size: 18px; color: var(--muted) !important; }
+.nc-tirar:hover { color: var(--down) !important; text-decoration: none !important; }
+.nc-nova-taxa { grid-column: 2 / -1; font-size: 12px; color: var(--text-2); font-family: var(--font-board); font-variant-numeric: tabular-nums; }
+.nc-nova-taxa:empty { display: none; }
+.nc-acrescentar { align-self: flex-start; height: 40px; padding: 0; font-size: 13px; font-weight: 600; }
+.nc-dica { grid-column: 1 / -1; margin: -8px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.nc-resumo { grid-column: 1 / -1; }
+.nc-resumo:empty { display: none; }
+.nc-resumo dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 0; padding: 16px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.nc-resumo dl > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nc-resumo dt { font-size: 12px; color: var(--text-2); }
+.nc-resumo dd { margin: 0; font-family: var(--font-board); font-size: 18px; line-height: 24px; font-variant-numeric: tabular-nums; color: var(--text); text-align: left; }
+.nc-confere { margin: 12px 0 0; font-size: 13px; line-height: 1.5; }
+.nc-confere.ok { color: var(--up); }
+.nc-confere.dif { color: var(--amber); }
+.nc-aviso { margin: 0; padding: 12px 16px; border-radius: var(--radius-sm); background: var(--tinta-neg); color: var(--down); font-size: 13px; line-height: 1.5; }
+@media (max-width: 767px) {
+  .nc-nova { grid-template-columns: 72px minmax(0, 1fr) 32px; }
+  .nc-nova input[data-k="quantidade"], .nc-nova input[data-k="preco"] { grid-row: 2; }
+  .nc-nova input[data-k="quantidade"] { grid-column: 1 / 2; } .nc-nova input[data-k="preco"] { grid-column: 2 / -1; }
+}

@@ -28,7 +28,6 @@ const AREAS = [
   { id: "estrategias", nome: "Estratégias", abas: [["estrategias", "Métodos"], ["regra", "Criar regra"], ["carteiras-teste", "Carteiras de teste"]] },
   { id: "orcamento", nome: "Orçamento", abas: [["orcamento", "Mês"]] },
   { id: "alertas", nome: "Alertas", abas: [["alertas", "Alertas"]] },
-  { id: "pedagio", nome: "Pedágio", abas: [["pedagio", "Pedágio"]] },
   { id: "ajustes", nome: "Conexões: APIs e IA", abas: [["config", "Conexões"]] },
 ];
 const AREA_DA_ABA = Object.fromEntries(AREAS.flatMap((a) => a.abas.map(([t]) => [t, a])));

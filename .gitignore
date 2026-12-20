@@ -4,6 +4,15 @@ data/
 *.sqlite
 *.sqlite3
 *.log
+# Arquivos pessoais soltos fora de data/: extratos, notas de corretagem, planilhas e credenciais
+*.csv
+*.xlsx
+*.xls
+*.ofx
+*.pdf
+.env
+.env.*
+whatsapp/sessao/
 
 # Python
 __pycache__/

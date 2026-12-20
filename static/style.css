@@ -3957,3 +3957,19 @@ html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #ta
   .orc-barra { grid-column: 1 / -1; grid-row: 2; }
   .orc-cat-num { display: none; }
 }
+/* orçamento: regras e prévia do extrato importado */
+.orc-arquivo { cursor: pointer; }
+.orc-regras, .orc-imps { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.orc-regra { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr) 32px; align-items: center; gap: 8px; }
+.orc-regra input, .orc-regra select { width: 100%; min-width: 0; }
+.orc-regra > span { color: var(--muted); text-align: center; }
+.orc-imp { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 8px 0; }
+.orc-imp + .orc-imp { box-shadow: 0 -1px 0 var(--surface-2); }
+.orc-imp select, .orc-imp .orc-imp-renda { grid-column: 2 / -1; width: 100%; min-width: 0; }
+.orc-imp-desc { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.orc-imp-desc b { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.orc-imp-desc small, .orc-imp-renda { font-size: 12px; color: var(--text-2); }
+.orc-imp-valor { font-family: var(--font-board); font-size: 13px; font-variant-numeric: tabular-nums; }
+.orc-imp-valor.pos { color: var(--up); }
+.orc-imp.off .orc-imp-desc, .orc-imp.off .orc-imp-valor { opacity: .5; }
+.orc-imp.ja { opacity: .5; }

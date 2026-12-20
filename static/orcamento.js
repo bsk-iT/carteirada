@@ -34,6 +34,8 @@
         </div>
         <div class="card-acoes"><button type="button" class="pill-btn" data-orc="renda">Renda do mês</button>
           <button type="button" class="pill-btn" data-orc="categorias">Categorias</button>
+          <button type="button" class="pill-btn" data-orc="regras">Regras</button>
+          <label class="pill-btn orc-arquivo">Importar extrato<input type="file" id="orc-extrato" accept=".csv,.xlsx,.ofx,.qif,.sta,.mt940,.txt" hidden></label>
           <button type="button" class="pill-btn pill-orange" data-orc="despesa">Lançar despesa</button></div>
       </div>
       ${UI.faixa([
@@ -71,6 +73,15 @@
         <label class="fld fld-wide"><span>Descrição</span><input name="descricao" autocomplete="off" placeholder="Mercado" maxlength="120" required></label>
         <label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${D.categorias.map((c) => `<option value="${c.id}">${e(c.nome)}</option>`).join("")}</select></label>`,
       enviar: "Lançar despesa",
+      aoAbrir: (dlg, form) => {
+        // a regra que casa com a descrição escolhe a categoria, até a pessoa mudar a categoria à mão
+        let mexeu = false;
+        form.categoria_id.addEventListener("change", () => { mexeu = true; });   // atribuir .value por código não dispara change
+        form.descricao.addEventListener("input", () => {
+          const cid = mexeu ? null : regraPara(form.descricao.value);
+          if (cid && D.categorias.some((c) => c.id === cid)) form.categoria_id.value = String(cid);
+        });
+      },
       aoEnviar: async (v, dlg) => {
         const r = await manda("/api/orcamento/despesa", v);
         if (!r.ok) { dlg.erro(r.erro || "Não deu para lançar."); return false; }
@@ -149,12 +160,98 @@
     });
   }
 
+  const sem = (t) => String(t || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const regraPara = (desc) => { const d = sem(desc); return (D.regras || []).find((r) => sem(r.contem) && d.includes(sem(r.contem)))?.categoria_id || null; };
+
+  function abrirRegras() {
+    let linhas = (D.regras || []).map((r) => ({ contem: r.contem, categoria_id: r.categoria_id }));
+    const opcoes = (sel) => D.categorias.map((c) => `<option value="${c.id}" ${c.id === +sel ? "selected" : ""}>${e(c.nome)}</option>`).join("");
+    const corpo = () => (linhas.length ? linhas.map((r, i) => `<div class="orc-regra" data-i="${i}">
+        <input data-k="contem" value="${e(r.contem)}" placeholder="ifood" aria-label="Texto que a descrição contém" maxlength="80">
+        <span aria-hidden="true">→</span>
+        <select data-k="categoria_id" aria-label="Categoria" class="sem-escolha">${opcoes(r.categoria_id)}</select>
+        <button type="button" class="link-btn nc-tirar" data-orc-tirar-regra="${i}" aria-label="Tirar a regra">×</button></div>`).join("")
+      : `<p class="muted">Nenhuma regra ainda.</p>`) + `<button type="button" class="link-btn nc-acrescentar" data-orc-nova-regra>+ Acrescentar regra</button>`;
+    window.abrirGaveta({
+      titulo: "Regras", ajuda: "Quando a descrição contém o texto (sem diferenciar maiúsculas e acentos), a despesa já vem nessa categoria: no extrato importado e ao lançar à mão. Vale a primeira que casar, de cima para baixo.",
+      campos: `<div class="orc-regras" id="orc-regras">${corpo()}</div>`, enviar: "Salvar regras",
+      aoAbrir: (dlg) => {
+        const refaz = () => { dlg.querySelector("#orc-regras").innerHTML = corpo(); };
+        dlg.addEventListener("input", (ev) => { const l = ev.target.closest(".orc-regra"); if (l) linhas[+l.dataset.i][ev.target.dataset.k] = ev.target.value; });
+        dlg.addEventListener("change", (ev) => { const l = ev.target.closest(".orc-regra"); if (l) linhas[+l.dataset.i][ev.target.dataset.k] = ev.target.value; });
+        dlg.addEventListener("click", (ev) => {
+          if (ev.target.closest("[data-orc-nova-regra]")) { linhas.push({ contem: "", categoria_id: D.categorias[0]?.id }); refaz(); dlg.querySelector(".orc-regra:last-of-type input")?.focus(); return; }
+          const t = ev.target.closest("[data-orc-tirar-regra]");
+          if (t) { linhas.splice(+t.dataset.orcTirarRegra, 1); refaz(); }
+        });
+      },
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/regras", { regras: linhas });
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.(r.regras === 1 ? "1 regra salva." : `${r.regras} regras salvas.`, "ok");
+        carregar();
+      },
+    });
+  }
+
+  function abrirPrevia(linhas) {
+    const saidas = linhas.filter((x) => x.valor < 0);
+    // entradas começam desmarcadas: o salário já está na renda base, e importá-lo contaria duas vezes
+    linhas.forEach((x) => { x.marcada = !x.ja_importada && x.valor < 0; });
+    const opcoes = (sel) => `<option value="">Escolha a categoria</option>` + D.categorias.map((c) => `<option value="${c.id}" ${c.id === +sel ? "selected" : ""}>${e(c.nome)}</option>`).join("");
+    const linha = (x, i) => `<div class="orc-imp${x.ja_importada ? " ja" : ""}${x.marcada ? "" : " off"}" data-i="${i}">
+        <input type="checkbox" data-imp-marca ${x.marcada ? "checked" : ""} ${x.ja_importada ? "disabled" : ""} aria-label="Importar ${e(x.descricao)}">
+        <span class="orc-imp-desc"><b>${e(x.descricao)}</b><small>${dataBR(x.data)}/${x.data.slice(2, 4)}${x.ja_importada ? " · já importada" : ""}</small></span>
+        <span class="orc-imp-valor num ${x.valor < 0 ? "" : "pos"}">${x.valor < 0 ? brl(-x.valor) : "+" + brl(x.valor)}</span>
+        ${x.valor < 0 ? `<select data-imp-cat class="sem-escolha" aria-label="Categoria de ${e(x.descricao)}" ${x.ja_importada ? "disabled" : ""}>${opcoes(x.categoria_id)}</select>`
+          : `<small class="orc-imp-renda">entra como renda extra</small>`}</div>`;
+    window.abrirGaveta({
+      titulo: "Importar extrato",
+      ajuda: `${linhas.length} ${linhas.length === 1 ? "linha" : "linhas"} no arquivo: ${saidas.length} ${saidas.length === 1 ? "saída" : "saídas"}. Confira a categoria de cada saída; as regras já escolheram o que conseguiram. Entradas ficam de fora, a não ser que você marque.`,
+      campos: `<div class="orc-imps">${linhas.map(linha).join("")}</div><p class="orc-total" id="orc-imp-total" aria-live="polite"></p>`,
+      enviar: "Importar",
+      aoAbrir: (dlg, form) => {
+        const pinta = () => {
+          const m = linhas.filter((x) => x.marcada), falta = m.filter((x) => x.valor < 0 && !x.categoria_id).length;
+          dlg.querySelector("#orc-imp-total").textContent = `${m.length} ${m.length === 1 ? "linha marcada" : "linhas marcadas"}${falta ? ` · ${falta} sem categoria` : ""}.`;
+          form.querySelector('button[type="submit"]').textContent = m.length ? `Importar ${m.length}` : "Importar";
+        };
+        dlg.addEventListener("change", (ev) => {
+          const el = ev.target.closest(".orc-imp");
+          if (!el) return;
+          const x = linhas[+el.dataset.i];
+          if (ev.target.matches("[data-imp-marca]")) { x.marcada = ev.target.checked; el.classList.toggle("off", !x.marcada); }
+          if (ev.target.matches("[data-imp-cat]")) { x.categoria_id = ev.target.value ? +ev.target.value : null; if (x.categoria_id && !x.marcada) { x.marcada = true; el.querySelector("[data-imp-marca]").checked = true; el.classList.remove("off"); } }
+          pinta();
+        });
+        pinta();
+      },
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/importar", { linhas: linhas.filter((x) => x.marcada) });
+        if (!r.ok) { dlg.erro(r.erro); const f = dlg.querySelector("form"); f.scrollTop = f.scrollHeight; return false; }
+        window.toast?.(`Importado: ${r.despesas} ${r.despesas === 1 ? "despesa" : "despesas"}${r.rendas ? `, ${r.rendas} ${r.rendas === 1 ? "entrada" : "entradas"}` : ""}${r.puladas ? `; ${r.puladas} já ${r.puladas === 1 ? "estava" : "estavam"} no orçamento` : ""}.`, "ok");
+        carregar();
+      },
+    });
+  }
+
+  document.addEventListener("change", async (ev) => {
+    if (ev.target.id !== "orc-extrato") return;
+    const f = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!f) return;
+    const b64 = await new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = erro; r.readAsDataURL(f); }).catch(() => null);
+    const r = b64 ? await manda("/api/orcamento/extrato", { arquivo: b64 }) : { ok: false, erro: "Não consegui ler o arquivo." };
+    if (!r.ok) { window.toast?.(r.erro || "Não consegui ler o extrato.", "erro", 9000); return; }
+    abrirPrevia(r.linhas);
+  });
+
   document.addEventListener("click", async (ev) => {
     if (!ev.target.closest("#orc-root")) return;
     const m = ev.target.closest("[data-orc-mes]");
     if (m) { MES = somaMes(MES, +m.dataset.orcMes); return carregar(); }
     const a = ev.target.closest("[data-orc]");
-    if (a) return a.dataset.orc === "despesa" ? abrirDespesa() : a.dataset.orc === "renda" ? abrirRenda() : abrirCategorias();
+    if (a) return a.dataset.orc === "despesa" ? abrirDespesa() : a.dataset.orc === "renda" ? abrirRenda() : a.dataset.orc === "regras" ? abrirRegras() : abrirCategorias();
     const ap = ev.target.closest("[data-orc-apagar]");
     if (ap) {
       if (!ap.dataset.confirma) { ap.dataset.confirma = "1"; ap.textContent = "apagar mesmo?"; ap.classList.add("perigo"); return; }

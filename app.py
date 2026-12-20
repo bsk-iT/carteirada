@@ -809,6 +809,8 @@ class Handler(BaseHTTPRequestHandler):
         p = parsed.path
         if p == "/api/backup/restaurar" and int(self.headers.get("Content-Length", "0") or 0) > 300 * 1024 * 1024:
             return self._send_json({"ok": False, "erro": "O arquivo passa de 200 MB: não parece um backup da carteira."}, 413)
+        if p == "/api/orcamento/extrato" and int(self.headers.get("Content-Length", "0") or 0) > 30 * 1024 * 1024:
+            return self._send_json({"ok": False, "erro": "O arquivo passa de 20 MB: não parece um extrato."}, 413)
         body = self._read_json()
         if p == "/api/notificacoes/fila/processar" and ROTINAS.modo_offline:
             return self._send_json({"ok":False,"erro":"O envio está pausado no modo offline."})
@@ -1059,6 +1061,11 @@ class Handler(BaseHTTPRequestHandler):
                    else orcamento.lancar_renda_extra(str(body.get("data") or ""), str(body.get("descricao") or ""), body.get("valor")) if acao == "renda-extra"
                    else orcamento.lancar_despesa(str(body.get("data") or ""), body.get("valor"), body.get("categoria_id"), str(body.get("descricao") or "")) if acao == "despesa"
                    else orcamento.salvar_categorias(str(body.get("mes") or ""), body.get("categorias") or []) if acao == "categorias"
+                   # sem o campo "regras" (lista) não mexe em nada: um corpo vazio não pode apagar todas as regras
+                   else (orcamento.salvar_regras(body["regras"]) if isinstance(body.get("regras"), list)
+                         else {"ok": False, "erro": "Envie a lista de regras."}) if acao == "regras"
+                   else orcamento.ler_extrato(str(body.get("arquivo") or "")) if acao == "extrato"
+                   else orcamento.importar(body.get("linhas") or []) if acao == "importar"
                    else {"ok": False, "erro": "Ação desconhecida."})
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":

@@ -5,6 +5,7 @@ que já passaram. Mês novo herda a renda base e a divisão do mês anterior mai
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from db import agora_iso, conectar
@@ -16,7 +17,8 @@ class _Recusa(Exception):
     """Levantada dentro do `with conectar`: o sqlite desfaz o que a função já tinha feito (inclusive criar o mês)."""
 
 
-def _tabelas(conn) -> None:
+def _tabelas(conn, semente: bool = True) -> None:
+    """Cria as tabelas do orçamento. `semente` grava as categorias 50/30/20 da primeira vez; a prévia do extrato não grava."""
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS orc_categorias (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, pct REAL NOT NULL DEFAULT 0,
             ordem INTEGER NOT NULL DEFAULT 0, arquivada INTEGER NOT NULL DEFAULT 0);
@@ -28,7 +30,12 @@ def _tabelas(conn) -> None:
             valor REAL NOT NULL, descricao TEXT NOT NULL, criado_em TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS orc_despesas_mes ON orc_despesas (mes);
         CREATE TABLE IF NOT EXISTS orc_inicial (categoria_id INTEGER PRIMARY KEY, pct REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS orc_regras (id INTEGER PRIMARY KEY AUTOINCREMENT, contem TEXT NOT NULL, categoria_id INTEGER NOT NULL,
+            ordem INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS orc_importados (hash TEXT PRIMARY KEY, tipo TEXT NOT NULL, item_id INTEGER NOT NULL, criado_em TEXT NOT NULL);
     """)
+    if not semente:
+        return
     if not conn.execute("SELECT 1 FROM orc_categorias LIMIT 1").fetchone():
         for i, (n, p) in enumerate(PADRAO):
             cid = conn.execute("INSERT INTO orc_categorias (nome, pct, ordem) VALUES (?, ?, ?)", (n, p, i)).lastrowid
@@ -89,6 +96,7 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
         despesas = [dict(r) for r in conn.execute(
             "SELECT d.id, d.data, d.valor, d.descricao, d.categoria_id, c.nome AS categoria FROM orc_despesas d "
             "LEFT JOIN orc_categorias c ON c.id = d.categoria_id WHERE d.mes = ? ORDER BY d.data DESC, d.id DESC", (mm,))]
+        regras = _regras(conn)
     renda = round(base + sum(r["valor"] for r in rendas), 2)
     for c in cats:
         c["limite"] = round(renda * c["pct"] / 100, 2)
@@ -96,7 +104,116 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
         c["saldo"] = round(c["limite"] - c["gasto"], 2)
     gasto = round(sum(d["valor"] for d in despesas), 2)
     return {"ok": True, "mes": mm, "renda_base": base, "rendas": rendas, "renda": renda, "gasto": gasto, "sobra": round(renda - gasto, 2),
-            "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas}
+            "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas, "regras": regras}
+
+
+# ------------------------------------------------------------------ regras de categoria e importação do extrato
+def _regras(conn) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT r.id, r.contem, r.categoria_id, c.nome AS categoria FROM orc_regras r JOIN orc_categorias c ON c.id = r.categoria_id "
+        "WHERE c.arquivada = 0 ORDER BY r.ordem, r.id")]
+
+
+def _casa(regras: list[dict], descricao: str) -> int | None:
+    """A primeira regra cujo texto aparece na descrição (sem diferenciar maiúsculas e acentos)."""
+    from extrato_b3 import _norm
+    d = _norm(descricao)
+    return next((r["categoria_id"] for r in regras if _norm(r["contem"]) and _norm(r["contem"]) in d), None)
+
+
+def salvar_regras(regras: list, db_path: str | None = None) -> dict:
+    """Troca a lista inteira de regras: [{contem, categoria_id}], na ordem em que valem."""
+    linhas = []
+    for r in regras or []:
+        t = str(r.get("contem") or "").strip()
+        try:
+            cid = int(r.get("categoria_id"))
+        except (TypeError, ValueError):
+            return {"ok": False, "erro": f"Escolha a categoria da regra \"{t or '?'}\"."}
+        if len(t) < 2:
+            return {"ok": False, "erro": "O texto de cada regra precisa ter pelo menos 2 letras."}
+        linhas.append((t[:80], cid))
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            ativas = {r[0] for r in conn.execute("SELECT id FROM orc_categorias WHERE arquivada = 0")}
+            if any(cid not in ativas for _, cid in linhas):
+                raise _Recusa("Uma regra aponta para uma categoria que não existe mais.")
+            conn.execute("DELETE FROM orc_regras")
+            conn.executemany("INSERT INTO orc_regras (contem, categoria_id, ordem) VALUES (?, ?, ?)", [(t, c, i) for i, (t, c) in enumerate(linhas)])
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
+    return {"ok": True, "regras": len(linhas)}
+
+
+def ler_extrato(arquivo_b64: str, db_path: str | None = None) -> dict:
+    """Prévia do extrato: cada linha com a categoria que a regra sugere e se já foi importada antes. Não grava lançamento
+    (só garante que as tabelas do orçamento existem)."""
+    import extrato_banco
+    try:
+        linhas = extrato_banco.ler_base64(arquivo_b64)
+    except ValueError as ex:
+        return {"ok": False, "erro": str(ex)}
+    with conectar(db_path) as conn:
+        _tabelas(conn, semente=False)
+        regras = _regras(conn)
+        ja = {r[0] for r in conn.execute(f"SELECT hash FROM orc_importados WHERE hash IN ({','.join('?' * len(linhas))})", [x["hash"] for x in linhas])}
+    for x in linhas:
+        x["ja_importada"] = x["hash"] in ja
+        x["categoria_id"] = _casa(regras, x["descricao"]) if x["valor"] < 0 else None
+    linhas.sort(key=lambda x: x["data"], reverse=True)
+    return {"ok": True, "linhas": linhas}
+
+
+def importar(linhas: list, db_path: str | None = None) -> dict:
+    """Grava as linhas escolhidas na prévia: saída vira despesa na categoria escolhida, entrada vira renda extra.
+    Tudo ou nada; linha já importada antes é pulada."""
+    itens = []
+    for x in linhas or []:
+        d, t = _dia(str(x.get("data") or "")), str(x.get("descricao") or "").strip()[:120]
+        try:
+            v = round(float(x.get("valor")), 2)
+            if v != v or abs(v) == float("inf"):
+                raise ValueError
+        except (TypeError, ValueError):
+            return {"ok": False, "erro": "Linha do extrato com valor inválido. Leia o arquivo de novo."}
+        h = str(x.get("hash") or "")
+        if not d or not t or not v or not re.fullmatch(r"[0-9a-f]{20}", h):
+            return {"ok": False, "erro": "Linha do extrato incompleta. Leia o arquivo de novo."}
+        try:
+            cid = int(x.get("categoria_id")) if v < 0 else None
+        except (TypeError, ValueError):
+            cid = None   # sem categoria: só é erro se a linha ainda não foi importada (conferido dentro da transação)
+        itens.append((d, t, v, h, cid))
+    if not itens:
+        return {"ok": False, "erro": "Marque pelo menos uma linha do extrato."}
+    novos = {"despesas": 0, "rendas": 0, "puladas": 0}
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            for d, t, v, h, cid in itens:
+                if conn.execute("SELECT 1 FROM orc_importados WHERE hash = ?", (h,)).fetchone():
+                    novos["puladas"] += 1
+                    continue
+                if v < 0 and cid is None:
+                    raise _Recusa(f"Escolha a categoria de \"{t}\" ({d[8:10]}/{d[5:7]}) ou desmarque a linha.")
+                _garantir_mes(conn, d[:7])
+                if v < 0:
+                    if not conn.execute("SELECT 1 FROM orc_alocacao WHERE mes = ? AND categoria_id = ?", (d[:7], cid)).fetchone():
+                        raise _Recusa(f"A categoria de \"{t}\" não faz parte do orçamento de {d[5:7]}/{d[:4]}. Nada foi importado.")
+                    item = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                                        (d[:7], d, cid, -v, t, agora_iso())).lastrowid
+                    tipo = "despesa"
+                    novos["despesas"] += 1
+                else:
+                    item = conn.execute("INSERT INTO orc_rendas (mes, data, descricao, valor, criado_em) VALUES (?, ?, ?, ?, ?)",
+                                        (d[:7], d, t, v, agora_iso())).lastrowid
+                    tipo = "renda"
+                    novos["rendas"] += 1
+                conn.execute("INSERT INTO orc_importados (hash, tipo, item_id, criado_em) VALUES (?, ?, ?, ?)", (h, tipo, item, agora_iso()))
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
+    return {"ok": True, **novos}
 
 
 def salvar_renda(m: str, renda_base, db_path: str | None = None) -> dict:
@@ -157,6 +274,8 @@ def apagar(tabela: str, item_id: int, db_path: str | None = None) -> dict:
     with conectar(db_path) as conn:
         _tabelas(conn)
         n = conn.execute(f"DELETE FROM {t} WHERE id = ?", (int(item_id),)).rowcount
+        # linha que veio do extrato: apagar libera a marca, e importar o extrato de novo a traz de volta (para corrigir a categoria)
+        conn.execute("DELETE FROM orc_importados WHERE tipo = ? AND item_id = ?", (tabela, int(item_id)))
     return {"ok": bool(n)} if n else {"ok": False, "erro": "Não encontrei esse lançamento."}
 
 

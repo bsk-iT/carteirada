@@ -408,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "nota.js"), "application/javascript; charset=utf-8")
         if p == "/privacidade.js":
             return self._send_file(os.path.join(STATIC_DIR, "privacidade.js"), "application/javascript; charset=utf-8")
+        if p == "/eventos.js":
+            return self._send_file(os.path.join(STATIC_DIR, "eventos.js"), "application/javascript; charset=utf-8")
         if p == "/avisos.js":
             return self._send_file(os.path.join(STATIC_DIR, "avisos.js"), "application/javascript; charset=utf-8")
         if p == "/pedagio-pix.svg":
@@ -542,7 +544,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/movimentacoes":
             tk = (qs.get("ticker") or [""])[0]
             from dividendos import corretoras_usadas
-            return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk), "corretoras": corretoras_usadas()})
+            import eventos_manuais
+            return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk), "corretoras": corretoras_usadas(),
+                                    "anotacoes": eventos_manuais.anotacoes(tk)})
         if p == "/api/dividendos/calendario":
             return self._send_json({
                 "ok": True,
@@ -1038,6 +1042,10 @@ class Handler(BaseHTTPRequestHandler):
             import backup
             res = backup.restaurar(str(body.get("arquivo") or ""))
             return self._send_json(res, 200 if res.get("ok") else 400)
+        if p == "/api/eventos":
+            import eventos_manuais
+            res = eventos_manuais.lancar(body)
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
             import nota_corretagem
             res = nota_corretagem.salvar(str(body.get("data") or ""), str(body.get("corretora") or ""), body.get("taxas"),
@@ -1442,6 +1450,11 @@ class Handler(BaseHTTPRequestHandler):
             if mid.isdigit():
                 import lancamentos
                 return self._send_json(lancamentos.apagar(int(mid)))
+        if p.startswith("/api/anotacoes/"):
+            nid = p.split("/")[-1]
+            if nid.isdigit():
+                import eventos_manuais
+                return self._send_json(eventos_manuais.apagar_anotacao(int(nid)))
         if p.startswith("/api/dividendos/filtros/"):
             fid = p.split("/")[-1]
             if fid.isdigit():

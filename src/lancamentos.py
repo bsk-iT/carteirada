@@ -366,6 +366,7 @@ def sincronizar_posicao(ticker: str, db_path: str | None = None) -> dict:
 def situacao(ticker: str, db_path: str | None = None) -> dict:
     """O que a gaveta de lançamento precisa saber: posição na carteira, posição no livro e as linhas do papel."""
     from dividendos import corretoras_usadas, listar_movimentacoes
+    import eventos_manuais
     tk = ticker.strip().upper()
     with conectar(db_path) as conn:
         a = _ativo(conn, tk)
@@ -377,6 +378,7 @@ def situacao(ticker: str, db_path: str | None = None) -> dict:
             # a posição cadastrada tem papéis que o livro não explica: o primeiro lançamento registra a posição inicial
             "precisa_inicial": bool(a) and qtd - livro["qtd"] > 1e-6,
             "movimentacoes": listar_movimentacoes(tk, db_path=db_path),
+            "anotacoes": eventos_manuais.anotacoes(tk, db_path=db_path),
             "corretoras": corretoras_usadas(db_path=db_path)}
 
 

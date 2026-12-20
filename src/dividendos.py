@@ -531,7 +531,8 @@ def registrar_movimentacao(
     tk = ticker.strip().upper()
     dt = (data or "").strip()[:10]
     tp = (tipo or "compra").strip().lower()
-    if tp not in ("compra", "venda", "desdobramento", "grupamento", "bonificacao", "aporte", "resgate"):
+    if tp not in ("compra", "venda", "desdobramento", "grupamento", "bonificacao", "aporte", "resgate",
+                  "incorporacao_saida", "incorporacao_entrada", "amortizacao"):
         return {"ok": False, "erro": f"Tipo de movimentação inválido: {tp}"}
     if len(dt) == 10 and dt[2] == "/" and dt[5] == "/":
         dt = f"{dt[6:]}-{dt[3:5]}-{dt[:2]}"   # 10/03/2026, como a pessoa escreve
@@ -543,7 +544,7 @@ def registrar_movimentacao(
         return {"ok": False, "erro": "Informe ticker e data (dd/mm/aaaa ou aaaa-mm-dd)."}
     qtd = float(quantidade or 0.0)
     px = float(preco_unitario or 0.0)
-    if qtd <= 0:
+    if qtd <= 0 and tp != "amortizacao":   # amortização mexe só no custo: o valor por cota vai no preço
         return {"ok": False, "erro": "Quantidade deve ser maior que zero."}
     total = round(qtd * px, 4)
     with conectar(db_path) as conn:

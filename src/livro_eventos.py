@@ -138,7 +138,8 @@ def completar(movs: list[dict], eventos: list[dict] | None = None, preco=None, h
     seq = -100000
     for a in amortizacoes:
         tk = a["ticker"].upper()
-        if tk in primeiro and primeiro[tk] < a["data"] <= hoje.isoformat() and (tk, a["data"]) not in ja_no_livro:
+        # amortização lançada à mão pode estar na data de pagamento, não na data ex: a mesma janela dos outros eventos
+        if tk in primeiro and primeiro[tk] < a["data"] <= hoje.isoformat() and not any(t == tk and _dias(d, a["data"]) <= JANELA_DIAS for t, d in ja_no_livro):
             seq -= 1
             saida.append({"id": seq, "ticker": tk, "data": a["data"], "tipo": "amortizacao", "quantidade": 0.0,
                           "preco_unitario": a["valor"], "valor_total": 0.0, "sintetico": True,

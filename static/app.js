@@ -1289,13 +1289,16 @@ document.querySelectorAll("#cal-escopo .f-pill").forEach((b) => b.addEventListen
   CAL.escopo = b.dataset.escopo; CAL.dia = null; carregarCalendarioDiv();
 }));
 
+const ROTULO_MOV = window.ROTULO_MOV = { incorporacao_saida: "incorporação: saiu", incorporacao_entrada: "incorporação: entrou", amortizacao: "amortização", bonificacao: "bonificação" };
 async function carregarMovimentacoesUI() {
   const r = await fetch("/api/movimentacoes");
   const d = await r.json();
   const box = document.getElementById("mov-lista-box");
   if (!box) return;
   const filtro = (document.getElementById("mov-busca")?.value || "").trim().toUpperCase();
-  const movs = (d.movimentacoes || []).filter((m) => !filtro || String(m.ticker).toUpperCase().includes(filtro));
+  const movs = [...(d.movimentacoes || []), ...(d.anotacoes || []).map((a) => ({ ...a, anotacao: true }))]
+    .filter((m) => !filtro || String(m.ticker).toUpperCase().includes(filtro))
+    .sort((x, y) => (y.data || "").localeCompare(x.data || ""));
   const qtd = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
   const dl = document.getElementById("mov-corretoras");
   if (dl) dl.innerHTML = (d.corretoras || []).map((c) => `<option value="${esc(c)}">`).join("");
@@ -1313,9 +1316,15 @@ async function carregarMovimentacoesUI() {
   dica.innerHTML = semCorretoraB3 ? `${semCorretoraB3} ${semCorretoraB3 > 1 ? "compras e vendas vieram" : "operação veio"} do extrato da B3 antes de o app guardar a corretora. Importe o mesmo extrato de <b>Negociação</b> de novo: nada duplica e a corretora se preenche sozinha. Ela separa o day trade de cada corretora no imposto.` : "";
   box.innerHTML = `<table>
     <thead><tr><th>Data</th><th>Ativo</th><th>Operação</th><th>Corretora</th><th class="num">Quantidade</th><th class="num">Preço</th><th class="num">Total</th><th class="num">Custos da nota</th><th></th></tr></thead>
-    <tbody>${movs.map((m) => `<tr>
-      <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong>${/^posição inicial/.test(m.observacao || "") ? `<small class="mov-nota">${esc(m.observacao)}</small>` : ""}</td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(String(m.tipo || "").replace(/_/g, " "))}</span></td>
-      ${corretoraCel(m)}<td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>${custosCel(m)}
+    <tbody>${movs.map((m) => m.anotacao ? `<tr>
+      <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong></td><td><span class="mov-tipo">anotação</span></td>
+      <td colspan="5" class="mov-anotacao">${esc(m.texto)}</td>
+      <td class="num"><button type="button" class="link-btn mov-apagar" data-nota-apagar="${m.id}">apagar</button></td>
+    </tr>` : `<tr>
+      <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong>${/^posição inicial/.test(m.observacao || "") ? `<small class="mov-nota">${esc(m.observacao)}</small>` : ""}</td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(ROTULO_MOV[m.tipo] || String(m.tipo || "").replace(/_/g, " "))}</span></td>
+      ${corretoraCel(m)}${m.tipo === "amortizacao" ? `<td class="num muted">—</td><td class="num">${fmtBRL(m.preco_unitario)} por cota</td><td class="num muted">—</td>`
+        : /^incorporacao/.test(m.tipo) ? `<td class="num">${qtd(m.quantidade)}</td><td class="num muted">—</td><td class="num muted">—</td>`
+        : `<td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>`}${custosCel(m)}
       <td class="num"><button type="button" class="link-btn mov-apagar" data-mov-apagar="${m.id}">apagar</button></td>
     </tr>`).join("") || `<tr><td colspan="9" class="muted">${filtro ? "Nenhum lançamento de " + esc(filtro) + "." : "Nenhuma operação lançada ainda. Importe o extrato da B3 ou lance a primeira compra."}</td></tr>`}</tbody></table>`;
   window.ligarRecolherPaginar?.(box.parentElement);
@@ -1347,6 +1356,14 @@ document.getElementById("mov-lista-box")?.addEventListener("click", (e) => {
   inp.addEventListener("blur", salvar);
 });
 document.getElementById("mov-lista-box")?.addEventListener("click", async (e) => {
+  const nota = e.target.closest("[data-nota-apagar]");
+  if (nota) {
+    if (!nota.dataset.confirma) { nota.dataset.confirma = "1"; nota.textContent = "apagar mesmo?"; nota.classList.add("perigo"); return; }
+    await fetch(`/api/anotacoes/${nota.dataset.notaApagar}`, { method: "DELETE" });
+    window.toast?.("Anotação apagada.", "ok");
+    await carregarMovimentacoesUI();
+    return;
+  }
   const b = e.target.closest("[data-mov-apagar]");
   if (!b) return;
   if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = "apagar mesmo?"; b.classList.add("perigo"); setTimeout(() => { if (b.isConnected) { delete b.dataset.confirma; b.textContent = "apagar"; b.classList.remove("perigo"); } }, 4000); return; }

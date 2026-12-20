@@ -240,13 +240,20 @@
     try { const r = await (await fetch("/api/carteira/lancamentos?ticker=" + encodeURIComponent(p.ticker), { cache: "no-store" })).json(); if (r.ok) S = r; } catch (_) {}
     let tipo = tipoInicial === "venda" ? "venda" : "compra";
     const q0 = Number(S.carteira.quantidade) || 0, pm0 = Number(S.carteira.preco_medio) || 0, hoje = hojeISO();
-    const historico = () => S.movimentacoes.length
-      ? `<ul class="lc-linhas">${S.movimentacoes.map((m) => `<li><span class="num">${dataBR(m.data)}</span><span class="mov-tipo ${m.tipo === "venda" ? "venda" : m.tipo === "compra" ? "compra" : ""}">${e(m.tipo)}</span>
-          <span class="num lc-q">${qtd(m.quantidade)} × ${brl(m.preco_unitario)}${m.instituicao ? `<small>${e(m.instituicao)}</small>` : ""}${m.observacao && !/^posição inicial/.test(m.observacao) ? `<small>${e(m.observacao)}</small>` : ""}</span>
+    // linha do tempo: lançamentos do livro e anotações, do mais novo para o mais velho
+    const linhaTempo = () => [...S.movimentacoes.map((m) => ({ ...m, k: "m" })), ...(S.anotacoes || []).map((a) => ({ ...a, k: "a" }))]
+      .sort((x, y) => (y.data || "").localeCompare(x.data || "") || (x.k === y.k ? y.id - x.id : x.k === "a" ? -1 : 1));
+    const historico = () => S.movimentacoes.length || (S.anotacoes || []).length
+      ? `<ul class="lc-linhas">${linhaTempo().map((m) => m.k === "a"
+          ? `<li><span class="num">${dataBR(m.data)}</span><span class="mov-tipo">anotação</span><span class="lc-q lc-texto">${e(m.texto)}</span>
+              <button type="button" class="link-btn mov-apagar" data-lc-apagar-nota="${m.id}">apagar</button></li>`
+          : `<li><span class="num">${dataBR(m.data)}</span><span class="mov-tipo ${m.tipo === "venda" ? "venda" : m.tipo === "compra" ? "compra" : ""}">${e((window.ROTULO_MOV || {})[m.tipo] || String(m.tipo).replace(/_/g, " "))}</span>
+          <span class="num lc-q">${m.tipo === "amortizacao" ? `${brl(m.preco_unitario)} por cota` : /^incorporacao/.test(m.tipo) ? qtd(m.quantidade) : `${qtd(m.quantidade)} × ${brl(m.preco_unitario)}`}${m.instituicao ? `<small>${e(m.instituicao)}</small>` : ""}${m.observacao && !/^posição inicial/.test(m.observacao) ? `<small>${e(m.observacao)}</small>` : ""}</span>
           <button type="button" class="link-btn mov-apagar" data-lc-apagar="${m.id}">apagar</button>${/^posição inicial/.test(m.observacao || "") ? `<small class="lc-nota">${e(m.observacao)}</small>` : ""}</li>`).join("")}</ul>`
       : `<p class="muted lc-vazio">Nenhum lançamento ainda. As ${qtd(q0)} que já estão na carteira entram no histórico como posição inicial junto com o primeiro lançamento.</p>`;
     const campos = `<input type="hidden" name="ticker" value="${e(p.ticker)}"><input type="hidden" name="tipo" value="${tipo}">
       ${alternador([["compra", "Comprei"], ["venda", "Vendi"]], tipo)}
+      <button type="button" class="link-btn lc-evento fld-wide" data-lc-evento>Incorporação, amortização, resgate ou anotação</button>
       <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" inputmode="decimal" required placeholder="100"></label>
       <label class="fld"><span>Preço por unidade, em R$</span><input name="preco" type="number" step="any" min="0" inputmode="decimal" required value="${p.preco != null ? Number(p.preco).toFixed(2) : ""}"></label>
       <label class="fld"><span>Data da operação</span><input name="data" type="date" required max="${hoje}" value="${hoje}"></label>
@@ -277,6 +284,16 @@
         dlg.addEventListener("click", async (ev) => {
           const b = ev.target.closest("[data-lc]");
           if (b) { tipo = b.dataset.lc; form.tipo.value = tipo; dlg.querySelectorAll("[data-lc]").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", x === b); }); pinta(); return; }
+          if (ev.target.closest("[data-lc-evento]")) { dlg.close(); window.abrirEvento?.({ ticker: p.ticker }); return; }
+          const nota = ev.target.closest("[data-lc-apagar-nota]");
+          if (nota) {
+            if (!nota.dataset.confirma) { nota.dataset.confirma = "1"; nota.textContent = "apagar mesmo?"; nota.classList.add("perigo"); return; }
+            await fetch("/api/anotacoes/" + nota.dataset.lcApagarNota, { method: "DELETE" });
+            S.anotacoes = (S.anotacoes || []).filter((a) => String(a.id) !== nota.dataset.lcApagarNota);
+            dlg.querySelector("#lc-hist").innerHTML = historico();
+            window.toast?.("Anotação apagada.", "ok");
+            return;
+          }
           const ap = ev.target.closest("[data-lc-apagar]");
           if (!ap) return;
           if (!ap.dataset.confirma) { ap.dataset.confirma = "1"; ap.textContent = "apagar mesmo?"; ap.classList.add("perigo"); return; }

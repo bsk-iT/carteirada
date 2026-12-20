@@ -3916,3 +3916,10 @@ html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #ta
 .av-canal-acoes a.pill-btn { text-decoration: none; }
 /* com o botão do olho, títulos longos ("Conexões: APIs e IA") passavam por cima dos botões no celular */
 @media (max-width: 767px) { .top-titulo { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } }
+
+/* ===== EVENTOS CORPORATIVOS lançados à mão (eventos.js) ===== */
+.ev-ajuda { grid-column: 1 / -1; margin: -4px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.gaveta [data-ev-so][hidden], .ev-conta[hidden] { display: none; }
+.lc-evento { justify-self: start; height: 32px; padding: 0; font-size: 13px; font-weight: 600; }
+.lc-texto { text-align: left; font-family: var(--font-ui); white-space: normal; }
+.mov-anotacao { color: var(--text-2); font-size: 13px; line-height: 1.5; }

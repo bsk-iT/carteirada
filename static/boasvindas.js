@@ -1,6 +1,6 @@
 /* Primeiros passos: aparece uma vez, na primeira abertura. Travado até o fim (sem fechar no X nem no Esc);
    depois dá para rever em Conexões, também sem atalho de saída: quem abre passa por todos os passos.
-   Ordem: abertura → o que ele faz (cenas vivas) → pedágio (só o seguir) → como começar → a bolsa (a tela da sincronia). */
+   Ordem: abertura → o que ele faz (cenas vivas) → como começar → a bolsa (a tela da sincronia). */
 (function () {
   const CHAVE = "carteirada_primeiros_passos";
   const e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -235,8 +235,7 @@
 
   /* ------------------------------------------------------------ os passos */
   function passos() {
-    if (S.soPedagio) return ["pedagio"];
-    return ["abertura", "tour", ...(S.x && !S.pedagioPago ? ["pedagio"] : []), "comeco", "bolsa"];
+    return ["abertura", "tour", "comeco", "bolsa"];
   }
 
   function tela(p) {
@@ -260,14 +259,6 @@
       </div>
       <div class="bv-pe"><div class="bv-acoes"><button type="button" class="pill-btn pill-orange bv-grande" data-bv="avancar">Continuar</button></div>
         <p class="bv-nota">As mensagens são exemplos, no formato que o app responde de verdade.</p></div>`;
-    if (p === "pedagio") return `
-      <span class="bv-catraca${S.abriuX ? " paga" : ""}">${CATRACA}</span>
-      <h1 id="bv-titulo" class="pd-titulo">O Carteirada é de graça. <span>O pedágio é seguir quem fez.</span></h1>
-      <p class="bv-texto">Sem plano pago e sem anúncio. É no X que eu solto cada projeto novo: um follow paga a passagem.</p>
-      <a class="bv-seguir bv-seguir-solto" data-bv="seguir" href="https://x.com/intent/follow?screen_name=${encodeURIComponent(S.x)}" target="_blank" rel="noopener">${XLOGO(16)}<span>${S.abriuX ? "Abrir o X de novo" : "Seguir @" + e(S.x)}</span></a>
-      <p class="bv-pago" ${S.abriuX ? "" : "hidden"}>${CERTO}Valeu! Pedágio pago.</p>
-      <div class="bv-acoes"><button type="button" class="pill-btn pill-orange bv-grande" data-bv="segui" ${S.abriuX ? "" : "disabled"}>Já segui, continuar</button></div>
-      <p class="bv-nota" ${S.abriuX ? "hidden" : ""}>Abre o X numa nova aba. O app não confere o follow: fica na sua mão.</p>`;
     if (p === "comeco") return `
       <h1 id="bv-titulo">Como você quer começar?</h1>
       <div class="bv-escolhas" role="radiogroup" aria-labelledby="bv-titulo">${COMECOS.map(([id, t, d]) => `
@@ -377,28 +368,12 @@
     if (k) return cena(k.dataset.bvCena);
     if (!a) return;
     const q = a.dataset.bv;
-    if (q === "seguir") {                         // o link abre o X em outra aba; aqui a catraca gira e libera o botão seguinte
-      S.abriuX = true;
-      const b = document.querySelector('#bv [data-bv="segui"]'), n = document.querySelector("#bv .bv-nota"), ok = document.querySelector("#bv .bv-pago");
-      if (b) b.disabled = false;
-      if (n) n.hidden = true;
-      if (ok) ok.hidden = false;
-      document.querySelector("#bv .bv-catraca")?.classList.add("paga");
-      a.querySelector("span").textContent = "Abrir o X de novo";
-      return;
-    }
     if (q === "voltar") { S.i = Math.max(0, S.i - 1); return pintar("volta"); }
-    if (q === "segui") {
-      const i = S.i;
-      if (!S.rever) await manda("/api/onboarding", { pedagio: true });
-      if (S.soPedagio) return fechar();
-      S.pedagioPago = true;                       // o passo some da lista: o seguinte passa a ocupar este lugar
-      S.i = i;
-      return pintar();
-    }
     if (q === "legal") return window.abrirLegal?.(a.dataset.doc);
     if (q === "avancar") {
       if (passos()[S.i] === "abertura" && !S.rever) manda("/api/onboarding", { termos: true });   // fica a data em que passou pelos termos
+      // a tela da sincronia pode levar minutos: fechar a aba nela não pode repetir os primeiros passos na próxima abertura
+      if (passos()[S.i] === "comeco" && !S.rever) { manda("/api/onboarding", { feito: true }); localStorage.setItem(CHAVE, "1"); }
       S.i = Math.min(passos().length - 1, S.i + 1); return pintar();
     }
     if (q === "entrar") return entrar();
@@ -406,7 +381,7 @@
 
   async function abrir(op = {}) {
     const d = op.dados || await pega("/api/onboarding");
-    S = { i: 0, rever: !!op.rever, x: op.x !== undefined ? op.x : (d.x || ""), pedagioPago: op.rever ? false : !!d.pedagio, abriuX: false, comeco: "", cena: "", bolsa: d.bolsa || {}, soPedagio: !!op.soPedagio, sync: null, ias: null };
+    S = { i: 0, rever: !!op.rever, comeco: "", cena: "", bolsa: d.bolsa || {}, sync: null, ias: null };
     pega("/api/bolsa/sync").then((s) => { if (S) S.sync = s; });                                   // as barras de cada ano, para a cena da bolsa
     pega("/api/ia/provedores").then((r) => { if (S) S.ias = (r.provedores || []).map((x) => x.nome); });
     montar();
@@ -416,7 +391,6 @@
     // Quem diz se já foi feito é o servidor, não o navegador: a marca local só evita piscar o letreiro da bolsa.
     const d = await pega("/api/onboarding");
     if (d.ok && !d.feito) return abrir({ dados: d });
-    if (d.ok && d.x && !d.pedagio) return abrir({ dados: d, soPedagio: true });   // já usava o app antes de existir o pedágio
     if (d.feito) localStorage.setItem(CHAVE, "1");
     document.body.classList.remove("bv-aberto");
   }

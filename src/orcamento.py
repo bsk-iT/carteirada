@@ -5,6 +5,7 @@ que já passaram. Mês novo herda a renda base e a divisão do mês anterior mai
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import date
 
@@ -43,6 +44,10 @@ def _tabelas(conn, semente: bool = True) -> None:
         CREATE TABLE IF NOT EXISTS orc_meta_mov (id INTEGER PRIMARY KEY AUTOINCREMENT, meta_id INTEGER NOT NULL, data TEXT NOT NULL,
             valor REAL NOT NULL, despesa_id INTEGER, renda_id INTEGER, criado_em TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS orc_meta_mov_meta ON orc_meta_mov (meta_id);
+        CREATE TABLE IF NOT EXISTS orc_tags (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL UNIQUE COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS orc_despesa_tags (despesa_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY (despesa_id, tag_id));
+        CREATE INDEX IF NOT EXISTS orc_despesa_tags_tag ON orc_despesa_tags (tag_id);
+        CREATE TABLE IF NOT EXISTS orc_filtros (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, filtro TEXT NOT NULL, criado_em TEXT NOT NULL);
     """)
     if not semente:
         return
@@ -122,9 +127,11 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
             "SELECT d.id, d.data, d.valor, d.descricao, d.categoria_id, c.nome AS categoria, p.numero AS parcela, p.total AS parcelas, "
             "(SELECT COUNT(*) FROM orc_parcelas q WHERE q.grupo = p.grupo AND q.numero > p.numero) AS proximas, "
             "(SELECT assinatura_id FROM orc_assinatura_lanc l WHERE l.despesa_id = d.id) AS assinatura_id, "
-            "(SELECT meta_id FROM orc_meta_mov v WHERE v.despesa_id = d.id) AS meta_id FROM orc_despesas d "
+            f"(SELECT meta_id FROM orc_meta_mov v WHERE v.despesa_id = d.id) AS meta_id, {_TAGS_SQL} FROM orc_despesas d "
             "LEFT JOIN orc_categorias c ON c.id = d.categoria_id LEFT JOIN orc_parcelas p ON p.despesa_id = d.id "
             "WHERE d.mes = ? ORDER BY d.data DESC, d.id DESC", (mm,))]
+        for x in despesas:
+            x["tags"] = sorted((x["tags"] or "").split())
         regras = _regras(conn)
         assinaturas = _assinaturas(conn, mm)
         metas = _metas(conn)
@@ -149,6 +156,156 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
             "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas, "regras": regras,
             "assinaturas": assinaturas, "recorrente_mes": round(sum(a["por_mes"] for a in assinaturas if a["ativa"]), 2),
             "assinaturas_sem_categoria": pendentes, "metas": metas}
+
+
+# ------------------------------------------------------------------ tags, busca e filtros salvos
+_TAGS_SQL = ("(SELECT group_concat(t.nome, ' ') FROM orc_despesa_tags dt JOIN orc_tags t ON t.id = dt.tag_id "
+             "WHERE dt.despesa_id = d.id) AS tags")
+FILTRO_CAMPOS = ("q", "de", "ate", "categoria", "tag", "min", "max", "tipo")
+
+
+def _norm(t: str) -> str:
+    """Minúsculas e sem acento: "Açaí" acha "acai". Tira só os acentos: "東京" continua "東京"."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).lower()
+
+
+def _ler_tags(v) -> list[str]:
+    """"#Viagem, casa" -> ["viagem", "casa"]: sem #, minúsculas, só letras, números, _ e -, até 10 de 30 letras."""
+    txt = " ".join(map(str, v)) if isinstance(v, list) else str(v or "")
+    out: list[str] = []
+    for p in re.split(r"[\s,;]+", txt):
+        p = re.sub(r"[^\w-]", "", p.strip().lstrip("#").lower())[:30]
+        if p and p not in out:
+            out.append(p)
+    return out[:10]
+
+
+def _gravar_tags(conn, despesa_id: int, tags: list[str]) -> None:
+    conn.execute("DELETE FROM orc_despesa_tags WHERE despesa_id = ?", (despesa_id,))
+    for t in tags:
+        conn.execute("INSERT OR IGNORE INTO orc_tags (nome) VALUES (?)", (t,))
+        tid = conn.execute("SELECT id FROM orc_tags WHERE nome = ?", (t,)).fetchone()[0]
+        conn.execute("INSERT OR IGNORE INTO orc_despesa_tags (despesa_id, tag_id) VALUES (?, ?)", (despesa_id, tid))
+
+
+def salvar_tags(despesa_id, tags, db_path: str | None = None) -> dict:
+    """Troca as tags da despesa pelas informadas ("" tira todas; sem o campo, não mexe em nada)."""
+    did = _id(despesa_id)
+    if not did:
+        return {"ok": False, "erro": "Não encontrei essa despesa."}
+    if tags is None:
+        return {"ok": False, "erro": "Envie as tags (vazio tira todas)."}
+    lista = _ler_tags(tags)
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        if not conn.execute("SELECT 1 FROM orc_despesas WHERE id = ?", (did,)).fetchone():
+            return {"ok": False, "erro": "Não encontrei essa despesa."}
+        _gravar_tags(conn, did, lista)
+    return {"ok": True, "tags": lista}
+
+
+def _filtro_limpo(f: dict) -> dict:
+    return {k: str(f.get(k)).strip()[:100] for k in FILTRO_CAMPOS if f.get(k) not in (None, "")}
+
+
+def buscar(f: dict, db_path: str | None = None) -> dict:
+    """Despesas e entradas (renda extra) de todos os meses. `q`: palavras que precisam aparecer na descrição ou nas
+    tags (sem acento, sem maiúscula); "#viagem" no texto vale como tag. Filtros: período (de/ate, meses), categoria,
+    tag, valor mínimo/máximo e tipo. Categoria ou tag deixam só despesas: entrada não tem nenhuma das duas."""
+    f = _filtro_limpo(f or {})
+    meses = {}
+    for k in ("de", "ate"):
+        if k in f:
+            meses[k] = _mes(f[k]) if re.fullmatch(r"[0-9]{4}-[0-9]{2}", f[k]) else None
+            if not meses[k]:
+                return {"ok": False, "erro": "O período usa meses, como 2026-03."}
+    cat = None
+    if "categoria" in f:
+        cat = _id(f["categoria"])
+        if not cat:
+            return {"ok": False, "erro": "Essa categoria não existe."}
+    lim = {}
+    for k in ("min", "max"):
+        if k in f:
+            try:
+                lim[k] = _valor(f[k])
+            except (ValueError, TypeError, OverflowError):
+                return {"ok": False, "erro": "Informe o valor em reais."}
+    palavras = f.get("q", "").split()
+    tags = _ler_tags([p for p in palavras if p.startswith("#")] + [f.get("tag", "")])
+    textos = [_norm(p) for p in palavras if not p.startswith("#")]
+    tipo = f.get("tipo") if f.get("tipo") in ("despesas", "entradas") else "todos"
+    so_desp = bool(cat or tags)
+    onde, args = [], []
+    if "de" in meses:
+        onde.append("mes >= ?"); args.append(meses["de"])
+    if "ate" in meses:
+        onde.append("mes <= ?"); args.append(meses["ate"])
+    if "min" in lim:
+        onde.append("valor >= ?"); args.append(lim["min"])
+    if "max" in lim:
+        onde.append("valor <= ?"); args.append(lim["max"])
+    with conectar(db_path) as conn:
+        _tabelas(conn, semente=False)
+        itens = []
+        if tipo != "entradas":
+            w = onde + (["d.categoria_id = ?"] if cat else [])
+            for r in conn.execute(
+                    f"SELECT d.id, d.mes, d.data, d.valor, d.descricao, c.nome AS categoria, {_TAGS_SQL} FROM orc_despesas d "
+                    f"LEFT JOIN orc_categorias c ON c.id = d.categoria_id {'WHERE ' + ' AND '.join(w) if w else ''}",
+                    args + ([cat] if cat else [])):
+                x = dict(r, tipo="despesa", tags=sorted((r["tags"] or "").split()))
+                tn = [_norm(t) for t in x["tags"]]   # "#saude" acha a tag "saúde"
+                if all(_norm(t) in tn for t in tags) and all(p in _norm(x["descricao"]) + " " + " ".join(tn) for p in textos):
+                    itens.append(x)
+        if tipo != "despesas" and not so_desp:
+            for r in conn.execute(f"SELECT id, mes, data, valor, descricao FROM orc_rendas {'WHERE ' + ' AND '.join(onde) if onde else ''}", args):
+                if all(p in _norm(r["descricao"]) for p in textos):
+                    itens.append(dict(r, tipo="entrada", categoria=None, tags=[]))
+        em_uso = [r[0] for r in conn.execute(
+            "SELECT t.nome FROM orc_tags t WHERE EXISTS (SELECT 1 FROM orc_despesa_tags dt JOIN orc_despesas d ON d.id = dt.despesa_id "
+            "WHERE dt.tag_id = t.id) ORDER BY t.nome")]
+        cats = [dict(r) for r in conn.execute("SELECT id, nome FROM orc_categorias WHERE arquivada = 0 ORDER BY ordem, id")]
+        filtros = [{"id": r["id"], "nome": r["nome"], "filtro": json.loads(r["filtro"])}
+                   for r in conn.execute("SELECT id, nome, filtro FROM orc_filtros ORDER BY nome COLLATE NOCASE, id")]
+    itens.sort(key=lambda x: (x["data"], x["id"]), reverse=True)
+    por_tag: dict[str, list] = {}
+    for x in itens:
+        for t in x["tags"]:
+            s = por_tag.setdefault(t, [0.0, 0])
+            s[0] += x["valor"]; s[1] += 1
+    desp = [x for x in itens if x["tipo"] == "despesa"]
+    MAX = 300   # a soma conta tudo; a lista mostra as mais recentes
+    return {"ok": True, "filtro": f, "total": len(itens), "mostrando": min(len(itens), MAX), "itens": itens[:MAX],
+            "despesas": round(sum(x["valor"] for x in desp), 2), "entradas": round(sum(x["valor"] for x in itens if x["tipo"] == "entrada"), 2),
+            "por_tag": sorted(({"tag": t, "total": round(v, 2), "n": n} for t, (v, n) in por_tag.items()), key=lambda y: -y["total"]),
+            "tags": em_uso, "categorias": cats, "filtros": filtros}
+
+
+def salvar_filtro(nome, filtro, db_path: str | None = None) -> dict:
+    n = str(nome or "").strip()[:40]
+    f = _filtro_limpo(filtro if isinstance(filtro, dict) else {})
+    if not n:
+        return {"ok": False, "erro": "Dê um nome ao filtro."}
+    if not f:
+        return {"ok": False, "erro": "Escreva algo na busca ou escolha um filtro antes de salvar."}
+    teste = buscar(f, db_path)   # filtro que a busca recusa não pode virar botão que só dá erro
+    if not teste["ok"]:
+        return teste
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        fid = conn.execute("INSERT INTO orc_filtros (nome, filtro, criado_em) VALUES (?, ?, ?)",
+                           (n, json.dumps(f, ensure_ascii=False), agora_iso())).lastrowid
+    return {"ok": True, "id": fid}
+
+
+def apagar_filtro(filtro_id, db_path: str | None = None) -> dict:
+    fid = _id(filtro_id)
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        n = conn.execute("DELETE FROM orc_filtros WHERE id = ?", (fid,)).rowcount if fid else 0
+    return {"ok": True} if n else {"ok": False, "erro": "Esse filtro já tinha sido apagado."}
 
 
 # ------------------------------------------------------------------ ponte com a carteira
@@ -273,7 +430,7 @@ def _soma_meses(mes: str, n: int) -> str:
     return f"{a:04d}-{m + 1:02d}"
 
 
-def lancar_parcelado(data: str, valor_total, parcelas, categoria_id, descricao: str, db_path: str | None = None) -> dict:
+def lancar_parcelado(data: str, valor_total, parcelas, categoria_id, descricao: str, tags=None, db_path: str | None = None) -> dict:
     """Uma compra em N vezes vira N despesas, uma por mês a partir da data, com "(1/N)" na descrição. O total é
     dividido em parcelas iguais; os centavos que sobram ficam na primeira."""
     import uuid
@@ -303,6 +460,7 @@ def lancar_parcelado(data: str, valor_total, parcelas, categoria_id, descricao: 
                 did = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
                                    (mes, _dia_no_mes(mes, int(d[8:10])), cid, val, f"{t} ({i + 1}/{n})", agora_iso())).lastrowid
                 conn.execute("INSERT INTO orc_parcelas (despesa_id, grupo, numero, total) VALUES (?, ?, ?, ?)", (did, grupo, i + 1, n))
+                _gravar_tags(conn, did, _ler_tags(tags))
                 ids.append(did)
     except _Recusa as ex:
         return {"ok": False, "erro": str(ex)}
@@ -319,6 +477,7 @@ def apagar_parcelas(despesa_id: int, db_path: str | None = None) -> dict:
         ids = [r[0] for r in conn.execute("SELECT despesa_id FROM orc_parcelas WHERE grupo = ? AND numero >= ?", (p["grupo"], p["numero"]))]
         conn.executemany("DELETE FROM orc_despesas WHERE id = ?", [(i,) for i in ids])
         conn.executemany("DELETE FROM orc_parcelas WHERE despesa_id = ?", [(i,) for i in ids])
+        conn.executemany("DELETE FROM orc_despesa_tags WHERE despesa_id = ?", [(i,) for i in ids])
     return {"ok": True, "apagadas": len(ids)}
 
 
@@ -572,6 +731,7 @@ def _tirar_movimento(conn, coluna: str, item_id: int) -> bool:
     conn.execute("DELETE FROM orc_meta_mov WHERE id = ?", (mv["id"],))
     if mv["despesa_id"]:
         conn.execute("DELETE FROM orc_despesas WHERE id = ?", (mv["despesa_id"],))
+        conn.execute("DELETE FROM orc_despesa_tags WHERE despesa_id = ?", (mv["despesa_id"],))
     if mv["renda_id"]:
         conn.execute("DELETE FROM orc_rendas WHERE id = ?", (mv["renda_id"],))
     return True
@@ -729,7 +889,7 @@ def lancar_renda_extra(data: str, descricao: str, valor, db_path: str | None = N
     return {"ok": True, "id": cur.lastrowid, "mes": d[:7]}
 
 
-def lancar_despesa(data: str, valor, categoria_id, descricao: str, db_path: str | None = None) -> dict:
+def lancar_despesa(data: str, valor, categoria_id, descricao: str, tags=None, db_path: str | None = None) -> dict:
     d, t = _dia(data), (descricao or "").strip()
     try:
         v, cid = _valor(valor), int(categoria_id)
@@ -745,6 +905,7 @@ def lancar_despesa(data: str, valor, categoria_id, descricao: str, db_path: str 
                 raise _Recusa("Essa categoria não faz parte do orçamento desse mês.")
             cur = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
                                (d[:7], d, cid, v, t, agora_iso()))
+            _gravar_tags(conn, cur.lastrowid, _ler_tags(tags))
     except _Recusa as ex:
         return {"ok": False, "erro": str(ex)}
     return {"ok": True, "id": cur.lastrowid, "mes": d[:7]}
@@ -765,6 +926,7 @@ def apagar(tabela: str, item_id: int, db_path: str | None = None) -> dict:
             conn.execute("DELETE FROM orc_importados WHERE tipo = ? AND item_id = ?", (tabela, int(item_id)))
             if tabela == "despesa":   # a cobrança de assinatura apagada não volta: o registro em orc_assinatura_lanc fica
                 conn.execute("DELETE FROM orc_parcelas WHERE despesa_id = ?", (int(item_id),))
+                conn.execute("DELETE FROM orc_despesa_tags WHERE despesa_id = ?", (int(item_id),))
     except _Recusa as ex:
         return {"ok": False, "erro": str(ex)}
     return {"ok": bool(n)} if n else {"ok": False, "erro": "Não encontrei esse lançamento."}

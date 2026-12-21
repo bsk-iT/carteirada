@@ -539,6 +539,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/preco-no-dia":
             import lancamentos
             return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
+        if p == "/api/orcamento/busca":
+            import orcamento
+            res = orcamento.buscar({k: v[0] for k, v in qs.items() if v})
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/orcamento/ano":
             import orcamento
             res = orcamento.ano((qs.get("ano") or [""])[0])
@@ -1063,7 +1067,8 @@ class Handler(BaseHTTPRequestHandler):
             acao = p.rsplit("/", 1)[-1]
             res = (orcamento.salvar_renda(str(body.get("mes") or ""), body.get("renda_base")) if acao == "renda"
                    else orcamento.lancar_renda_extra(str(body.get("data") or ""), str(body.get("descricao") or ""), body.get("valor")) if acao == "renda-extra"
-                   else orcamento.lancar_despesa(str(body.get("data") or ""), body.get("valor"), body.get("categoria_id"), str(body.get("descricao") or "")) if acao == "despesa"
+                   else orcamento.lancar_despesa(str(body.get("data") or ""), body.get("valor"), body.get("categoria_id"), str(body.get("descricao") or ""),
+                                                 tags=body.get("tags")) if acao == "despesa"
                    else orcamento.salvar_categorias(str(body.get("mes") or ""), body.get("categorias") or []) if acao == "categorias"
                    # sem o campo "regras" (lista) não mexe em nada: um corpo vazio não pode apagar todas as regras
                    else (orcamento.salvar_regras(body["regras"]) if isinstance(body.get("regras"), list)
@@ -1071,13 +1076,15 @@ class Handler(BaseHTTPRequestHandler):
                    else orcamento.ler_extrato(str(body.get("arquivo") or "")) if acao == "extrato"
                    else orcamento.importar(body.get("linhas") or []) if acao == "importar"
                    else orcamento.lancar_parcelado(str(body.get("data") or ""), body.get("valor"), body.get("parcelas"), body.get("categoria_id"),
-                                                   str(body.get("descricao") or "")) if acao == "parcelado"
+                                                   str(body.get("descricao") or ""), tags=body.get("tags")) if acao == "parcelado"
                    else orcamento.salvar_assinatura(body) if acao == "assinatura"
                    else orcamento.cancelar_assinatura(body.get("id") if str(body.get("id") or "").isdigit() else 0) if acao == "cancelar-assinatura"
                    else orcamento.salvar_meta(body) if acao == "meta"
                    else orcamento.movimentar_meta(body) if acao == "meta-movimento"
                    else orcamento.arquivar_meta(body.get("id") if str(body.get("id") or "").isdigit() else 0) if acao == "arquivar-meta"
                    else orcamento.salvar_aporte(body.get("categoria_id")) if acao == "aporte"
+                   else orcamento.salvar_tags(body.get("despesa_id"), body.get("tags")) if acao == "tags"
+                   else orcamento.salvar_filtro(body.get("nome"), body.get("filtro")) if acao == "filtro"
                    else {"ok": False, "erro": "Ação desconhecida."})
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":
@@ -1494,6 +1501,11 @@ class Handler(BaseHTTPRequestHandler):
             if oid.isdigit():
                 import orcamento
                 return self._send_json(orcamento.apagar_movimento(int(oid)))
+        if re.fullmatch(r"/api/orcamento/filtro/\d+", p):
+            oid = p.split("/")[-1]
+            if oid.isdigit():
+                import orcamento
+                return self._send_json(orcamento.apagar_filtro(int(oid)))
         if p.startswith("/api/orcamento/despesa/") or p.startswith("/api/orcamento/renda-extra/"):
             oid = p.split("/")[-1]
             if oid.isdigit():

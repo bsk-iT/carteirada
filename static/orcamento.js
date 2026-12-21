@@ -15,8 +15,17 @@
     catch (_) { return { ok: false, erro: "O Carteirada não respondeu. Ele está aberto?" }; }
   };
   let MES = hojeISO().slice(0, 7), D = null, VISAO = "mes", ANO = MES.slice(0, 4), A = null;
+  let F = {}, B = null, VOLTA = "mes", LISTAS = { categorias: [], tags: [], filtros: [] }, FILTROS_ABERTOS = false;
+  const gs = document.getElementById("global-search");
+  const tagsHtml = (ts) => (ts || []).map((t) => `<span class="orc-tag">#${e(t)}</span>`).join("");
+  const naAba = () => !!$("#tab-orcamento")?.classList.contains("active");
 
   async function carregar() {
+    if (VISAO === "busca") {
+      try { B = await (await fetch("/api/orcamento/busca?" + new URLSearchParams(F), { cache: "no-store" })).json(); } catch (_) { B = { ok: false }; }
+      if (B.ok) LISTAS = { categorias: B.categorias, tags: B.tags, filtros: B.filtros };
+      return pintarBusca();
+    }
     if (VISAO === "ano") {
       try { A = await (await fetch("/api/orcamento/ano?ano=" + ANO, { cache: "no-store" })).json(); } catch (_) { A = { ok: false }; }
       return pintarAno();
@@ -25,9 +34,128 @@
     pintar();
   }
 
-  const visaoHtml = () => `<div class="seg" role="group" aria-label="Ver o orçamento por">${[["mes", "Mês"], ["ano", "Ano"]].map(([v, r]) =>
+  const visaoHtml = () => `<div class="seg" role="group" aria-label="Ver o orçamento por">${[["mes", "Mês"], ["ano", "Ano"], ["busca", "Busca"]].map(([v, r]) =>
     `<button type="button" class="seg-btn ${VISAO === v ? "on" : ""}" data-orc-visao="${v}" aria-pressed="${VISAO === v}">${r}</button>`).join("")}</div>`;
   const sinal = (v) => v < -0.004 ? "neg" : v > 0.004 ? "pos" : "";
+
+  function pintarBusca() {
+    const root = $("#orc-root");
+    if (!root) return;
+    const ativos = Object.keys(F).filter((k) => k !== "q").length;
+    const sel = (nome, vazio, ops) => `<select name="${nome}"><option value="">${vazio}</option>${ops.map(([v, r]) =>
+      `<option value="${e(v)}" ${String(F[nome] ?? "") === String(v) ? "selected" : ""}>${e(r)}</option>`).join("")}</select>`;
+    const lista = !B?.ok ? `<div class="card"><p class="neg">${e(B?.erro || "Não consegui buscar.")}</p></div>` : `
+      ${UI.faixa([
+        { rot: "Encontrados", val: String(B.total), sub: B.total > B.mostrando ? `mostrando os ${B.mostrando} mais recentes` : "em todos os meses" },
+        { rot: "Despesas", val: UI.dinheiro(B.despesas), sub: "soma do que foi encontrado" },
+        { rot: "Entradas", val: UI.dinheiro(B.entradas), cls: B.entradas > 0.004 ? "pos" : "", sub: "renda extra; a renda base não entra" },
+      ])}
+      ${B.itens.length ? `<p class="muted orc-busca-dica">Clique na data para abrir o mês do lançamento.</p>` : ""}
+      ${B.por_tag.length ? `<div class="card"><div class="card-head-row"><div><h3>Por tag</h3><p class="muted">Soma das despesas encontradas em cada tag. Clique para filtrar.</p></div></div>
+        <div class="orc-tags-soma">${B.por_tag.map((t) => `<button type="button" class="pill-btn" data-orc-tag="${e(t.tag)}">#${e(t.tag)} <b class="num">${brl(t.total)}</b> <small>${t.n}</small></button>`).join("")}</div></div>` : ""}
+      <div class="card">
+        ${B.itens.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th class="so-largo">Categoria</th><th class="num">Valor</th><th></th></tr></thead>
+          <tbody>${B.itens.map((x) => `<tr><td class="num mov-data"><button type="button" class="link-btn num" data-orc-ir="${x.mes}" title="Abrir ${nomeMes(x.mes)}">${dataBR(x.data)}/${x.data.slice(2, 4)}</button></td><td>${e(x.descricao)}${tagsHtml(x.tags)}</td>
+            <td class="so-largo">${x.tipo === "entrada" ? `<span class="orc-selo">entrada</span>` : e(x.categoria || "—")}</td>
+            <td class="num ${x.tipo === "entrada" ? "pos" : ""}">${x.tipo === "entrada" ? "+" : ""}${brl(x.valor)}</td>
+            <td class="num orc-linha-acoes">${x.tipo === "despesa" ? `<button type="button" class="link-btn" data-orc-tags="${x.id}">tags</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted orc-vazio">Nada encontrado com esses filtros.</p>`}
+      </div>`;
+    root.innerHTML = `
+      <div class="orc-topo"><div class="orc-nav">${visaoHtml()}</div>
+        <div class="card-acoes"><button type="button" class="pill-btn" data-orc-salvar-filtro>Salvar filtro</button></div></div>
+      ${LISTAS.filtros.length ? `<div class="orc-filtros" role="group" aria-label="Filtros salvos">${LISTAS.filtros.map((x) => `<span class="orc-filtro">
+        <button type="button" class="pill-btn" data-orc-filtro="${x.id}">${e(x.nome)}</button><button type="button" class="link-btn mov-apagar" data-orc-filtro-apagar="${x.id}" aria-label="Apagar o filtro ${e(x.nome)}">×</button></span>`).join("")}</div>` : ""}
+      <div class="card orc-busca-form" id="orc-busca-form">
+        <div class="orc-busca-linha">
+          ${F.q ? `<p class="orc-busca-q">Texto da busca do topo: <b>“${e(F.q)}”</b> <button type="button" class="link-btn" data-orc-limpar-q>limpar</button></p>`
+            : `<p class="muted orc-busca-q">Digite na busca do topo para procurar pela descrição. Use #tag para procurar por tag.</p>`}
+          <div class="card-acoes">${ativos ? `<button type="button" class="link-btn" data-orc-limpar>Limpar filtros</button>` : ""}
+            <button type="button" class="pill-btn" data-orc-filtros aria-expanded="${FILTROS_ABERTOS}">Filtros${ativos ? ` · ${ativos}` : ""}</button></div>
+        </div>
+        ${FILTROS_ABERTOS ? `<div class="orc-busca-campos">
+          <label class="fld"><span>De</span><input type="month" name="de" value="${e(F.de || "")}"></label>
+          <label class="fld"><span>Até</span><input type="month" name="ate" value="${e(F.ate || "")}"></label>
+          <label class="fld"><span>Valor mínimo, em R$</span><input name="min" inputmode="decimal" autocomplete="off" value="${e(F.min || "")}"></label>
+          <label class="fld"><span>Valor máximo, em R$</span><input name="max" inputmode="decimal" autocomplete="off" value="${e(F.max || "")}"></label>
+          <label class="fld fld-wide"><span>Categoria</span>${sel("categoria", "Todas", LISTAS.categorias.map((c) => [c.id, c.nome]))}</label>
+          <label class="fld fld-wide"><span>Tag</span>${sel("tag", "Todas", LISTAS.tags.map((t) => [t, "#" + t]))}</label>
+          <label class="fld fld-wide"><span>Tipo</span>${sel("tipo", "Despesas e entradas", [["despesas", "Só despesas"], ["entradas", "Só entradas"]])}</label>
+        </div>` : ""}
+      </div>
+      ${lista}`;
+  }
+
+  function abrirTags(x) {
+    window.abrirGaveta({
+      titulo: "Tags",
+      ajuda: `${x.descricao}. Separe as tags com espaço: #viagem #casa. Apagar tudo tira as tags.`,
+      campos: `<label class="fld fld-wide"><span>Tags</span><input name="tags" autocomplete="off" value="${e((x.tags || []).map((t) => "#" + t).join(" "))}" placeholder="#viagem #casa"></label>`,
+      enviar: "Salvar tags",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/tags", { despesa_id: x.id, tags: v.tags });
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.("Tags salvas.", "ok");
+        carregar();
+      },
+    });
+  }
+
+  function abrirSalvarFiltro() {
+    if (!Object.keys(F).length) { window.toast?.("Escreva algo na busca do topo ou escolha um filtro antes de salvar.", "erro"); return; }
+    window.abrirGaveta({
+      titulo: "Salvar filtro",
+      ajuda: "O texto da busca e os filtros de agora viram um botão no alto da Busca.",
+      campos: `<label class="fld fld-wide"><span>Nome</span><input name="nome" maxlength="40" placeholder="Mercado do ano" required></label>`,
+      enviar: "Salvar",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/filtro", { nome: v.nome, filtro: F });
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.("Filtro salvo.", "ok");
+        carregar();
+      },
+    });
+  }
+
+  // a busca do topo, dentro do Orçamento, procura em todos os meses; apagar o texto volta para onde estava
+  let gsTimer = null;
+  gs?.addEventListener("input", () => {
+    if (!naAba()) return;
+    clearTimeout(gsTimer);
+    gsTimer = setTimeout(() => {
+      const q = gs.value.trim();
+      if (q) { if (VISAO !== "busca") { VOLTA = VISAO; VISAO = "busca"; } F.q = q; }
+      else { delete F.q; if (VISAO === "busca" && !Object.keys(F).length) VISAO = VOLTA; }
+      carregar();
+    }, 200);
+  });
+  // fora do Orçamento, a lista de ativos do topo ganha um atalho para a busca no orçamento
+  window.aoBuscarGlobal = async (q, dd) => {
+    if (naAba()) return;
+    const r = await fetch("/api/orcamento/busca?" + new URLSearchParams({ q })).then((x) => x.json()).catch(() => null);
+    if (!r?.ok || !r.total || gs.value.trim() !== q) return;
+    dd.querySelector(".gs-orc")?.remove();
+    dd.insertAdjacentHTML("beforeend", `<button type="button" class="gs-orc" data-gs-orc="${e(q)}">Buscar “${e(q)}” no orçamento <span class="muted">${r.total} ${r.total === 1 ? "lançamento" : "lançamentos"}</span></button>`);
+  };
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-gs-orc]");
+    if (!b) return;
+    b.closest(".global-search-dd")?.classList.add("hidden");
+    F = { q: b.dataset.gsOrc }; VOLTA = "mes"; VISAO = "busca";
+    irParaAba("orcamento");
+    carregar();
+  });
+  // div e não form: todo <form> do app vira ficha fechada atrás de um botão
+  document.addEventListener("change", (ev) => {
+    const f = ev.target.closest("#orc-busca-form");
+    if (!f) return;
+    const n = { ...(F.q ? { q: F.q } : {}) };   // com os campos fechados, change não chega aqui: os filtros de F ficam
+    f.querySelectorAll("input[name], select[name]").forEach((c) => { if (c.value.trim()) n[c.name] = c.value.trim(); });
+    F = n; carregar();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && ev.target.matches?.("#orc-busca-form input")) { ev.preventDefault(); ev.target.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
 
   function pintarAno() {
     const root = $("#orc-root");
@@ -113,9 +241,9 @@
       ${assinaturasHtml()}
       <div class="card">
         <div class="card-head-row"><div><h3>Despesas de ${MESES[+D.mes.slice(5, 7) - 1]}</h3></div></div>
-        ${D.despesas.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="num">Valor</th><th></th></tr></thead>
-          <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}${x.assinatura_id ? ` <span class="orc-selo">assinatura</span>` : ""}${x.meta_id ? ` <span class="orc-selo">meta</span>` : ""}</td><td>${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
-            <td class="num">${x.proximas ? `<span class="orc-apagar-parc"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">só esta</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="parcelas/${x.id}">esta e as ${x.proximas} próximas</button></span>`
+        ${D.despesas.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th class="so-largo">Categoria</th><th class="num">Valor</th><th></th></tr></thead>
+          <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}${x.assinatura_id ? ` <span class="orc-selo">assinatura</span>` : ""}${x.meta_id ? ` <span class="orc-selo">meta</span>` : ""}${tagsHtml(x.tags)}</td><td class="so-largo">${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
+            <td class="num orc-linha-acoes"><button type="button" class="link-btn" data-orc-tags="${x.id}">tags</button>${x.proximas ? `<span class="orc-apagar-parc"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">só esta</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="parcelas/${x.id}">esta e as ${x.proximas} próximas</button></span>`
               : `<button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar</button>`}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted orc-vazio">Nenhuma despesa lançada neste mês. Use <b>Lançar despesa</b>; ela entra na categoria e o disponível se ajusta.</p>`}
       </div>`;
@@ -282,7 +410,8 @@
         <label class="fld"><span>Parcelas</span><input name="parcelas" type="number" min="1" max="72" value="1" inputmode="numeric"></label>
         <p class="orc-parc-conta" id="orc-parc-conta" aria-live="polite"></p>
         <label class="fld fld-wide"><span>Descrição</span><input name="descricao" autocomplete="off" placeholder="Mercado" maxlength="120" required></label>
-        <label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${D.categorias.map((c) => `<option value="${c.id}">${e(c.nome)}</option>`).join("")}</select></label>`,
+        <label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${D.categorias.map((c) => `<option value="${c.id}">${e(c.nome)}</option>`).join("")}</select></label>
+        <label class="fld fld-wide"><span>Tags (opcional)</span><input name="tags" autocomplete="off" placeholder="#viagem #casa"></label>`,
       enviar: "Lançar despesa",
       aoAbrir: (dlg, form) => {
         // a regra que casa com a descrição escolhe a categoria, até a pessoa mudar a categoria à mão
@@ -472,6 +601,23 @@
     if (an) { ANO = String(+ANO + +an.dataset.orcAno); return carregar(); }
     const ir = ev.target.closest("[data-orc-ir]");
     if (ir) { VISAO = "mes"; MES = ir.dataset.orcIr; return carregar(); }
+    const tg = ev.target.closest("[data-orc-tags]");
+    if (tg) return abrirTags((VISAO === "busca" ? B.itens.filter((x) => x.tipo === "despesa") : D.despesas).find((x) => String(x.id) === tg.dataset.orcTags));
+    if (ev.target.closest("[data-orc-salvar-filtro]")) return abrirSalvarFiltro();
+    const fs = ev.target.closest("[data-orc-filtro]");
+    if (fs) { F = { ...LISTAS.filtros.find((x) => String(x.id) === fs.dataset.orcFiltro).filtro }; if (gs) gs.value = F.q || ""; return carregar(); }
+    const fa = ev.target.closest("[data-orc-filtro-apagar]");
+    if (fa) {
+      if (!fa.dataset.confirma) { fa.dataset.confirma = "1"; fa.textContent = "apagar?"; fa.classList.add("perigo"); return; }
+      const r = await manda("/api/orcamento/filtro/" + fa.dataset.orcFiltroApagar, null, "DELETE");
+      window.toast?.(r.ok ? "Filtro apagado." : (r.erro || "Não deu para apagar."), r.ok ? "ok" : "erro");
+      return carregar();
+    }
+    const tq = ev.target.closest("[data-orc-tag]");
+    if (tq) { F.tag = tq.dataset.orcTag; return carregar(); }
+    if (ev.target.closest("[data-orc-limpar-q]")) { delete F.q; if (gs) gs.value = ""; return carregar(); }
+    if (ev.target.closest("[data-orc-limpar]")) { F = F.q ? { q: F.q } : {}; return carregar(); }
+    if (ev.target.closest("[data-orc-filtros]")) { FILTROS_ABERTOS = !FILTROS_ABERTOS; return pintarBusca(); }
     const m = ev.target.closest("[data-orc-mes]");
     if (m) { MES = somaMes(MES, +m.dataset.orcMes); return carregar(); }
     const a = ev.target.closest("[data-orc]");

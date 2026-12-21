@@ -2364,6 +2364,7 @@ if (_gsInput && _gsDD) {
         </div>`).join("");
       }
       _gsDD.classList.remove("hidden");
+      window.aoBuscarGlobal?.(q, _gsDD);   // orçamento: atalho "Buscar no orçamento" no fim da lista
     }, 120);
   });
   document.addEventListener("click", (e) => {

@@ -148,6 +148,47 @@ class TestOrcamento(unittest.TestCase):
         self.assertFalse(O.salvar_aporte(999)["ok"])
         self.assertFalse(O.salvar_aporte("1.5")["ok"])
 
+    def test_busca_por_texto_sem_acento_tag_e_periodo(self):
+        import orcamento as O
+        fixas, lazer, _ = (c["id"] for c in O.mes("2025-03")["categorias"])
+        a = O.lancar_despesa("2025-03-05", 120, fixas, "Açaí na praia", tags="#Viagem, praia #viagem")["id"]
+        O.lancar_despesa("2025-04-05", 80, lazer, "Cinema", tags="#viagem")
+        O.lancar_despesa("2025-04-06", 50, lazer, "Mercado")
+        O.lancar_renda_extra("2025-04-10", "Venda do açaí", 30)
+        self.assertEqual(O.mes("2025-03")["despesas"][0]["tags"], ["praia", "viagem"])   # # some, maiúscula e repetida também
+        r = O.buscar({"q": "acai"})
+        self.assertEqual(([x["tipo"] for x in r["itens"]], r["despesas"], r["entradas"]), (["entrada", "despesa"], 120, 30))
+        r = O.buscar({"q": "#viagem"})
+        self.assertEqual((r["total"], r["despesas"], r["por_tag"][0]), (2, 200, {"tag": "viagem", "total": 200, "n": 2}))
+        self.assertEqual(O.buscar({"tag": "viagem", "de": "2025-04", "ate": "2025-04"})["total"], 1)
+        self.assertEqual(O.buscar({"categoria": lazer, "max": "60"})["itens"][0]["descricao"], "Mercado")
+        self.assertFalse(O.buscar({"de": "2025-4"})["ok"])
+        O.apagar("despesa", a)
+        self.assertEqual(O.buscar({"q": "#praia"})["total"], 0)
+        self.assertNotIn("praia", O.buscar({})["tags"])
+        O.lancar_despesa("2025-03-07", 40, fixas, "Farmácia", tags="#Saúde")
+        self.assertEqual(O.buscar({"q": "#saude"})["total"], 1)
+        self.assertEqual(O.buscar({"q": "東京"})["total"], 0)
+
+    def test_tags_editadas_e_filtro_salvo(self):
+        import orcamento as O
+        fixas = O.mes("2025-03")["categorias"][0]["id"]
+        d = O.lancar_despesa("2025-03-05", 10, fixas, "Luz")["id"]
+        self.assertEqual(O.salvar_tags(d, "#casa conta")["tags"], ["casa", "conta"])
+        self.assertEqual(O.salvar_tags(d, "")["tags"], [])
+        self.assertFalse(O.salvar_tags(999, "x")["ok"])
+        O.salvar_tags(d, "#casa")
+        self.assertFalse(O.salvar_tags(d, None)["ok"])   # corpo sem o campo não apaga as tags
+        self.assertEqual(O.mes("2025-03")["despesas"][0]["tags"], ["casa"])
+        self.assertFalse(O.salvar_filtro("Vazio", {})["ok"])
+        self.assertFalse(O.salvar_filtro("Ruim", {"de": "abc"})["ok"])
+        fid = O.salvar_filtro("Luz do ano", {"q": "luz", "de": "2025-01", "lixo": "x"})["id"]
+        f = O.buscar({})["filtros"][0]
+        self.assertEqual((f["nome"], f["filtro"]), ("Luz do ano", {"q": "luz", "de": "2025-01"}))
+        self.assertEqual(O.buscar(f["filtro"])["total"], 1)
+        self.assertTrue(O.apagar_filtro(fid)["ok"])
+        self.assertFalse(O.apagar_filtro(fid)["ok"])
+
     def test_numero_que_chega_como_numero_nao_vira_milhar(self):
         from dividendos import numero_digitado
         self.assertEqual(numero_digitado(0.125), 0.125)

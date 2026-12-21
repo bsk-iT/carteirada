@@ -2806,7 +2806,11 @@ html[data-tema="claro"] .mt-aporte { fill: #d9c48a; opacity: .7; }
 .mt-chegada.otim { background: var(--up); } .mt-chegada.cons { background: var(--muted); }
 .mt-horas-card .bnp-premissas { margin-top: auto; }
 #metas-horas-box { flex: 1 1 auto; }
-.faixa:not(.com-mini) .faixa-cel > strong { align-self: flex-start; }
+/* rótulo, valor e texto de apoio no mesmo lado: o rótulo já ia para a direita (align-self: end da regra de 3.x) e o
+   valor ficava à esquerda */
+.faixa:not(.com-mini) .faixa-cel { align-items: flex-end; text-align: right; }
+.faixa:not(.com-mini) .faixa-cel > strong { align-self: flex-end; }
+.faixa:not(.com-mini) .faixa-cel > small { align-self: stretch; }
 .ir-avisos-lista { grid-template-columns: 1fr; gap: 0; }
 .ir-aviso { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 16px; align-items: baseline; padding: 16px 0; border-radius: 0; background: none; border-top: 1px solid var(--line); }
 .ir-aviso:first-child { border-top: 0; padding-top: 0; }
@@ -3179,40 +3183,32 @@ html[data-tema="claro"] .pt-autor { color: #8a5a00; }
 .rail-liquido, .rail-fantasma { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; }
 .rail-liquido { width: 100%; height: 100%; filter: url(#rail-goo); }
 .rail-liquido i { position: absolute; left: 0; top: 0; border-radius: 999px; background: var(--amber); opacity: 0; will-change: transform; transform-origin: 50% 50%; }
-.rail-fantasma { border-radius: 999px; background: var(--surface-2); opacity: 0; transition: transform 220ms cubic-bezier(.3,.8,.3,1), width 220ms ease, height 220ms ease, opacity 160ms ease; }
+.rail-fantasma { border-radius: 999px; background: var(--surface-2); opacity: 0; transition: opacity 120ms ease; }
 .rail-marca, .rail .nav-item, .rail-util { position: relative; z-index: 1; }
 .rail .nav-item, .rail .nav-item:hover, .rail .nav-item.active, .rail-util, .rail-util:hover, .rail-util.active { background: none; }
 .rail .nav-item svg, .rail .nav-item:hover svg, .rail .nav-item.active svg { background: none; }
-.rail .nav-item svg, .rail-util svg { transform: scale(var(--zoom, 1)); transition: transform 160ms cubic-bezier(.3,.8,.3,1), color 120ms ease; }
+.rail .nav-item svg, .rail-util svg { transition: color 120ms ease; }
 .rail .nav-item:hover, .rail-util:hover { color: var(--text); }
-/* o ícone só troca de cor quando a gota chega nele */
-.rail .nav-item.active svg, .rail-util.active svg { color: var(--sobre-ambar); transition: transform 160ms cubic-bezier(.3,.8,.3,1), color 140ms ease 330ms; }
+/* sem efeito elástico (decisão de 2026-12-21): o marcador e o ícone da área trocam na hora, sem gota escorrendo,
+   sem ícones crescendo perto do cursor e sem o lobo acenando */
+.rail .nav-item.active svg, .rail-util.active svg { color: var(--sobre-ambar); }
 .rail-util.active { color: var(--sobre-ambar); }
-.rail .nav-item:active svg, .rail-util:active svg { transform: scale(.88); }
-/* o ícone da área aberta se redesenha */
-.rail.pronto .nav-item.active svg * { stroke-dasharray: 1; animation: railDesenha 620ms cubic-bezier(.4,0,.2,1) 330ms both; }
-@keyframes railDesenha { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-/* entrada em cascata e o lobo que acena a cada troca */
+/* entrada em cascata do menu ao abrir o app */
 .rail .nav-item, .rail-util { animation: railEntra 520ms cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(80ms + var(--i, 0) * 45ms); }
 @keyframes railEntra { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-.rail-marca svg { transition: transform 260ms cubic-bezier(.3,1.6,.5,1); }
-.rail-marca:hover svg { transform: rotate(-10deg) scale(1.12); }
-.rail-marca.acena svg { animation: railAcena 520ms cubic-bezier(.3,.7,.3,1); }
-@keyframes railAcena { 30% { transform: rotate(-12deg) scale(1.14); } 65% { transform: rotate(6deg) scale(1.02); } }
-.rail-n { animation: railPulo 420ms cubic-bezier(.3,1.6,.5,1) 700ms both; z-index: 2; }
-@keyframes railPulo { from { transform: scale(0); } to { transform: scale(1); } }
+.rail-n { z-index: 2; }
 @media (max-width: 767px) {
   .rail .nav-item.active, .rail .nav-item.active svg { color: var(--sobre-ambar); }
   .rail .nav-item.active span { color: var(--sobre-ambar); }
   .rail-liquido i.gota, .rail-fantasma { border-radius: 16px; }
 }
-@media (prefers-reduced-motion: reduce) { .rail .nav-item, .rail-util, .rail-n, .rail.pronto .nav-item.active svg * { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .rail .nav-item, .rail-util { animation: none; } }
 
 /* --- tema: de volta ao topo, à direita; a tela nova abre em círculo a partir do botão --- */
 #btn-tema { position: relative; display: grid; place-items: center; overflow: hidden; }
 #btn-tema svg { grid-area: 1 / 1; }
 #btn-tema .ico-sol, html[data-tema="claro"] #btn-tema .ico-lua { display: none; }
-html[data-tema="claro"] #btn-tema .ico-sol, #btn-tema .ico-lua { display: block; animation: temaGira 560ms cubic-bezier(.3,1.4,.5,1) both; }
+html[data-tema="claro"] #btn-tema .ico-sol, #btn-tema .ico-lua { display: block; animation: temaGira 560ms cubic-bezier(.2,.8,.2,1) both; }
 html[data-tema="claro"] #btn-tema .ico-lua { display: none; }
 @keyframes temaGira { from { transform: rotate(-120deg) scale(.4); opacity: 0; } to { transform: none; opacity: 1; } }
 html.trocando-tema *, html.trocando-tema *::before, html.trocando-tema *::after { transition: none !important; }
@@ -3260,13 +3256,13 @@ html.trocando-tema *, html.trocando-tema *::before, html.trocando-tema *::after 
 .rail-borda { display: none; }
 #btn-menu-esconder { display: none; }
 @media (min-width: 768px) {
-  .rail { top: 50%; bottom: auto; transform: translateY(-50%); height: auto; max-height: calc(100vh - 32px); padding: 12px 0; transition: transform 420ms cubic-bezier(.3,1.25,.4,1), box-shadow 300ms ease; }
+  .rail { top: 50%; bottom: auto; transform: translateY(-50%); height: auto; max-height: calc(100vh - 32px); padding: 12px 0; transition: transform 320ms cubic-bezier(.2,.8,.2,1), box-shadow 300ms ease; }
   .rail-marca { margin: 0 0 4px; }
   .rail-areas { flex: 0 1 auto; }
   .rail-pe { position: relative; gap: 4px; margin-top: 8px; padding-top: 12px; }
   .rail-pe::before { content: ""; position: absolute; top: 0; left: 50%; width: 24px; height: 4px; margin-left: -12px; border-radius: 4px; background: var(--surface-3); }
   #btn-menu-esconder { display: grid; }
-  #btn-menu-esconder .seta { transition: transform 300ms cubic-bezier(.3,1.4,.5,1); transform-origin: 15px 12px; }
+  #btn-menu-esconder .seta { transition: transform 240ms cubic-bezier(.2,.8,.2,1); transform-origin: 15px 12px; }
   html.menu-oculto #btn-menu-esconder .seta { transform: rotate(180deg); }
   .app-shell { transition: padding-left 420ms cubic-bezier(.3,.8,.3,1); }
   html.menu-oculto .app-shell { padding-left: var(--pagina); }
@@ -3274,8 +3270,7 @@ html.trocando-tema *, html.trocando-tema *::before, html.trocando-tema *::after 
   html.menu-oculto.menu-espia .rail { transform: translate(0, -50%); box-shadow: 0 20px 56px rgba(0, 0, 0, .32); }
   /* borda sensível: encostar o cursor aqui traz o menu; o tracinho âmbar mostra onde ele está */
   html.menu-oculto .rail-borda { display: block; position: fixed; left: 0; top: 0; bottom: 0; width: 20px; z-index: 59; cursor: e-resize; }
-  .rail-borda::after { content: ""; position: absolute; left: 6px; top: 50%; width: 4px; height: 64px; margin-top: -32px; border-radius: 4px; background: var(--amber); transition: transform 240ms cubic-bezier(.3,1.4,.5,1), opacity 200ms ease; }
-  .rail-borda:hover::after { transform: scaleY(1.3); }
+  .rail-borda::after { content: ""; position: absolute; left: 6px; top: 50%; width: 4px; height: 64px; margin-top: -32px; border-radius: 4px; background: var(--amber); transition: opacity 200ms ease; }
   html.menu-espia .rail-borda::after { opacity: 0; }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) { .rail, .app-shell { transition: none; } }
@@ -3288,13 +3283,8 @@ html.trocando-tema *, html.trocando-tema *::before, html.trocando-tema *::after 
 /* ===========================================================================
    3.14 — MOVIMENTO: abas do topo, troca de tela, cartas, gaveta entrando e saindo
    =========================================================================== */
-/* abas do topo: entram em sequência quando a área muda; o texto troca de cor junto com o marcador que desliza */
-.top-abas .subnav-aba { transition: color 220ms ease, transform 120ms ease; animation: abaEntra 420ms cubic-bezier(.2,.8,.2,1) backwards; }
-.top-abas .subnav-aba:nth-child(2) { animation-delay: 45ms; } .top-abas .subnav-aba:nth-child(3) { animation-delay: 90ms; }
-.top-abas .subnav-aba:nth-child(4) { animation-delay: 135ms; } .top-abas .subnav-aba:nth-child(5) { animation-delay: 180ms; }
-.top-abas .subnav-aba:nth-child(n+6) { animation-delay: 225ms; }
-.top-abas .subnav-aba:active { transform: scale(.95); }
-@keyframes abaEntra { from { opacity: 0; transform: translateY(-10px) scale(.92); } }
+/* abas do topo: o marcador troca na hora, sem deslizar nem pular (decisão de 2026-12-21) */
+.top-abas .subnav-aba { transition: color 120ms ease; }
 
 /* troca de tela: os blocos entram um depois do outro, vindos do lado para onde você foi */
 .view.active { animation: none; }

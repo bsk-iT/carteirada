@@ -26,19 +26,15 @@ window.alternarTema = function (origem) {
 };
 document.addEventListener("click", function (ev) { const b = ev.target.closest && ev.target.closest("#btn-tema"); if (b) window.alternarTema(b); });
 
-/* Menu vivo: uma gota âmbar marca a área aberta. Ao trocar de área ela estica, escorre e assenta no novo lugar
-   (a gota e o rastro passam por um filtro que funde as duas formas, como líquido). O ícone da vez se redesenha,
-   os ícones crescem perto do cursor e um contorno acompanha o mouse. */
+/* Menu: um marcador âmbar fica atrás da área aberta e um contorno marca o item sob o mouse. Sem efeito elástico
+   (decisão de 2026-12-21): o marcador muda de lugar na hora e os ícones não crescem perto do cursor. */
 (function () {
   const rail = document.querySelector(".rail");
   if (!rail) return;
   const gota = rail.querySelector(".gota"), rastro = rail.querySelector(".gota-rastro"), fant = rail.querySelector(".rail-fantasma");
   if (!gota || !rastro || !fant) return;
-  const calmo = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const largo = () => innerWidth >= 768;
-  const itens = () => [...rail.querySelectorAll(".nav-item, .rail-util")];
-  itens().forEach((el, i) => el.style.setProperty("--i", i));
-  rail.querySelectorAll(".nav-item svg *").forEach((f) => f.setAttribute("pathLength", "1"));
+  [...rail.querySelectorAll(".nav-item, .rail-util")].forEach((el, i) => el.style.setProperty("--i", i));
 
   // caixa do ícone de um item, em coordenadas do menu. Usa a posição de layout (offset), que não muda
   // enquanto o item está animando ou ampliado; só desconta a rolagem da lista quando ela rola.
@@ -54,58 +50,26 @@ document.addEventListener("click", function (ev) { const b = ev.target.closest &
   const por = (el, c) => { el.style.width = c.w + "px"; el.style.height = c.h + "px"; el.style.transform = `translate(${c.x}px, ${c.y}px)`; };
   const meio = (c) => ({ x: c.x + c.w / 2 - 11, y: c.y + c.h / 2 - 11, w: 22, h: 22 });
 
-  let onde = null, animG = null, animR = null;
-  function mover(anima) {
+  function mover() {
     const alvo = rail.querySelector(".nav-item.active") || rail.querySelector(".rail-util.active");
-    if (!alvo || !alvo.offsetParent) { gota.style.opacity = rastro.style.opacity = "0"; onde = null; return; }
-    const b = caixa(alvo), a = onde;
-    onde = b;
+    if (!alvo || !alvo.offsetParent) { gota.style.opacity = rastro.style.opacity = "0"; return; }
+    const b = caixa(alvo);
     por(gota, b); por(rastro, meio(b));
     gota.style.opacity = rastro.style.opacity = "1";
-    if (!anima || !a || calmo() || (Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1)) return;
-    // A gota não pula: ela estica de onde está até o destino (a ponta de trás fica presa), afina no meio do
-    // caminho, depois recolhe a cauda e assenta. Uma gotinha vem atrás e se funde nela na chegada.
-    const vertical = Math.abs(b.y - a.y) >= Math.abs(b.x - a.x);
-    const t = (c) => `translate(${c.x}px, ${c.y}px)`;
-    const u = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
-    u.w = Math.max(a.x + a.w, b.x + b.w) - u.x; u.h = Math.max(a.y + a.h, b.y + b.h) - u.y;
-    const centro = { x: u.x + u.w / 2 - b.w / 2, y: u.y + u.h / 2 - b.h / 2 };
-    const dist = vertical ? Math.abs(b.y - a.y) : Math.abs(b.x - a.x);
-    const fino = Math.max(0.34, 1 - dist / 420);
-    const esticada = vertical ? `scale(${fino}, ${u.h / b.h})` : `scale(${u.w / b.w}, ${fino})`;
-    const assenta = vertical ? "scale(1.14, .84)" : "scale(.84, 1.14)";
-    animG?.cancel(); animR?.cancel();
-    animG = gota.animate([
-      { transform: `${t(a)} scale(1, 1)`, easing: "cubic-bezier(.5,0,.3,1)" },
-      { transform: `${t(centro)} ${esticada}`, offset: 0.42, easing: "cubic-bezier(.6,0,.3,1)" },
-      { transform: `${t(b)} ${assenta}`, offset: 0.8, easing: "cubic-bezier(.3,1.4,.5,1)" },
-      { transform: `${t(b)} scale(1, 1)` },
-    ], { duration: 600 });
-    animR = rastro.animate([{ transform: t(meio(a)) }, { transform: t(meio(a)), offset: 0.3, easing: "cubic-bezier(.5,0,.2,1)" }, { transform: t(meio(b)) }],
-      { duration: 680 });
-    const marca = rail.querySelector(".rail-marca");
-    if (marca) { marca.classList.remove("acena"); void marca.offsetWidth; marca.classList.add("acena"); }
   }
-  new MutationObserver(() => mover(true)).observe(rail, { subtree: true, attributes: true, attributeFilter: ["class"] });
-  addEventListener("resize", () => mover(false));
-  rail.addEventListener("scroll", () => mover(false), true);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => mover(false));
-  requestAnimationFrame(() => { mover(false); rail.classList.add("pronto"); });
+  new MutationObserver(() => mover()).observe(rail, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  addEventListener("resize", () => mover());
+  rail.addEventListener("scroll", () => mover(), true);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => mover());
+  requestAnimationFrame(() => { mover(); rail.classList.add("pronto"); });
 
-  // contorno que acompanha o mouse e ícones que crescem perto do cursor
-  let quadro = 0;
+  // contorno no item sob o mouse
   rail.addEventListener("pointermove", (ev) => {
     if (ev.pointerType === "touch") return;
     const alvo = ev.target.closest && ev.target.closest(".nav-item, .rail-util");
     if (alvo && !alvo.classList.contains("active")) { por(fant, caixa(alvo)); fant.style.opacity = "1"; } else fant.style.opacity = "0";
-    if (!largo() || calmo()) return;
-    cancelAnimationFrame(quadro);
-    quadro = requestAnimationFrame(() => itens().forEach((el) => {
-      const r = el.getBoundingClientRect(), d = Math.abs(ev.clientY - (r.top + 20));
-      el.style.setProperty("--zoom", (1 + 0.2 * Math.max(0, 1 - d / 96)).toFixed(3));
-    }));
   });
-  rail.addEventListener("pointerleave", () => { fant.style.opacity = "0"; cancelAnimationFrame(quadro); itens().forEach((el) => el.style.removeProperty("--zoom")); });
+  rail.addEventListener("pointerleave", () => { fant.style.opacity = "0"; });
   window.RailVivo = { mover };
 
   /* Menu que se esconde, como o Dock: o botão do pé recolhe o menu para fora da tela e a página ocupa o espaço.
@@ -137,90 +101,11 @@ document.addEventListener("click", function (ev) { const b = ev.target.closest &
 })();
 
 /* MOVIMENTO DO APP INTEIRO
-   1) Seletores (abas do topo, abas do ativo, botões de escolha): o marcador desliza do antigo para o novo, esticando
-      no meio do caminho. Vale para qualquer grupo de botões em que um está marcado, sem cada tela precisar pedir.
-   2) Troca de tela: os blocos entram em sequência, vindos do lado para onde você foi.
-   3) Gaveta da direita: entra deslizando com o conteúdo em sequência e sai deslizando (antes sumia de uma vez). */
+   1) Troca de tela: os blocos entram em sequência, vindos do lado para onde você foi.
+   2) Gaveta da direita: entra deslizando com o conteúdo em sequência e sai deslizando (antes sumia de uma vez).
+   O marcador dos seletores (abas, botões de escolha) troca na hora: o deslize elástico saiu (decisão de 2026-12-21). */
 (function () {
   const calmo = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const ATIVO = '.active, .on, .ativo, .sel, .selecionado, [aria-current="page"], [aria-selected="true"]';
-  const ehOpcao = (el) => el.matches && el.matches('button, [role="tab"]');
-  const semCor = (c) => !c || c === "transparent" || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)/.test(c);
-  // endereço do grupo, para reencontrá-lo se a tela o redesenhar no clique
-  function endereco(grupo) {
-    const passos = []; let n = grupo;
-    while (n && n !== document.body && !n.id && n.parentElement) { passos.unshift([...n.parentElement.children].indexOf(n)); n = n.parentElement; }
-    return { raiz: n && n.id ? n.id : null, passos };
-  }
-  function achar(end) { let n = end.raiz ? document.getElementById(end.raiz) : document.body; for (const i of end.passos) n = n && n.children[i]; return n || null; }
-
-  function deslizar(g, de, novo, corInativa) {
-    if (g._desliza) g._desliza();
-    const cs = getComputedStyle(novo), fundo = cs.backgroundColor, para = novo.getBoundingClientRect();
-    if (semCor(fundo) || !para.width) return;
-    const vizinho = [...g.children].find((x) => x !== novo && ehOpcao(x) && !x.matches(ATIVO));
-    if (vizinho && !semCor(getComputedStyle(vizinho).backgroundColor)) {      // botões soltos, cada um com seu fundo: sem trilho, só um pulso
-      novo.animate([{ transform: "scale(.9)" }, { transform: "scale(1.05)", offset: 0.6 }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(.3,.8,.3,1)" });
-      return;
-    }
-    const gr = g.getBoundingClientRect(), gs = getComputedStyle(g);
-    const L = Math.min(de.left, para.left), T = Math.min(de.top, para.top), R = Math.max(de.right, para.right), B = Math.max(de.bottom, para.bottom);
-    const antes = { position: g.style.position, isolation: g.style.isolation };
-    if (gs.position === "static") g.style.position = "relative";
-    g.style.isolation = "isolate";
-    const gota = document.createElement("i");
-    gota.setAttribute("aria-hidden", "true");
-    gota.style.cssText = `position:absolute;z-index:-1;pointer-events:none;left:${L - gr.left - g.clientLeft + g.scrollLeft}px;top:${T - gr.top - g.clientTop + g.scrollTop}px;width:${R - L}px;height:${B - T}px;background:${fundo};`;
-    g.appendChild(gota);
-    novo.style.setProperty("background", "transparent", "important");
-    novo.style.setProperty("box-shadow", "none", "important");
-    novo.style.color = corInativa;
-    const raio = cs.borderRadius || "0px";
-    const rec = (r, aperto = 0) => `inset(${r.top - T + aperto}px ${R - r.right}px ${B - r.bottom + aperto}px ${r.left - L}px round ${raio})`;
-    const deitado = Math.abs(para.left - de.left) >= Math.abs(para.top - de.top);
-    const meio = deitado ? { left: L, right: R, top: (de.top + para.top) / 2, bottom: (de.bottom + para.bottom) / 2 }
-      : { top: T, bottom: B, left: (de.left + para.left) / 2, right: (de.right + para.right) / 2 };
-    const dist = Math.hypot(para.left - de.left, para.top - de.top), dur = Math.max(340, Math.min(560, 300 + dist * 0.35));
-    const anim = gota.animate([
-      { clipPath: rec(de), easing: "cubic-bezier(.5,0,.3,1)" },
-      { clipPath: rec(meio, Math.min(5, para.height * 0.14)), offset: 0.44, easing: "cubic-bezier(.55,0,.25,1)" },
-      { clipPath: rec(para, -1), offset: 0.86, easing: "cubic-bezier(.3,1.5,.5,1)" },
-      { clipPath: rec(para) },
-    ], { duration: dur });
-    const cor = setTimeout(() => { novo.style.color = ""; }, dur * 0.4);
-    let acabou = false;
-    const fim = () => {
-      if (acabou) return; acabou = true; clearTimeout(cor); anim.cancel(); gota.remove();
-      novo.style.removeProperty("background"); novo.style.removeProperty("box-shadow"); novo.style.color = "";
-      g.style.position = antes.position; g.style.isolation = antes.isolation; g._desliza = null;
-    };
-    g._desliza = fim;
-    anim.finished.then(fim, fim);
-  }
-
-  document.addEventListener("click", (ev) => {
-    if (calmo()) return;
-    const alvo = ev.target.closest && ev.target.closest('button, [role="tab"]');
-    if (!alvo || alvo.disabled || alvo.closest(".rail")) return;
-    const grupo = alvo.parentElement;
-    if (!grupo) return;
-    const irmaos = [...grupo.children].filter(ehOpcao);
-    if (irmaos.length < 2 || irmaos.length > 14) return;
-    const antigo = irmaos.find((x) => x.matches(ATIVO));
-    if (!antigo || antigo === alvo) return;
-    const de = antigo.getBoundingClientRect(), iDe = irmaos.indexOf(antigo), end = endereco(grupo), corInativa = getComputedStyle(alvo).color;
-    let feito = false;
-    const tentar = () => {
-      if (feito) return;
-      const g = grupo.isConnected ? grupo : achar(end);
-      if (!g) return;
-      const ops = [...g.children].filter(ehOpcao), novo = ops.find((x) => x.matches(ATIVO));
-      if (!novo || ops.indexOf(novo) === iDe) return;
-      feito = true;
-      deslizar(g, de, novo, corInativa);
-    };
-    requestAnimationFrame(() => { tentar(); setTimeout(tentar, 140); setTimeout(tentar, 420); });
-  }, true);
 
   // troca de tela: de que lado os blocos entram
   let abaAntes = null;

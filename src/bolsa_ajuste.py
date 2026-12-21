@@ -712,6 +712,46 @@ LIMITE_DIVIDENDO_MES = 50000.0  # Lei 15.270/2025: acima disso no mês, a mesma 
 IR_DIVIDENDO_ACIMA = 0.10
 
 
+_APROVACOES: dict[str, tuple[float, list[tuple[int, int]]]] = {}
+
+
+def _aprovacoes_do_papel(ticker: str) -> list[tuple[int, int]]:
+    """(data com, aprovado em) dos dividendos do papel, pela página da empresa na B3 (tabela aprovacao_b3)."""
+    tk = (ticker or "").strip().upper()
+    agora = time.monotonic()
+    p = bh.caminho_banco()
+    chave = f"{p}|{tk}"
+    if chave in _APROVACOES and agora - _APROVACOES[chave][0] < 60:
+        return _APROVACOES[chave][1]
+    lst: list[tuple[int, int]] = []
+    try:
+        if os.path.exists(p):
+            c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+            try:
+                lst = [(int(r[0]), int(r[1])) for r in c.execute(
+                    "SELECT a.data_com, a.aprovado_em FROM aprovacao_b3 a JOIN ativo_b3 t ON t.isin = a.isin "
+                    "WHERE t.ticker = ? AND a.tipo = 'dividendo'", (tk,))]
+            finally:
+                c.close()
+    except sqlite3.Error:
+        lst = []
+    _APROVACOES[chave] = (agora, lst)
+    return lst
+
+
+def aprovado_ate_2025(credito, ticker: str | None = None) -> bool:
+    """Transição da Lei 15.270/2025 (art. 6º-A, § 3º, da Lei 9.250/1995): dividendo de lucro até 2025 com distribuição
+    aprovada até 31/12/2025, pago nos termos da aprovação, não tem os 10%. Vale a data de aprovação que a B3 publica (o
+    Itaú aprovou em dezembro de 2025 proventos com data com em 2026 inteiro). Sem ela, a data com: a aprovação vem antes
+    dela, então data com até 31/12/2025 é aprovação em 2025; com data com em 2026 o app conta a retenção."""
+    d = _data_int(credito)
+    if ticker and d:
+        perto = [ap for dc, ap in _aprovacoes_do_papel(ticker) if abs((_dt(dc) - _dt(d)).days) <= 3]
+        if perto:
+            return max(perto) < 20260101   # dois dividendos na mesma data com, um aprovado em 2026: conta a retenção
+    return bool(d) and d < 20260101
+
+
 def _iso_pag(pagamento) -> str:
     s = str(pagamento or "").strip()
     if len(s) == 8 and s.isdigit():
@@ -725,13 +765,14 @@ def empresa_do_papel(ticker: str) -> str:
 
 
 def dividendos_acima_do_limite(pagamentos) -> set:
-    """Recebe (ticker, tipo, pagamento, bruto, fii) de cada provento e devolve as (empresa, mês) em que os dividendos
-    pagos a partir de 2026 passam de R$ 50 mil: nesses meses a empresa retém 10% sobre o total do mês, não só sobre o
-    que passa. JCP tem regra própria e rendimento de FII/Fiagro fica de fora."""
+    """Recebe (ticker, tipo, pagamento, bruto, fii[, data com]) de cada provento e devolve as (empresa, mês) em que os
+    dividendos pagos a partir de 2026 passam de R$ 50 mil: nesses meses a empresa retém 10% sobre o total do mês, não só
+    sobre o que passa. JCP tem regra própria, rendimento de FII/Fiagro fica de fora, e dividendo aprovado até 2025
+    (data com até 31/12/2025) também, pela regra de transição."""
     total: dict[tuple, float] = {}
-    for tk, tipo, pag, bruto, fii in pagamentos:
+    for tk, tipo, pag, bruto, fii, *resto in pagamentos:
         p = _iso_pag(pag)
-        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto:
+        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto or (resto and aprovado_ate_2025(resto[0], tk)):
             continue
         k = (empresa_do_papel(tk), p[:7])
         total[k] = total.get(k, 0.0) + float(bruto)
@@ -753,7 +794,9 @@ def nao_e_empresa(ticker: str) -> bool:
     return _NAO_EMPRESA[tk]
 
 
-def ir_dividendo(ticker: str, pagamento, acima: set) -> float:
+def ir_dividendo(ticker: str, pagamento, acima: set, credito=None) -> float:
+    if aprovado_ate_2025(credito, ticker):
+        return 0.0
     return IR_DIVIDENDO_ACIMA if (empresa_do_papel(ticker), _iso_pag(pagamento)[:7]) in acima else 0.0
 
 
@@ -763,7 +806,7 @@ def ir_provento(ticker: str, tipo: str, pagamento, acima: set, fii: bool = False
     if tipo == "jcp":
         return ir_jcp(pagamento, credito)
     if tipo == "dividendo" and not fii:
-        return ir_dividendo(ticker, pagamento, acima)
+        return ir_dividendo(ticker, pagamento, acima, credito)
     return 0.0
 
 
@@ -876,6 +919,8 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     mes = datas[0] // 100
     devolveu = False
     pago = 0.0  # o que já caiu na conta (o marco conta dinheiro na mão, não direito a receber)
+    regs_div: list[tuple] = []
+    ir_div_pendente: dict[str, float] = {}   # 10% ainda não retidos dos dividendos de cada mês (se o mês passar de R$ 50 mil)
 
     def comprar(d: int):
         nonlocal caixa, q_seu, q_prov, caixa_seu, caixa_prov
@@ -917,11 +962,23 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
                 caixa_prov += sobra * px[d]
         if d in por_ex:
             qtd = q_seu + q_prov  # quem tinha na data com (último pregão antes da data ex)
-            acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker))
-                                               for e in por_ex[d])
+            # os R$ 50 mil são por mês de pagamento: somam proventos de datas ex diferentes que caem no mesmo mês
+            regs_div += [(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker),
+                          e.get("data_com")) for e in por_ex[d]]
+            acima = dividendos_acima_do_limite(regs_div)
             for e in por_ex[d]:
                 bruto = qtd * float(e["valor"])
-                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
+                pag_e = e.get("data_pagamento") or e["data_ex"]
+                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], pag_e, acima, credito=e.get("data_com")))
+                if e["tipo"] == "dividendo" and ir_dividendo(ticker, pag_e, acima, e.get("data_com")):
+                    # o mês acabou de passar dos R$ 50 mil: a retenção de 10% vale sobre o total do mês, e a parte dos
+                    # dividendos anteriores do mesmo mês sai deste pagamento
+                    chave = str(pag_e)[:6]
+                    liquido -= ir_div_pendente.pop(chave, 0.0)
+                elif (e["tipo"] == "dividendo" and not nao_e_empresa(ticker) and _iso_pag(pag_e) >= "2026-01-01"
+                      and not (e.get("data_com") and aprovado_ate_2025(e["data_com"], ticker))):
+                    chave = str(pag_e)[:6]
+                    ir_div_pendente[chave] = ir_div_pendente.get(chave, 0.0) + bruto * IR_DIVIDENDO_ACIMA
                 recebido += liquido
                 if e["tipo"] in TIPOS_RENDA:
                     a["renda"] += liquido
@@ -954,7 +1011,7 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     fat_depois = lambda dex: _prod(f for dd, f in splits if dd > dex)
     evs_12m = [e for e in cash_evs if e["data_ex"] > um_ano and e["tipo"] in TIPOS_RENDA]
     acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"],
-                                        qtd * float(e["valor"]) / fat_depois(e["data_ex"]), nao_e_empresa(ticker)) for e in evs_12m)
+                                        qtd * float(e["valor"]) / fat_depois(e["data_ex"]), nao_e_empresa(ticker), e.get("data_com")) for e in evs_12m)
     renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
                     for e in evs_12m)
     nao_reinvestido = 0.0 if reinvestir else recebido

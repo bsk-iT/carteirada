@@ -16,13 +16,18 @@ Fontes de cada regra (o informe de rendimentos da corretora e das empresas é o 
 - Bonificação: as ações novas entram pelo custo por ação que a empresa informa no aviso aos acionistas; sem esse
   valor, custo zero e o preço médio fica baixo demais (imposto a mais na venda).
 - Dividendo de empresa brasileira: isento, salvo acima de R$ 50 mil no mês da mesma empresa de 2026 em diante, com
-  10% retidos (Lei 15.270/2025). JCP: 15% retidos até 2025 e 17,5% a partir de 2026 (LC 224/2025).
+  10% retidos (Lei 15.270/2025). Transição: lucro até 2025 com distribuição aprovada até 31/12/2025 fica sem os 10%. JCP: 15% retidos até 2025 e 17,5% a partir de 2026 (LC 224/2025).
   Dividendo de BDR é rendimento do exterior: tributável, não vai em isentos.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+
+
+# Código de negociação da B3: raiz de 4 caracteres e 1 ou 2 dígitos. A raiz costuma ser só letras (PETR4, TAEE11), mas
+# pode ter número (B3SA3, B5P211, M1TA34, 5GTK11): pelo menos uma letra. Fracionário (F) e classe (EQMA3B) vêm depois.
+TICKER_B3 = r"(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{4}\d{1,2}"
 
 
 @dataclass(frozen=True)

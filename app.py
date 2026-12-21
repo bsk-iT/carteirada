@@ -1225,6 +1225,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/alertas/avaliar":
             return self._send_json(avaliar_alertas())
         if p == "/api/alertas/lido":
+            if body.get("todos") is True:
+                from alertas import marcar_todos_lidos
+                return self._send_json(marcar_todos_lidos())
             return self._send_json(marcar_alerta_lido(int(body.get("id") or 0)))
         # --- ROTAS V3.2 (POST) ---
         if p == "/api/mercado/sincronizar":

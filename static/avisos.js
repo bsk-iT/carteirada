@@ -88,10 +88,13 @@
           <button type="button" class="pill-btn pill-orange" data-av="criar">Criar o primeiro aviso</button></div>`;
   }
 
+  // alertas que chegaram novos nesta visita à tela: continuam destacados até sair dela, mesmo já marcados lidos
+  const NOVOS = new Set();
+  window.addEventListener("carteirada:aba", (ev) => { if (ev.detail !== "alertas") NOVOS.clear(); });
   function pintarDisparos(disparos) {
     const box = $("#alertas-box");
     if (!box) return;
-    box.innerHTML = (disparos || []).length ? `<ul class="av-lista av-disparos">${disparos.slice(0, 40).map((a) => `<li class="${a.lido ? "lido" : ""}">
+    box.innerHTML = (disparos || []).length ? `<ul class="av-lista av-disparos">${disparos.slice(0, 40).map((a) => `<li class="${a.lido && !NOVOS.has(a.id) ? "lido" : ""}">
         <span class="av-tk">${e(a.ticker === "CARTEIRA" ? "Carteira" : a.ticker === "MERCADO" ? "Mercado" : a.ticker || "Mercado")}</span>
         <div class="av-frase"><b>${e(a.titulo)}</b><small>${e(a.mensagem)}</small></div><span class="av-hora num">${e(quando(a.criado_em))}</span></li>`).join("")}</ul>`
       : `<div class="av-vazio"><b>Nada disparou ainda</b><span>Quando uma condição acontecer, o aviso aparece aqui e vai para os canais que você escolheu.</span></div>`;
@@ -119,6 +122,14 @@
     const [d, df, dc, w, b] = await Promise.all([pega("/api/alertas"), pega("/api/notificacoes/fila?limite=30"), pega("/api/notificacoes/canais"), pega("/api/whatsapp/estado"), pega("/api/bots/estado")]);
     W = w || {}; B = b || {}; SMTP = (dc.canais || {}).smtp || null;
     pintarCanais(); pintarRegras(d.regras); pintarDisparos(d.disparos); pintarEnvios(df.fila); mostrarLista();
+    // ver a tela de Alertas é ler os alertas: só com ela aberta (Conexões também chama carregar) e com a lista
+    // carregada de verdade (pega devolve {} quando falha)
+    const n = document.getElementById("rail-alertas-n");
+    if ($("#tab-alertas")?.classList.contains("active") && Array.isArray(d.disparos) && ((n && !n.hidden) || d.disparos.some((a) => !a.lido))) {
+      d.disparos.forEach((a) => { if (!a.lido) NOVOS.add(a.id); });
+      const r = await manda("/api/alertas/lido", { todos: true });
+      if (r?.ok && n) n.hidden = true;
+    }
     sincronizarConversa();
   }
 

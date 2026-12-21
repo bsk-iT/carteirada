@@ -877,6 +877,13 @@ def listar_alertas(apenas_nao_lidos: bool = False, db_path: str | None = None) -
         return [dict(r) for r in conn.execute(q).fetchall()]
 
 
+def marcar_todos_lidos(db_path: str | None = None) -> dict:
+    """Abrir a tela de alertas é ler os alertas: zera o contador do menu."""
+    with conectar(db_path) as conn:
+        cur = conn.execute("UPDATE alertas_disparos SET lido = 1 WHERE lido = 0")
+    return {"ok": True, "marcados": cur.rowcount}
+
+
 def marcar_alerta_lido(alerta_id: int, db_path: str | None = None) -> dict:
     with conectar(db_path) as conn:
         cur = conn.execute("UPDATE alertas_disparos SET lido = 1 WHERE id = ?", (int(alerta_id),))

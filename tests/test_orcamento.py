@@ -116,6 +116,38 @@ class TestOrcamento(unittest.TestCase):
         self.assertFalse(O.ano("20x5")["ok"])
         self.assertFalse(O.ano("２０２５")["ok"])
 
+    def _mov(self, data, tipo, valor, custos=0.0, moeda="BRL", obs=""):
+        from db import conectar
+        with conectar() as conn:
+            conn.execute("INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, custos, criado_em) "
+                         "VALUES ('PETR4', ?, ?, 1, ?, ?, ?, ?, ?, '2026-01-01')", (data, tipo, valor, valor, moeda, obs, custos))
+
+    def test_aporte_compara_investimento_com_compras_menos_vendas(self):
+        import orcamento as O
+        from lancamentos import OBS_INICIAL
+        O.salvar_renda("2025-03", 5000)
+        self._mov("2025-03-03", "compra", 1000, custos=2.5)
+        self._mov("2025-03-10", "venda", 300, custos=1)
+        self._mov("2025-03-01", "compra", 50000, obs=OBS_INICIAL)   # já estava na carteira: não é aporte
+        self._mov("2025-03-12", "compra", 200, moeda="USD")
+        self._mov("2025-04-02", "compra", 400)
+        a = O.mes("2025-03")["aporte"]
+        self.assertEqual((a["categoria"], a["planejado"], a["feito"], a["falta"], a["fora"]), ("Investimento", 1000, 703.5, 296.5, 1))
+        ano = O.ano("2025")
+        self.assertEqual([x["aportado"] for x in ano["meses"][2:4]], [703.5, 400])
+        self.assertEqual((ano["aporte"]["planejado"], ano["aporte"]["feito"]), (1000, 1103.5))   # abril sem orçamento: nada planejado
+
+    def test_aporte_escolhido_ou_desligado(self):
+        import orcamento as O
+        lazer = O.mes("2025-03")["categorias"][1]["id"]
+        self.assertTrue(O.salvar_aporte(lazer)["ok"])
+        self.assertEqual(O.mes("2025-03")["aporte"]["categoria"], "Lazer")
+        self.assertTrue(O.salvar_aporte("0")["ok"])
+        self.assertIsNone(O.mes("2025-03")["aporte"])   # desligou: não volta para o padrão "invest"
+        self.assertFalse(O.salvar_aporte(None)["ok"])   # corpo vazio não desliga nem troca
+        self.assertFalse(O.salvar_aporte(999)["ok"])
+        self.assertFalse(O.salvar_aporte("1.5")["ok"])
+
     def test_numero_que_chega_como_numero_nao_vira_milhar(self):
         from dividendos import numero_digitado
         self.assertEqual(numero_digitado(0.125), 0.125)

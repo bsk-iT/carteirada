@@ -1077,6 +1077,7 @@ class Handler(BaseHTTPRequestHandler):
                    else orcamento.salvar_meta(body) if acao == "meta"
                    else orcamento.movimentar_meta(body) if acao == "meta-movimento"
                    else orcamento.arquivar_meta(body.get("id") if str(body.get("id") or "").isdigit() else 0) if acao == "arquivar-meta"
+                   else orcamento.salvar_aporte(body.get("categoria_id")) if acao == "aporte"
                    else {"ok": False, "erro": "Ação desconhecida."})
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/nota":

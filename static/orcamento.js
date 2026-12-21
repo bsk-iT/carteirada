@@ -50,16 +50,17 @@
         { rot: "Renda do ano", val: UI.dinheiro(A.renda), sub: ate ? (ate === "janeiro" ? "só janeiro" : `janeiro a ${ate}`) : "o ano ainda não começou" },
         { rot: "Gasto", val: UI.dinheiro(A.gasto), sub: A.metas > 0.004 ? `${brl(A.metas)} dele foi para metas` : "todas as despesas" },
         { rot: "Economia", val: UI.dinheiro(A.economia), cls: sinal(A.economia), sub: A.pct_economia != null ? `${pct(A.pct_economia)} da renda` : "sobra mais o que foi para metas" },
+        ...(A.aporte ? [{ rot: "Aportado na carteira", val: UI.dinheiro(A.aporte.feito), sub: `de ${brl(A.aporte.planejado)} planejados em ${e(A.aporte.categoria)}` }] : []),
       ])}
       <div class="card">
         <div class="card-head-row"><div><h3>Mês a mês</h3>
           <p class="muted">Economia é o que sobrou mais o que foi para metas. Clique no mês para abrir.</p></div></div>
-        <div class="table-wrap"><table class="orc-ano"><thead><tr><th>Mês</th><th class="num so-largo">Renda</th><th class="num">Gasto</th><th class="num">Economia</th></tr></thead>
+        <div class="table-wrap"><table class="orc-ano"><thead><tr><th>Mês</th><th class="num so-largo">Renda</th><th class="num">Gasto</th><th class="num">Economia</th>${A.aporte ? `<th class="num so-largo">Aportado</th>` : ""}</tr></thead>
           <tbody>${A.meses.map((x) => `<tr class="${x.futuro ? "futuro" : ""}">
             <td><button type="button" class="link-btn" data-orc-ir="${x.mes}">${MESES[+x.mes.slice(5, 7) - 1]}</button>${x.futuro && !x.vazio ? ` <span class="orc-selo">previsto</span>` : ""}</td>
             ${x.vazio ? `<td class="num so-largo">—</td><td class="num">—</td><td class="num">—</td>`
-              : `<td class="num so-largo">${brl(x.renda)}</td><td class="num">${brl(x.gasto)}</td><td class="num ${x.futuro ? "" : sinal(x.economia)}">${brl(x.economia)}</td>`}</tr>`).join("")}</tbody>
-          <tfoot><tr><th>${ate && ate !== "dezembro" ? `Até ${ate}` : "Total"}</th><th class="num so-largo">${brl(A.renda)}</th><th class="num">${brl(A.gasto)}</th><th class="num ${sinal(A.economia)}">${brl(A.economia)}</th></tr></tfoot>
+              : `<td class="num so-largo">${brl(x.renda)}</td><td class="num">${brl(x.gasto)}</td><td class="num ${x.futuro ? "" : sinal(x.economia)}">${brl(x.economia)}</td>`}${A.aporte ? `<td class="num so-largo">${x.aportado ? brl(x.aportado) : "—"}</td>` : ""}</tr>`).join("")}</tbody>
+          <tfoot><tr><th>${ate && ate !== "dezembro" ? `Até ${ate}` : "Total"}</th><th class="num so-largo">${brl(A.renda)}</th><th class="num">${brl(A.gasto)}</th><th class="num ${sinal(A.economia)}">${brl(A.economia)}</th>${A.aporte ? `<th class="num so-largo">${brl(A.aporte.feito)}</th>` : ""}</tr></tfoot>
         </table></div>
       </div>
       <div class="card">
@@ -107,6 +108,7 @@
             <div class="orc-cat-saldo num"><b>${c.saldo < -0.004 ? "passou " + brl(-c.saldo) : brl(c.saldo)}</b><small>${c.saldo < -0.004 ? "acima do limite" : "disponível"}</small></div>
           </li>`; }).join("")}</ul>
       </div>
+      ${aporteHtml()}
       ${metasHtml()}
       ${assinaturasHtml()}
       <div class="card">
@@ -117,6 +119,46 @@
               : `<button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar</button>`}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted orc-vazio">Nenhuma despesa lançada neste mês. Use <b>Lançar despesa</b>; ela entra na categoria e o disponível se ajusta.</p>`}
       </div>`;
+  }
+
+  function aporteHtml() {
+    const a = D.aporte;
+    const head = (texto, botao) => `<div class="card-head-row"><div><h3>Aporte na carteira</h3><p class="muted">${texto}</p></div>
+      <div class="card-acoes">${botao}</div></div>`;
+    if (!a) return `<div class="card orc-aporte">${head("Escolha a categoria que separa o dinheiro para investir. O app compara com as compras e vendas lançadas na Carteira.",
+      `<button type="button" class="pill-btn" data-orc="aporte">Escolher categoria</button>`)}</div>`;
+    const plan = a.planejado > 0.004, uso = plan ? Math.min(1, Math.max(0, a.feito / a.planejado)) : 0;
+    const s = !plan ? { b: a.feito ? brl(a.feito) : "nada planejado", s: `${e(a.categoria)} não tem fatia da renda neste mês` }
+      : a.falta > 0.004 ? { b: "faltam " + brl(a.falta), s: a.feito < 0 ? "vendeu mais do que comprou" : "para chegar no planejado" }
+      : { b: a.falta < -0.004 ? "passou " + brl(-a.falta) : "no planejado", s: a.falta < -0.004 ? "acima do planejado" : "aportou o valor certo", cls: "pos" };
+    return `<div class="card orc-aporte">
+      ${head(`Compras menos vendas da Carteira neste mês, com os custos da nota, comparadas com a fatia de <b>${e(a.categoria)}</b>. A posição inicial não conta como aporte.`,
+        `<button type="button" class="pill-btn" data-orc-carteira>Ver compras e vendas</button><button type="button" class="pill-btn" data-orc="aporte">Trocar categoria</button>`)}
+      <ul class="orc-lista"><li class="${plan && a.falta <= 0.004 ? "feita" : ""}">
+        <div class="orc-cat-nome"><b>Aportado</b><small>planejado em ${e(a.categoria)}</small></div>
+        <div class="orc-barra" role="img" aria-label="Aportado ${brl(a.feito)} de ${brl(a.planejado)} planejados"><i style="width:${(uso * 100).toFixed(1)}%"></i></div>
+        <div class="orc-cat-num num"><b>${brl(a.feito)}</b><small>de ${brl(a.planejado)}</small></div>
+        <div class="orc-cat-saldo num"><b class="${s.cls || ""}">${s.b}</b><small>${s.s}</small></div>
+      </li></ul>
+      ${a.fora ? `<p class="muted orc-aporte-fora">${a.fora} ${a.fora === 1 ? "operação em outra moeda ficou" : "operações em outra moeda ficaram"} de fora da conta.</p>` : ""}
+    </div>`;
+  }
+
+  function abrirAporte() {
+    window.abrirGaveta({
+      titulo: "Aporte na carteira",
+      ajuda: "A fatia dessa categoria é o aporte planejado do mês. O app compara com as compras menos as vendas lançadas na Carteira. Nada é lançado sozinho nos dois lados.",
+      campos: `<label class="fld fld-wide"><span>Categoria do aporte</span><select name="categoria_id">
+        ${D.categorias_aporte.map((c) => `<option value="${c.id}" ${D.aporte?.categoria_id === c.id ? "selected" : ""}>${e(c.nome)}</option>`).join("")}
+        <option value="0" ${D.aporte ? "" : "selected"}>Nenhuma (não comparar)</option></select></label>`,
+      enviar: "Salvar",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/aporte", v);
+        if (!r.ok) { dlg.erro(r.erro); return false; }
+        window.toast?.("Categoria do aporte salva.", "ok");
+        carregar();
+      },
+    });
   }
 
   function metasHtml() {
@@ -433,7 +475,9 @@
     const m = ev.target.closest("[data-orc-mes]");
     if (m) { MES = somaMes(MES, +m.dataset.orcMes); return carregar(); }
     const a = ev.target.closest("[data-orc]");
-    if (a) return a.dataset.orc === "despesa" ? abrirDespesa() : a.dataset.orc === "renda" ? abrirRenda() : a.dataset.orc === "regras" ? abrirRegras() : abrirCategorias();
+    if (a) return a.dataset.orc === "despesa" ? abrirDespesa() : a.dataset.orc === "renda" ? abrirRenda() : a.dataset.orc === "regras" ? abrirRegras()
+      : a.dataset.orc === "aporte" ? abrirAporte() : abrirCategorias();
+    if (ev.target.closest("[data-orc-carteira]")) return irParaAba("lancamentos");
     const mt = ev.target.closest("[data-orc-meta]");
     if (mt) return abrirMeta(mt.dataset.orcMeta === "nova" ? null : D.metas.find((x) => String(x.id) === mt.dataset.orcMeta));
     const mv = ev.target.closest("[data-orc-mov]");

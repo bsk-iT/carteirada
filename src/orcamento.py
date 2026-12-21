@@ -128,16 +128,79 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
         regras = _regras(conn)
         assinaturas = _assinaturas(conn, mm)
         metas = _metas(conn)
+        cid_aporte = _categoria_aporte(conn)
+        feitos, fora = _aportes(conn, mm)
+        nome_aporte = conn.execute("SELECT nome FROM orc_categorias WHERE id = ?", (cid_aporte,)).fetchone() if cid_aporte else None
+        opcoes_aporte = [dict(r) for r in conn.execute("SELECT id, nome FROM orc_categorias WHERE arquivada = 0 ORDER BY ordem, id")]
     renda = round(base + sum(r["valor"] for r in rendas), 2)
     for c in cats:
         c["limite"] = round(renda * c["pct"] / 100, 2)
         c["gasto"] = round(c["gasto"], 2)
         c["saldo"] = round(c["limite"] - c["gasto"], 2)
     gasto = round(sum(d["valor"] for d in despesas), 2)
-    return {"ok": True, "mes": mm, "renda_base": base, "rendas": rendas, "renda": renda, "gasto": gasto, "sobra": round(renda - gasto, 2),
+    aporte = None
+    if cid_aporte:
+        # categoria fora da divisão deste mês (criada depois): nada planejado aqui
+        planejado = next((c["limite"] for c in cats if c["id"] == cid_aporte), 0.0)
+        feito = round(feitos.get(mm, 0.0), 2)
+        aporte = {"categoria_id": cid_aporte, "categoria": nome_aporte[0], "planejado": planejado, "feito": feito,
+                  "falta": round(planejado - feito, 2), "fora": fora.get(mm, 0)}
+    return {"ok": True, "mes": mm, "aporte": aporte, "categorias_aporte": opcoes_aporte, "renda_base": base, "rendas": rendas, "renda": renda, "gasto": gasto, "sobra": round(renda - gasto, 2),
             "pct_total": round(sum(c["pct"] for c in cats), 2), "categorias": cats, "despesas": despesas, "regras": regras,
             "assinaturas": assinaturas, "recorrente_mes": round(sum(a["por_mes"] for a in assinaturas if a["ativa"]), 2),
             "assinaturas_sem_categoria": pendentes, "metas": metas}
+
+
+# ------------------------------------------------------------------ ponte com a carteira
+CHAVE_APORTE = "orc_aporte_categoria"   # id da categoria do aporte; "0" = nenhuma, escolhida pela pessoa
+
+
+def _categoria_aporte(conn) -> int | None:
+    """A categoria escolhida; sem escolha, a primeira ativa com "invest" no nome (Investimento, Investimentos...)."""
+    import unicodedata
+    row = conn.execute("SELECT valor FROM config WHERE chave = ?", (CHAVE_APORTE,)).fetchone()
+    if row is not None:
+        cid = _id(row[0])
+        return cid if cid and conn.execute("SELECT 1 FROM orc_categorias WHERE id = ? AND arquivada = 0", (cid,)).fetchone() else None
+    for c in conn.execute("SELECT id, nome FROM orc_categorias WHERE arquivada = 0 ORDER BY ordem, id"):
+        if "invest" in unicodedata.normalize("NFKD", c["nome"]).encode("ascii", "ignore").decode().lower():
+            return c["id"]
+    return None
+
+
+def _aportes(conn, prefixo: str) -> tuple[dict[str, float], dict[str, int]]:
+    """Compras menos vendas lançadas na carteira, por mês, com os custos da nota (a compra custa mais, a venda rende
+    menos). Fica de fora a posição inicial (já estava na carteira, não é aporte do mês) e operação em outra moeda,
+    que é contada por mês em `fora` para a tela avisar."""
+    from lancamentos import OBS_INICIAL
+    feito: dict[str, float] = {}
+    fora: dict[str, int] = {}
+    for r in conn.execute(
+            "SELECT substr(data, 1, 7) AS m, tipo, valor_total, COALESCE(custos, 0) AS custos, COALESCE(NULLIF(moeda, ''), 'BRL') AS moeda "
+            "FROM movimentacoes WHERE data LIKE ? AND tipo IN ('compra', 'venda') AND substr(COALESCE(observacao, ''), 1, ?) <> ?",
+            (prefixo + "%", len(OBS_INICIAL), OBS_INICIAL)):
+        if r["moeda"].upper() != "BRL":
+            fora[r["m"]] = fora.get(r["m"], 0) + 1
+            continue
+        v = float(r["valor_total"]) + float(r["custos"]) if r["tipo"] == "compra" else -(float(r["valor_total"]) - float(r["custos"]))
+        feito[r["m"]] = feito.get(r["m"], 0.0) + v
+    return feito, fora
+
+
+def salvar_aporte(categoria_id, db_path: str | None = None) -> dict:
+    """Escolhe a categoria do aporte na carteira. 0 = nenhuma (a ponte some da tela); só o 0 explícito desliga:
+    um corpo vazio não pode apagar a escolha."""
+    nenhuma = str(categoria_id if categoria_id is not None else "").strip() == "0"
+    cid = None if nenhuma else _id(categoria_id)
+    if not nenhuma and not cid:
+        return {"ok": False, "erro": "Escolha a categoria do aporte, ou Nenhuma."}
+    with conectar(db_path) as conn:
+        _tabelas(conn)
+        if cid and not conn.execute("SELECT 1 FROM orc_categorias WHERE id = ? AND arquivada = 0", (cid,)).fetchone():
+            return {"ok": False, "erro": "Essa categoria não existe mais."}
+        conn.execute("INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
+                     (CHAVE_APORTE, str(cid or 0)))
+    return {"ok": True}
 
 
 def ano(a: str | None = None, db_path: str | None = None) -> dict:
@@ -161,6 +224,8 @@ def ano(a: str | None = None, db_path: str | None = None) -> dict:
         for r in conn.execute("SELECT mes, categoria_id, pct FROM orc_alocacao WHERE mes LIKE ?", (chave,)):
             aloc.setdefault(r[0], {})[r[1]] = float(r[2])
         cats = {r["id"]: dict(r) for r in conn.execute("SELECT id, nome, ordem FROM orc_categorias")}
+        cid_aporte = _categoria_aporte(conn)
+        feitos, fora = _aportes(conn, aa + "-")
     meses, orcado, real = [], {}, {}
     for i in range(1, 13):
         m = f"{aa}-{i:02d}"
@@ -169,11 +234,12 @@ def ano(a: str | None = None, db_path: str | None = None) -> dict:
         metas = round(guardado.get(m, 0.0), 2)
         futuro = m > atual
         meses.append({"mes": m, "renda": renda, "gasto": gasto, "metas": metas, "economia": round(renda - gasto + metas, 2),
+                      "aportado": round(feitos.get(m, 0.0), 2),
                       "futuro": futuro, "vazio": m not in base and not extra.get(m) and m not in gasto_cat and not guardado.get(m)})
         if futuro:
             continue
-        for cid, p in aloc.get(m, {}).items():
-            orcado[cid] = orcado.get(cid, 0.0) + renda * p / 100
+        for cid, p in aloc.get(m, {}).items():   # arredonda por mês, como o limite que a tela do mês mostra
+            orcado[cid] = orcado.get(cid, 0.0) + round(renda * p / 100, 2)
         for cid, v in gasto_cat.get(m, {}).items():
             real[cid] = real.get(cid, 0.0) + v
     categorias = []
@@ -186,9 +252,13 @@ def ano(a: str | None = None, db_path: str | None = None) -> dict:
     conta = [x for x in meses if not x["futuro"]]
     renda, gasto, metas = (round(sum(x[k] for x in conta), 2) for k in ("renda", "gasto", "metas"))
     economia = round(renda - gasto + metas, 2)
+    aporte = None
+    if cid_aporte:
+        aporte = {"categoria_id": cid_aporte, "categoria": cats[cid_aporte]["nome"], "planejado": round(orcado.get(cid_aporte, 0.0), 2),
+                  "feito": round(sum(x["aportado"] for x in conta), 2), "fora": sum(fora.get(x["mes"], 0) for x in conta)}
     return {"ok": True, "ano": aa, "ate": conta[-1]["mes"] if conta else None, "meses": meses, "renda": renda, "gasto": gasto,
             "metas": metas, "economia": economia, "pct_economia": round(economia / renda * 100, 1) if renda > 0 else None,
-            "categorias": categorias}
+            "categorias": categorias, "aporte": aporte}
 
 
 # ------------------------------------------------------------------ compras parceladas

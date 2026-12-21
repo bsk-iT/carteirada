@@ -416,8 +416,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "orcamento.js"), "application/javascript; charset=utf-8")
         if p == "/avisos.js":
             return self._send_file(os.path.join(STATIC_DIR, "avisos.js"), "application/javascript; charset=utf-8")
-        if p == "/pedagio-pix.svg":
-            return self._send_file(os.path.join(STATIC_DIR, "pedagio-pix.svg"), "image/svg+xml")
+        if p in ("/pedagio-pix.svg", "/favicon.svg"):
+            return self._send_file(os.path.join(STATIC_DIR, p[1:]), "image/svg+xml")
         if p in ("/conexoes.js", "/boasvindas.js"):
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), "application/javascript; charset=utf-8")
         if p == "/opcoes.js":

@@ -3615,7 +3615,11 @@ body.bv-aberto { overflow: hidden; }
 .bv-zap-topo { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--surface-3); }
 .bv-zap-topo b { display: block; font: 600 15px/20px var(--font-ui); color: var(--text); }
 .bv-zap-topo small { display: block; font-size: 12px; line-height: 16px; color: var(--text-2); }
-.bv-zap-foto { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--amber); color: var(--sobre-ambar); }
+.bv-zap-foto { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; }
+/* Logo BSK: duas versões no mesmo <svg>, e o tema decide qual aparece (sem JS, sem piscar). */
+.marca-bsk .m-claro { display: none; }
+:root[data-tema="claro"] .marca-bsk .m-claro { display: inline; }
+:root[data-tema="claro"] .marca-bsk .m-escuro { display: none; }
 .bv-zap-corpo { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 16px; overflow: hidden; }
 .bv-balao { max-width: 84%; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 20px; animation: bvBalao .28s cubic-bezier(.2, .8, .2, 1) both; }
 .bv-balao.eu { align-self: flex-end; border-bottom-right-radius: 4px; background: var(--amber); color: var(--sobre-ambar); }

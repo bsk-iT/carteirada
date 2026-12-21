@@ -9,7 +9,7 @@
   const reduzir = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const dorme = (ms) => new Promise((r) => setTimeout(r, reduzir ? 0 : ms));
   const inteiro = (n) => Number(n || 0).toLocaleString("pt-BR");
-  const MARCA = (n = 40) => `<svg viewBox="0 0 32 32" width="${n}" height="${n}" aria-hidden="true"><path d="M2 5L11 10L16 6L21 10L30 5L26 21L16 30L6 21ZM7 11L9 19L14 23L12 15ZM25 11L20 15L18 23L23 19Z" fill="currentColor" fill-rule="evenodd"/></svg>`;
+  const MARCA = (n = 40) => `<svg class="marca-bsk" width="${n}" height="${n}" aria-hidden="true"><use class="m-escuro" href="#bsk-escuro" width="100%" height="100%"/><use class="m-claro" href="#bsk-claro" width="100%" height="100%"/></svg>`;
   const XLOGO = (n) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24h-6.657l-5.214-6.817-5.966 6.817H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.45-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/></svg>`;
   const CERTO = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.500 4.500L19 7.500"/></svg>';
   const SETA = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>';
@@ -144,7 +144,7 @@
   /* ------------------------------------------------------------ as cenas do passo "o que ele faz" */
   function hojeBr() { return new Date().toLocaleDateString("pt-BR"); }
   function molduraDaCena(id) {
-    if (id === "zap") return `<div class="bv-zap"><div class="bv-zap-topo"><span class="bv-zap-foto">${MARCA(20)}</span><div><b>Carteirada</b><small>o robô da sua carteira, no seu WhatsApp</small></div></div><div class="bv-zap-corpo" id="bv-zap" aria-live="polite"></div></div>`;
+    if (id === "zap") return `<div class="bv-zap"><div class="bv-zap-topo"><span class="bv-zap-foto">${MARCA(36)}</span><div><b>Carteirada</b><small>o robô da sua carteira, no seu WhatsApp</small></div></div><div class="bv-zap-corpo" id="bv-zap" aria-live="polite"></div></div>`;
     if (id === "aviso") return `<div class="bv-avisos" id="bv-avisos" aria-live="polite"></div><p class="bv-cena-pe">Chega no WhatsApp, no e-mail e no próprio app.</p>`;
     if (id === "bolsa") return `<div class="bv-anos"><b class="bv-ano" id="bv-ano">1986</b><div class="bv-anos-barras" id="bv-anos-barras"></div><p class="bv-cena-pe" id="bv-anos-pe"></p></div>`;
     if (id === "metodos") return `<div class="bv-metodos">
@@ -187,7 +187,7 @@
       await dorme(400);
       for (const [titulo, texto] of avisos) {
         if (!vivo()) return;
-        caixa.insertAdjacentHTML("beforeend", `<div class="bv-aviso"><span class="bv-zap-foto">${MARCA(16)}</span><div><b>${e(titulo)}</b>${texto ? `<p>${e(texto)}</p>` : ""}</div></div>`);
+        caixa.insertAdjacentHTML("beforeend", `<div class="bv-aviso"><span class="bv-zap-foto">${MARCA(36)}</span><div><b>${e(titulo)}</b>${texto ? `<p>${e(texto)}</p>` : ""}</div></div>`);
         await dorme(1500);
       }
     } else if (id === "bolsa") {
@@ -243,7 +243,7 @@
       const b = S.bolsa || {};
       const fatos = [[b.anos_total || 41, "anos de pregões da B3"], b.ativos ? [b.ativos, "ativos já negociados"] : [10, "IAs que dá para ligar"]];
       return `
-      <span class="bv-marca">${MARCA()}</span>
+      <span class="bv-marca">${MARCA(48)}</span>
       <h1 id="bv-titulo" class="bv-abre">${"Sua carteira e a bolsa inteira, no seu computador".split(" ").map((w, n) => `<span style="--n:${n}">${w}</span>`).join(" ")}</h1>
       <p class="bv-texto">De graça, de código aberto, e os seus dados ficam neste computador.</p>
       <div class="bv-fatos">${fatos.map(([n, t]) => `<div><b data-conta="${n}">${inteiro(n)}</b><span>${t}</span></div>`).join("")}<div><b>R$ 0</b><span>sem plano, sem anúncio</span></div></div>

@@ -1,4 +1,5 @@
-/* Temas BSK: os 19 temas do Guia de Design BSK (fonte: bsk-tools-iT, internal/ui/theme.go).
+/* Temas BSK: os 19 temas do Guia de Design BSK (fonte: bsk-tools-iT, internal/ui/theme.go) e os 5 temas
+   do vault Obsidian (Firecrawl escuro e claro, Omarchy, Minimal padrão escuro e claro; seção 3.2 do guia).
    Tokens do Carteirada a partir dos papéis: amber = Accent · up = Success · down = Error · warn = Warning ·
    info = Info · title = Title · text/muted = Text/Muted · line-strong = Dim · sobre-ambar = Bg.
    Fundos: escuro bg = Bg e cartão = meio entre Bg e Surface; claro bg = meio entre Bg e Surface e cartão = Bg;
@@ -632,4 +633,169 @@
   --down-dim: rgba(255, 128, 128, 0.11);
   --shade: rgba(0, 0, 0, .7);
   color-scheme: dark;
+}
+[data-paleta="firecrawl-escuro"] {
+  --bg: #1e1e1e;
+  --surface: #242424;
+  --surface-2: #2a2a2a;
+  --surface-3: #383838;
+  --rail: #242424;
+  --line: #353535;
+  --line-strong: #555555;
+  --text: #d4d4d4;
+  --text-2: #b2b2b2;
+  --muted: #919191;
+  --amber: #e97318;
+  --title: #ff9d4d;
+  --up: #44cf6e;
+  --down: #fb585e;
+  --warn: #e0de71;
+  --info: #53dfdd;
+  --chart-bg: #242424;
+  --chart-grid: #303030;
+  --chart-text: #919191;
+  --chart-ref: #555555;
+  --board-bg: #1e1e1e;
+  --row-line: #353535;
+  --input-line: #414141;
+  --track: #2a2a2a;
+  --sobre-ambar: #1e1e1e;
+  --amber-dim: rgba(233, 115, 24, 0.1);
+  --amber-line: rgba(233, 115, 24, 0.35);
+  --up-dim: rgba(68, 207, 110, 0.11);
+  --down-dim: rgba(251, 70, 76, 0.11);
+  --shade: rgba(0, 0, 0, .7);
+  color-scheme: dark;
+}
+[data-paleta="firecrawl-claro"] {
+  --bg: #f4f4f4;
+  --surface: #f7f7f7;
+  --surface-2: #f0f0f0;
+  --surface-3: #e1e1e1;
+  --rail: #f7f7f7;
+  --line: #eaeaea;
+  --line-strong: #d3d3d3;
+  --text: #333333;
+  --text-2: #505050;
+  --muted: #6c6c6c;
+  --amber: #ac5512;
+  --title: #aa5311;
+  --up: #057e35;
+  --down: #cd2b3e;
+  --warn: #866700;
+  --info: #007a78;
+  --chart-bg: #f7f7f7;
+  --chart-grid: #eeeeee;
+  --chart-text: #6c6c6c;
+  --chart-ref: #d3d3d3;
+  --board-bg: #f4f4f4;
+  --row-line: #eaeaea;
+  --input-line: #e1e1e1;
+  --track: #f0f0f0;
+  --sobre-ambar: #f7f7f7;
+  --amber-dim: rgba(172, 85, 18, 0.1);
+  --amber-line: rgba(172, 85, 18, 0.35);
+  --up-dim: rgba(8, 185, 78, 0.11);
+  --down-dim: rgba(233, 49, 71, 0.11);
+  --shade: rgba(0, 0, 0, .4);
+  color-scheme: light;
+}
+[data-paleta="omarchy"] {
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --surface-2: #2a2a2a;
+  --surface-3: #363636;
+  --rail: #1e1e1e;
+  --line: #252525;
+  --line-strong: #333333;
+  --text: #bebebe;
+  --text-2: #a8a8a8;
+  --muted: #919191;
+  --amber: #e68e0d;
+  --title: #d97575;
+  --up: #ffc107;
+  --down: #d97575;
+  --warn: #e0de71;
+  --info: #53dfdd;
+  --chart-bg: #1e1e1e;
+  --chart-grid: #232323;
+  --chart-text: #919191;
+  --chart-ref: #333333;
+  --board-bg: #121212;
+  --row-line: #252525;
+  --input-line: #2b2b2b;
+  --track: #2a2a2a;
+  --sobre-ambar: #121212;
+  --amber-dim: rgba(230, 142, 13, 0.1);
+  --amber-line: rgba(230, 142, 13, 0.35);
+  --up-dim: rgba(255, 193, 7, 0.11);
+  --down-dim: rgba(211, 95, 95, 0.11);
+  --shade: rgba(0, 0, 0, .7);
+  color-scheme: dark;
+}
+[data-paleta="minimal-escuro"] {
+  --bg: #262626;
+  --surface: #2e2e2e;
+  --surface-2: #363636;
+  --surface-3: #424242;
+  --rail: #2e2e2e;
+  --line: #3d3d3d;
+  --line-strong: #595959;
+  --text: #d1d1d1;
+  --text-2: #b8b8b8;
+  --muted: #9f9f9f;
+  --amber: #8da2ad;
+  --title: #a0b2bb;
+  --up: #a8c373;
+  --down: #e18692;
+  --warn: #e5b567;
+  --info: #73bbb2;
+  --chart-bg: #2e2e2e;
+  --chart-grid: #393939;
+  --chart-text: #9f9f9f;
+  --chart-ref: #595959;
+  --board-bg: #262626;
+  --row-line: #3d3d3d;
+  --input-line: #484848;
+  --track: #363636;
+  --sobre-ambar: #262626;
+  --amber-dim: rgba(141, 162, 173, 0.1);
+  --amber-line: rgba(141, 162, 173, 0.35);
+  --up-dim: rgba(168, 195, 115, 0.11);
+  --down-dim: rgba(208, 66, 85, 0.11);
+  --shade: rgba(0, 0, 0, .7);
+  color-scheme: dark;
+}
+[data-paleta="minimal-claro"] {
+  --bg: #f2f2f2;
+  --surface: #ffffff;
+  --surface-2: #e6e6e6;
+  --surface-3: #d5d5d5;
+  --rail: #ffffff;
+  --line: #eaeaea;
+  --line-strong: #c2c2c2;
+  --text: #0f0f0f;
+  --text-2: #3b3b3b;
+  --muted: #676767;
+  --amber: #536974;
+  --title: #546a76;
+  --up: #5e6d40;
+  --down: #b73a4b;
+  --warn: #7c6238;
+  --info: #436c67;
+  --chart-bg: #ffffff;
+  --chart-grid: #f0f0f0;
+  --chart-text: #676767;
+  --chart-ref: #c2c2c2;
+  --board-bg: #f2f2f2;
+  --row-line: #eaeaea;
+  --input-line: #dadada;
+  --track: #e6e6e6;
+  --sobre-ambar: #ffffff;
+  --amber-dim: rgba(83, 105, 116, 0.1);
+  --amber-line: rgba(83, 105, 116, 0.35);
+  --up-dim: rgba(168, 195, 115, 0.11);
+  --down-dim: rgba(208, 66, 85, 0.11);
+  --shade: rgba(0, 0, 0, .4);
+  color-scheme: light;
 }

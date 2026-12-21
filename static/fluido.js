@@ -15,9 +15,11 @@ window.TEMAS = [
   ["obsidian-bright", "Obsidian Bright", true], ["catppuccin-mocha", "Catppuccin Mocha", true], ["tokyo-night", "Tokyo Night", true],
   ["dracula", "Dracula", true], ["nord", "Nord", true], ["gruvbox", "Gruvbox", true], ["one-dark", "One Dark", true],
   ["solarized", "Solarized", true], ["kanagawa", "Kanagawa", true], ["rose-pine", "Rosé Pine", true], ["vesper", "Vesper", true],
+  ["firecrawl-escuro", "Firecrawl Escuro", true], ["omarchy", "Omarchy", true], ["minimal-escuro", "Minimal Escuro", true],
   ["bsk-claro", "BSK Claro", false], ["catppuccin-latte", "Catppuccin Latte", false], ["tokyo-night-day", "Tokyo Night Day", false],
   ["gruvbox-light", "Gruvbox Light", false], ["one-light", "One Light", false], ["solarized-light", "Solarized Light", false],
   ["kanagawa-lotus", "Kanagawa Lotus", false], ["rose-pine-dawn", "Rosé Pine Dawn", false],
+  ["firecrawl-claro", "Firecrawl Claro", false], ["minimal-claro", "Minimal Claro", false],
 ].map(([id, nome, escuro]) => ({ id, nome, escuro }));
 window.paletaDe = function (modo) {
   const claro = modo === "claro", ids = TEMAS.filter((t) => t.escuro !== claro).map((t) => t.id);

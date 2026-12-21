@@ -89,6 +89,33 @@ class TestOrcamento(unittest.TestCase):
         O.salvar_categorias("2026-03", [{"id": cats[0]["id"], "nome": "Despesas fixas", "pct": 80}, {"id": cats[1]["id"], "nome": "Lazer", "pct": 20}])
         self.assertEqual([c["pct"] for c in O.mes("2026-02")["categorias"]], [50, 30, 20])
 
+    def test_ano_soma_meses_conta_metas_na_economia_e_compara_orcado(self):
+        import orcamento as O
+        O.salvar_renda("2025-03", 5000)
+        fixas, lazer, inv = (c["id"] for c in O.mes("2025-03")["categorias"])
+        O.lancar_despesa("2025-03-05", 2000, fixas, "aluguel")
+        O.lancar_despesa("2025-04-05", 1800, lazer, "viagem")
+        meta = O.salvar_meta({"nome": "Reserva", "alvo": 1000})["id"]
+        O.movimentar_meta({"tipo": "deposito", "data": "2025-04-10", "meta_id": meta, "valor": 500, "categoria_id": inv})
+        O.movimentar_meta({"tipo": "retirada", "data": "2025-05-10", "meta_id": meta, "valor": 100})
+        a = O.ano("2025")
+        self.assertEqual([(x["renda"], x["gasto"], x["economia"]) for x in a["meses"][2:5]],
+                         [(5000, 2000, 3000), (5000, 2300, 3200), (5100, 0, 5000)])   # retirada volta como renda, mas não é economia nova
+        self.assertTrue(a["meses"][0]["vazio"] and a["meses"][5]["vazio"])
+        self.assertEqual((a["renda"], a["gasto"], a["metas"], a["economia"]), (15100, 4300, 400, 11200))
+        self.assertEqual([(c["orcado"], c["real"], c["diferenca"]) for c in a["categorias"]],
+                         [(7550, 2000, 5550), (4530, 1800, 2730), (3020, 500, 2520)])
+
+    def test_ano_nao_conta_mes_futuro_nem_cria_mes(self):
+        import orcamento as O
+        O.salvar_renda("2099-01", 3000)
+        a = O.ano("2099")
+        self.assertTrue(a["meses"][0]["futuro"] and not a["meses"][0]["vazio"])
+        self.assertEqual((a["renda"], a["categorias"], a["ate"]), (0, [], None))
+        self.assertTrue(O.ano("2099")["meses"][1]["vazio"])   # ler o ano não abriu fevereiro
+        self.assertFalse(O.ano("20x5")["ok"])
+        self.assertFalse(O.ano("２０２５")["ok"])
+
     def test_numero_que_chega_como_numero_nao_vira_milhar(self):
         from dividendos import numero_digitado
         self.assertEqual(numero_digitado(0.125), 0.125)

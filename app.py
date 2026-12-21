@@ -539,6 +539,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/preco-no-dia":
             import lancamentos
             return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
+        if p == "/api/orcamento/ano":
+            import orcamento
+            res = orcamento.ano((qs.get("ano") or [""])[0])
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/orcamento":
             import orcamento
             res = orcamento.mes((qs.get("mes") or [""])[0])

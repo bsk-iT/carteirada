@@ -140,6 +140,57 @@ def mes(m: str | None = None, db_path: str | None = None) -> dict:
             "assinaturas_sem_categoria": pendentes, "metas": metas}
 
 
+def ano(a: str | None = None, db_path: str | None = None) -> dict:
+    """Os 12 meses do ano: renda, gasto e economia (sobra + depósitos em metas − retiradas), e o orçado × real por
+    categoria. Só lê: não abre mês nem cobra assinatura. Os totais param no mês atual: um mês futuro aberto para ver
+    parcelas já herdou a renda base e inflaria a renda do ano."""
+    aa = (a or "").strip() or date.today().isoformat()[:4]
+    if not re.fullmatch(r"[0-9]{4}", aa) or aa < "1900":   # \d aceitaria "２０２５", que o mês recusa
+        return {"ok": False, "erro": "Ano inválido."}
+    atual, chave = date.today().isoformat()[:7], aa + "-%"
+    with conectar(db_path) as conn:
+        _tabelas(conn, semente=False)
+        base = {r[0]: float(r[1]) for r in conn.execute("SELECT mes, renda_base FROM orc_meses WHERE mes LIKE ?", (chave,))}
+        extra = {r[0]: float(r[1]) for r in conn.execute("SELECT mes, SUM(valor) FROM orc_rendas WHERE mes LIKE ? GROUP BY mes", (chave,))}
+        guardado = {r[0]: float(r[1]) for r in conn.execute(
+            "SELECT substr(data, 1, 7), SUM(valor) FROM orc_meta_mov WHERE data LIKE ? GROUP BY 1", (chave,))}
+        gasto_cat: dict[str, dict[int, float]] = {}
+        for r in conn.execute("SELECT mes, categoria_id, SUM(valor) FROM orc_despesas WHERE mes LIKE ? GROUP BY mes, categoria_id", (chave,)):
+            gasto_cat.setdefault(r[0], {})[r[1]] = float(r[2])
+        aloc: dict[str, dict[int, float]] = {}
+        for r in conn.execute("SELECT mes, categoria_id, pct FROM orc_alocacao WHERE mes LIKE ?", (chave,)):
+            aloc.setdefault(r[0], {})[r[1]] = float(r[2])
+        cats = {r["id"]: dict(r) for r in conn.execute("SELECT id, nome, ordem FROM orc_categorias")}
+    meses, orcado, real = [], {}, {}
+    for i in range(1, 13):
+        m = f"{aa}-{i:02d}"
+        renda = round(base.get(m, 0.0) + extra.get(m, 0.0), 2)
+        gasto = round(sum(gasto_cat.get(m, {}).values()), 2)
+        metas = round(guardado.get(m, 0.0), 2)
+        futuro = m > atual
+        meses.append({"mes": m, "renda": renda, "gasto": gasto, "metas": metas, "economia": round(renda - gasto + metas, 2),
+                      "futuro": futuro, "vazio": m not in base and not extra.get(m) and m not in gasto_cat and not guardado.get(m)})
+        if futuro:
+            continue
+        for cid, p in aloc.get(m, {}).items():
+            orcado[cid] = orcado.get(cid, 0.0) + renda * p / 100
+        for cid, v in gasto_cat.get(m, {}).items():
+            real[cid] = real.get(cid, 0.0) + v
+    categorias = []
+    for cid in sorted(set(orcado) | set(real), key=lambda c: (cats.get(c, {}).get("ordem", 1e9), c)):
+        o, g = round(orcado.get(cid, 0.0), 2), round(real.get(cid, 0.0), 2)
+        if not o and not g:   # mês aberto sem renda nem despesa: "sobrou R$ 0,00" não diz nada
+            continue
+        categorias.append({"id": cid, "nome": cats.get(cid, {}).get("nome") or "Sem categoria", "orcado": o, "real": g,
+                           "diferenca": round(o - g, 2), "pct_usado": round(g / o * 100, 1) if o > 0 else None})
+    conta = [x for x in meses if not x["futuro"]]
+    renda, gasto, metas = (round(sum(x[k] for x in conta), 2) for k in ("renda", "gasto", "metas"))
+    economia = round(renda - gasto + metas, 2)
+    return {"ok": True, "ano": aa, "ate": conta[-1]["mes"] if conta else None, "meses": meses, "renda": renda, "gasto": gasto,
+            "metas": metas, "economia": economia, "pct_economia": round(economia / renda * 100, 1) if renda > 0 else None,
+            "categorias": categorias}
+
+
 # ------------------------------------------------------------------ compras parceladas
 def _dia_no_mes(mes: str, dia: int) -> str:
     import calendar

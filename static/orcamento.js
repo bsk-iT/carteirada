@@ -14,11 +14,61 @@
     try { return await (await fetch(url, { method: metodo, headers: { "Content-Type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined })).json(); }
     catch (_) { return { ok: false, erro: "O Carteirada não respondeu. Ele está aberto?" }; }
   };
-  let MES = hojeISO().slice(0, 7), D = null;
+  let MES = hojeISO().slice(0, 7), D = null, VISAO = "mes", ANO = MES.slice(0, 4), A = null;
 
   async function carregar() {
+    if (VISAO === "ano") {
+      try { A = await (await fetch("/api/orcamento/ano?ano=" + ANO, { cache: "no-store" })).json(); } catch (_) { A = { ok: false }; }
+      return pintarAno();
+    }
     try { D = await (await fetch("/api/orcamento?mes=" + MES, { cache: "no-store" })).json(); } catch (_) { D = { ok: false }; }
     pintar();
+  }
+
+  const visaoHtml = () => `<div class="seg" role="group" aria-label="Ver o orçamento por">${[["mes", "Mês"], ["ano", "Ano"]].map(([v, r]) =>
+    `<button type="button" class="seg-btn ${VISAO === v ? "on" : ""}" data-orc-visao="${v}" aria-pressed="${VISAO === v}">${r}</button>`).join("")}</div>`;
+  const sinal = (v) => v < -0.004 ? "neg" : v > 0.004 ? "pos" : "";
+
+  function pintarAno() {
+    const root = $("#orc-root");
+    if (!root) return;
+    if (!A?.ok) { root.innerHTML = `<div class="card"><p class="neg">${e(A?.erro || "Não consegui abrir o ano.")}</p></div>`; return; }
+    const ate = A.ate ? MESES[+A.ate.slice(5, 7) - 1] : null;
+    const dif = (c) => {
+      const d = c.diferenca, q = c.pct_usado == null ? 0 : Math.abs(100 - c.pct_usado);
+      const p = q >= 0.05 ? ` · ${pct(q)} ${d < 0 ? "acima" : "abaixo"}` : "";   // 1 centavo além do orçado arredonda para 0%
+      return `<b class="${sinal(d)}">${brl(Math.abs(d))}</b><small>${d < -0.004 ? "passou" : "sobrou"}${p}</small>`;
+    };
+    root.innerHTML = `
+      <div class="orc-topo"><div class="orc-nav">${visaoHtml()}
+        <div class="orc-mes" role="group" aria-label="Ano do orçamento">
+          <button type="button" class="icon-btn" data-orc-ano="-1" aria-label="Ano anterior">‹</button>
+          <h3>${e(A.ano)}</h3>
+          <button type="button" class="icon-btn" data-orc-ano="1" aria-label="Próximo ano">›</button>
+        </div></div></div>
+      ${UI.faixa([
+        { rot: "Renda do ano", val: UI.dinheiro(A.renda), sub: ate ? (ate === "janeiro" ? "só janeiro" : `janeiro a ${ate}`) : "o ano ainda não começou" },
+        { rot: "Gasto", val: UI.dinheiro(A.gasto), sub: A.metas > 0.004 ? `${brl(A.metas)} dele foi para metas` : "todas as despesas" },
+        { rot: "Economia", val: UI.dinheiro(A.economia), cls: sinal(A.economia), sub: A.pct_economia != null ? `${pct(A.pct_economia)} da renda` : "sobra mais o que foi para metas" },
+      ])}
+      <div class="card">
+        <div class="card-head-row"><div><h3>Mês a mês</h3>
+          <p class="muted">Economia é o que sobrou mais o que foi para metas. Clique no mês para abrir.</p></div></div>
+        <div class="table-wrap"><table class="orc-ano"><thead><tr><th>Mês</th><th class="num so-largo">Renda</th><th class="num">Gasto</th><th class="num">Economia</th></tr></thead>
+          <tbody>${A.meses.map((x) => `<tr class="${x.futuro ? "futuro" : ""}">
+            <td><button type="button" class="link-btn" data-orc-ir="${x.mes}">${MESES[+x.mes.slice(5, 7) - 1]}</button>${x.futuro && !x.vazio ? ` <span class="orc-selo">previsto</span>` : ""}</td>
+            ${x.vazio ? `<td class="num so-largo">—</td><td class="num">—</td><td class="num">—</td>`
+              : `<td class="num so-largo">${brl(x.renda)}</td><td class="num">${brl(x.gasto)}</td><td class="num ${x.futuro ? "" : sinal(x.economia)}">${brl(x.economia)}</td>`}</tr>`).join("")}</tbody>
+          <tfoot><tr><th>${ate && ate !== "dezembro" ? `Até ${ate}` : "Total"}</th><th class="num so-largo">${brl(A.renda)}</th><th class="num">${brl(A.gasto)}</th><th class="num ${sinal(A.economia)}">${brl(A.economia)}</th></tr></tfoot>
+        </table></div>
+      </div>
+      <div class="card">
+        <div class="card-head-row"><div><h3>Orçado × real</h3>
+          <p class="muted">Orçado é a fatia da renda de cada mês, somada no ano${ate && ate !== "dezembro" ? ` até ${ate}` : ""}.</p></div></div>
+        ${A.categorias.length ? `<div class="table-wrap"><table class="orc-ano"><thead><tr><th>Categoria</th><th class="num">Orçado</th><th class="num so-largo">Real</th><th class="num">Diferença</th></tr></thead>
+          <tbody>${A.categorias.map((c) => `<tr><td>${e(c.nome)}</td><td class="num">${brl(c.orcado)}</td><td class="num so-largo">${brl(c.real)}</td><td class="num orc-dif">${dif(c)}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted orc-vazio">Nenhum mês deste ano tem orçamento. Volte para <b>Mês</b> e informe a renda.</p>`}
+      </div>`;
   }
 
   function pintar() {
@@ -28,11 +78,12 @@
     const livre = Math.max(0, 100 - D.pct_total);
     root.innerHTML = `
       <div class="orc-topo">
+        <div class="orc-nav">${visaoHtml()}
         <div class="orc-mes" role="group" aria-label="Mês do orçamento">
           <button type="button" class="icon-btn" data-orc-mes="-1" aria-label="Mês anterior">‹</button>
           <h3>${nomeMes(D.mes)}</h3>
           <button type="button" class="icon-btn" data-orc-mes="1" aria-label="Próximo mês">›</button>
-        </div>
+        </div></div>
         <div class="card-acoes"><button type="button" class="pill-btn" data-orc="renda">Renda do mês</button>
           <button type="button" class="pill-btn" data-orc="categorias">Categorias</button>
           <button type="button" class="pill-btn" data-orc="regras">Regras</button>
@@ -373,6 +424,12 @@
 
   document.addEventListener("click", async (ev) => {
     if (!ev.target.closest("#orc-root")) return;
+    const vi = ev.target.closest("[data-orc-visao]");
+    if (vi) { if (VISAO !== vi.dataset.orcVisao) { VISAO = vi.dataset.orcVisao; ANO = MES.slice(0, 4); } return carregar(); }
+    const an = ev.target.closest("[data-orc-ano]");
+    if (an) { ANO = String(+ANO + +an.dataset.orcAno); return carregar(); }
+    const ir = ev.target.closest("[data-orc-ir]");
+    if (ir) { VISAO = "mes"; MES = ir.dataset.orcIr; return carregar(); }
     const m = ev.target.closest("[data-orc-mes]");
     if (m) { MES = somaMes(MES, +m.dataset.orcMes); return carregar(); }
     const a = ev.target.closest("[data-orc]");

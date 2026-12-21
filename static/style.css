@@ -3949,7 +3949,7 @@ html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #ta
 .gs-ph:not(.rola) .gs-ph-trilho span + span { display: none; }
 .gs-ph.rola { mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); }
 .gs-ph.rola .gs-ph-trilho { animation: fita var(--gs-dur, 8s) linear infinite; }
-.search-box.com-texto .gs-ph { visibility: hidden; }   /* visibility, não display: a largura continua medível com texto */
+.search-box.com-texto .gs-ph, .search-box:focus-within .gs-ph { visibility: hidden; }   /* visibility, não display: a largura continua medível */
 @media (prefers-reduced-motion: reduce) { .gs-ph.rola .gs-ph-trilho { animation: none; } }
 .orc-busca-q { margin: 0; }
 .orc-busca-dica { margin: 0; font-size: 12px; }

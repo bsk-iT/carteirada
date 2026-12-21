@@ -233,7 +233,7 @@ function renderAreaChart() {
   for (let g = 0; g <= 3; g++) {
     const gy = padT + (g / 3) * (H - padT - padB);
     const gv = maxV - (g / 3) * span;
-    gridHtml += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="rgba(255,255,255,0.05)" stroke-dasharray="3 4"/>`;
+    gridHtml += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" style="stroke:var(--chart-grid)" stroke-dasharray="3 4"/>`;
     if (maxV > minV || g === 3) gridHtml += `<text x="${W - padR + 8}" y="${gy + 4}" style="fill:var(--muted)" font-size="10.5" font-family="ui-monospace,Menlo,monospace">${fmtCompact(maxV > minV ? gv : maxV)}</text>`;
   }
 
@@ -273,7 +273,7 @@ function renderAreaChart() {
       glow.setAttribute("cx", c.x); glow.setAttribute("cy", c.y);
     }
     tip.classList.remove("hidden");
-    tip.innerHTML = `<span style="color:#666">${esc(c.label)} ↗</span><strong>${fmtBRL(c.valor)}</strong>`;
+    tip.innerHTML = `<span style="color:var(--muted)">${esc(c.label)} ↗</span><strong>${fmtBRL(c.valor)}</strong>`;
     tip.style.left = Math.min(82, Math.max(18, (c.x / W) * 100)) + "%";
   }
   // o cartão só aparece com o mouse sobre o gráfico; ao sair, some e o ponto volta para o último valor
@@ -413,7 +413,7 @@ function ajustarRecentes() {
 if (window.ResizeObserver) new ResizeObserver(() => ajustarRecentes()).observe(document.getElementById("recent-news-list"));
 
 function renderGauge(classes, total) {
-  const cores = ["#ffb000", "#2bd47d", "#5aa9e6", "#b58cf0", "#e8e3d3"];
+  const cores = ["var(--amber)", "var(--up)", "var(--info)", "var(--title)", "var(--text-2)"];
   const svg = document.getElementById("gauge-svg");
   // dentro da aba Carteira a rosca acompanha o cartão "Patrimônio" ao lado (mesmo retrato); fora dela, o do estado
   const doCartao = document.querySelector("#ca-aloc-slot #gauge-total") ? window.CarteiraAvancada?.patrimonio?.() : null;
@@ -421,7 +421,7 @@ function renderGauge(classes, total) {
 
   const cx = 130, cy = 132, r = 104;
   let ang = Math.PI;
-  let paths = `<path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="14" stroke-linecap="round"/>`;
+  let paths = `<path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" style="stroke:var(--track)" stroke-width="14" stroke-linecap="round"/>`;
   const legend = [];
   (classes || []).forEach((c, idx) => {
     const sweep = Math.max(0.01, c.peso_pct / 100) * Math.PI;
@@ -429,7 +429,7 @@ function renderGauge(classes, total) {
     const x1 = cx + r * Math.cos(a1), y1 = cy - r * Math.sin(a1);
     const x2 = cx + r * Math.cos(a2), y2 = cy - r * Math.sin(a2);
     const cor = cores[idx % cores.length];
-    paths += `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${cor}" stroke-width="14" stroke-linecap="round"/>`;
+    paths += `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" style="stroke:${cor}" stroke-width="14" stroke-linecap="round"/>`;
     ang = a2;
     legend.push(`<div class="gl-row"><span class="gl-left"><i class="gl-dot" style="background:${cor}"></i>${esc(c.rotulo)}</span><strong class="num">${fmtNum(c.peso_pct, 1)}%</strong></div>`);
   });

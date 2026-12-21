@@ -344,9 +344,9 @@
     cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
     const g = cv.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = corTema("--chart-bg", "#0c0c0a"); g.fillRect(0, 0, W, H);
+    g.fillStyle = corTema("--chart-bg"); g.fillRect(0, 0, W, H);
     const cs = S.snap.candles || [];
-    if (!cs.length) { g.fillStyle = corTema("--muted", "#858278"); g.font = "12px ui-monospace,Menlo,monospace"; g.fillText("Sem negócios ainda.", 16, 24); return; }
+    if (!cs.length) { g.fillStyle = corTema("--muted"); g.font = "12px ui-monospace,Menlo,monospace"; g.fillText("Sem negócios ainda.", 16, 24); return; }
     const padR = 62, padB = 22, volH = 70, top = 10;
     const priceH = H - padB - volH - top - 8;
     const maxCandles = Math.max(20, Math.floor((W - padR) / 6));
@@ -366,28 +366,28 @@
     g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
     for (let k = 0; k <= 5; k++) {
       const p = lo + (hi - lo) * (k / 5), yy = y(p);
-      g.strokeStyle = corTema("--chart-grid", "#1d1c19"); g.beginPath(); g.moveTo(0, yy); g.lineTo(W - padR, yy); g.stroke();
-      g.fillStyle = corTema("--chart-text", "#6f6d65"); g.fillText(brl(p), W - padR + 6, yy + 3);
+      g.strokeStyle = corTema("--chart-grid"); g.beginPath(); g.moveTo(0, yy); g.lineTo(W - padR, yy); g.stroke();
+      g.fillStyle = corTema("--chart-text"); g.fillText(brl(p), W - padR + 6, yy + 3);
     }
     // eixo de tempo
-    g.fillStyle = corTema("--chart-text", "#6f6d65"); g.textAlign = "center";
+    g.fillStyle = corTema("--chart-text"); g.textAlign = "center";
     const cada = Math.max(1, Math.round(vis.length / 7));
     vis.forEach((c, i) => { if (i % cada === 0 && x(i) > 18 && x(i) < W - padR - 18) g.fillText(c.hora, x(i), H - 6); });
 
     // fechamento anterior
     if (fa && fa >= lo && fa <= hi) {
-      g.setLineDash([2, 4]); g.strokeStyle = corTema("--chart-ref", "#5d5b54"); g.beginPath(); g.moveTo(0, y(fa)); g.lineTo(W - padR, y(fa)); g.stroke(); g.setLineDash([]);
+      g.setLineDash([2, 4]); g.strokeStyle = corTema("--chart-ref"); g.beginPath(); g.moveTo(0, y(fa)); g.lineTo(W - padR, y(fa)); g.stroke(); g.setLineDash([]);
     }
     // volume
     const vy0 = H - padB;
     vis.forEach((c, i) => {
       const h = vmax ? (c.v / vmax) * volH : 0;
-      g.fillStyle = c.c >= c.o ? "rgba(43,212,125,0.35)" : "rgba(255,84,64,0.35)";
+      g.fillStyle = corAlfa(c.c >= c.o ? "--up" : "--down", 0.35);
       g.fillRect(x(i) - bw / 2, vy0 - h, bw, h);
     });
     // candles
     vis.forEach((c, i) => {
-      const up = c.c >= c.o, col = up ? "#2bd47d" : "#ff5440";
+      const up = c.c >= c.o, col = corTema(up ? "--up" : "--down");
       g.strokeStyle = col; g.fillStyle = col;
       const y1 = y(Math.max(c.o, c.c)), y2 = y(Math.min(c.o, c.c));
       if (c.so_fechamento) {
@@ -401,20 +401,20 @@
     const iCot = vis.findIndex((c) => c.so_fechamento);
     if (iCot > 0) {
       const xc = x(iCot) - step / 2;
-      g.setLineDash([2, 3]); g.strokeStyle = corTema("--chart-ref", "#5d5b54"); g.beginPath(); g.moveTo(xc, top); g.lineTo(xc, H - padB); g.stroke(); g.setLineDash([]);
-      g.fillStyle = corTema("--muted", "#858278"); g.textAlign = "left"; g.font = "10px ui-monospace,Menlo,monospace";
+      g.setLineDash([2, 3]); g.strokeStyle = corTema("--chart-ref"); g.beginPath(); g.moveTo(xc, top); g.lineTo(xc, H - padB); g.stroke(); g.setLineDash([]);
+      g.fillStyle = corTema("--muted"); g.textAlign = "left"; g.font = "10px ui-monospace,Menlo,monospace";
       g.fillText("cotação →", xc + 4, top + 10);
     }
     // VWAP
     if (vwap) {
-      g.strokeStyle = corTema("--amber", "#ffb000"); g.lineWidth = 1; g.setLineDash([6, 3]);
+      g.strokeStyle = corTema("--amber"); g.lineWidth = 1; g.setLineDash([6, 3]);
       g.beginPath(); g.moveTo(0, y(vwap)); g.lineTo(W - padR, y(vwap)); g.stroke(); g.setLineDash([]);
-      g.fillStyle = corTema("--amber", "#ffb000"); g.textAlign = "left"; g.fillText("VWAP", 6, y(vwap) - 4);
+      g.fillStyle = corTema("--amber"); g.textAlign = "left"; g.fillText("VWAP", 6, y(vwap) - 4);
     }
     // último preço
     const ult = vis[vis.length - 1].c, yu = y(ult);
-    g.fillStyle = corTema("--amber", "#ffb000"); g.fillRect(W - padR, yu - 8, padR, 16);
-    g.fillStyle = "#000"; g.textAlign = "left"; g.font = "bold 10.5px ui-monospace,Menlo,monospace"; g.fillText(brl(ult), W - padR + 5, yu + 4);
+    g.fillStyle = corTema("--amber"); g.fillRect(W - padR, yu - 8, padR, 16);
+    g.fillStyle = corTema("--sobre-ambar"); g.textAlign = "left"; g.font = "bold 10.5px ui-monospace,Menlo,monospace"; g.fillText(brl(ult), W - padR + 5, yu + 4);
   }
 
   // ---------------------------------------------------------------- eventos

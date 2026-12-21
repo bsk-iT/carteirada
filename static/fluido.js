@@ -2,6 +2,39 @@
 window.corTema = function (nome, padrao) {
   try { return getComputedStyle(document.documentElement).getPropertyValue(nome).trim() || padrao; } catch (e) { return padrao; }
 };
+/* Mesma cor do tema com transparência, para preenchimentos no canvas (os tokens de temas.css são hex). */
+window.corAlfa = function (nome, alfa) {
+  const h = corTema(nome, "").replace("#", "");
+  if (!/^[0-9a-f]{6}$/i.test(h)) return corTema(nome, "transparent");
+  const n = parseInt(h, 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alfa})`;
+};
+/* Temas BSK (cores em temas.css). O botão do topo alterna entre o tema escuro e o tema claro escolhidos
+   em Configurações > Aparência; o primeiro de cada grupo é o padrão. */
+window.TEMAS = [
+  ["obsidian-bright", "Obsidian Bright", true], ["catppuccin-mocha", "Catppuccin Mocha", true], ["tokyo-night", "Tokyo Night", true],
+  ["dracula", "Dracula", true], ["nord", "Nord", true], ["gruvbox", "Gruvbox", true], ["one-dark", "One Dark", true],
+  ["solarized", "Solarized", true], ["kanagawa", "Kanagawa", true], ["rose-pine", "Rosé Pine", true], ["vesper", "Vesper", true],
+  ["bsk-claro", "BSK Claro", false], ["catppuccin-latte", "Catppuccin Latte", false], ["tokyo-night-day", "Tokyo Night Day", false],
+  ["gruvbox-light", "Gruvbox Light", false], ["one-light", "One Light", false], ["solarized-light", "Solarized Light", false],
+  ["kanagawa-lotus", "Kanagawa Lotus", false], ["rose-pine-dawn", "Rosé Pine Dawn", false],
+].map(([id, nome, escuro]) => ({ id, nome, escuro }));
+window.paletaDe = function (modo) {
+  const claro = modo === "claro", ids = TEMAS.filter((t) => t.escuro !== claro).map((t) => t.id);
+  let p = null;
+  try { p = localStorage.getItem(claro ? "carteirada_paleta_claro" : "carteirada_paleta_escuro"); } catch (e) {}
+  return ids.includes(p) ? p : ids[0];
+};
+document.documentElement.dataset.paleta = paletaDe(document.documentElement.dataset.tema);
+window.escolherPaleta = function (modo, id) {
+  const raiz = document.documentElement, claro = modo === "claro";
+  try { localStorage.setItem(claro ? "carteirada_paleta_claro" : "carteirada_paleta_escuro", id); } catch (e) {}
+  if ((raiz.dataset.tema === "claro") !== claro) return;
+  raiz.classList.add("trocando-tema");
+  raiz.dataset.paleta = paletaDe(modo);
+  window.dispatchEvent(new CustomEvent("carteirada:tema", { detail: raiz.dataset.tema || "escuro" }));
+  requestAnimationFrame(() => requestAnimationFrame(() => raiz.classList.remove("trocando-tema")));
+};
 /* Troca de tema: a tela nova abre num círculo a partir do botão. Enquanto troca, nenhuma transição de cor roda,
    para os botões não piscarem cada um no seu tempo. */
 window.alternarTema = function (origem) {
@@ -9,6 +42,7 @@ window.alternarTema = function (origem) {
   const novo = raiz.dataset.tema === "claro" ? "escuro" : "claro";
   const aplicar = () => {
     raiz.dataset.tema = novo;
+    raiz.dataset.paleta = paletaDe(novo);
     try { localStorage.setItem("carteirada_tema", novo); } catch (e) {}
     window.dispatchEvent(new CustomEvent("carteirada:tema", { detail: novo }));
   };

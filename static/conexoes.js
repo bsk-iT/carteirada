@@ -13,7 +13,19 @@
     guia: svg('<circle cx="12" cy="12" r="9"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/>'),
     termos: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 16h5"/>'),
     dados: svg('<path d="M12 3v12"/><path d="M7.500 10.500L12 15l4.500-4.500"/><path d="M4 17v3h16v-3"/>'),
+    tema: svg('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>'),
   };
+  // cada amostra usa o bloco do próprio tema em temas.css: o atributo data-paleta troca as variáveis só dentro dela
+  const amostra = (id) => `<span class="ap-amostra" data-paleta="${e(id)}" aria-hidden="true">${["bg", "surface-2", "text", "amber", "up", "down", "warn"].map((v) => `<i style="background:var(--${v})"></i>`).join("")}</span>`;
+  const nomeTema = (id) => (window.TEMAS || []).find((t) => t.id === id)?.nome || id;
+  const escolhaTema = (modo) => {
+    const atual = window.paletaDe(modo), lista = window.TEMAS.filter((t) => t.escuro === (modo === "escuro"));
+    // sem-escolha: o fluido.js não troca esta lista pela lista própria do app (pedido: lista nativa)
+    return `<div class="ap-linha sem-escolha"><label class="fld"><span>Tema ${modo}</span>
+      <select data-cx-paleta="${modo}">${lista.map((t) => `<option value="${e(t.id)}" ${t.id === atual ? "selected" : ""}>${e(t.nome)}</option>`).join("")}</select></label>
+      ${amostra(atual)}</div>`;
+  };
+  const estadoTema = () => `Escuro: ${e(nomeTema(window.paletaDe("escuro")))} · Claro: ${e(nomeTema(window.paletaDe("claro")))}`;
   let P = [], C = {}, BOLSA = {}, testeIA = null, restaurar = null;
 
   const provedor = (id) => P.find((x) => x.id === id) || null;
@@ -64,6 +76,9 @@
           <div class="av-canal-acoes"><a class="pill-btn" href="/api/backup" download>Baixar backup</a>
             <label class="pill-btn">Restaurar<input type="file" id="cx-restaurar" accept=".db,application/vnd.sqlite3" hidden></label></div>
           <p class="em-status" id="cx-backup-status" role="status"></p></div>
+        <div class="card av-canal"><div class="av-canal-topo"><span class="av-marca">${IC.tema}</span><div><h3>Aparência</h3><p class="av-estado on" id="cx-tema-estado"><i></i>${estadoTema()}</p></div></div>
+          <p class="av-oque">O botão de sol e lua, no topo, alterna entre os dois temas escolhidos aqui. Vale só neste navegador.</p>
+          ${escolhaTema("escuro")}${escolhaTema("claro")}</div>
         <div class="card av-canal"><div class="av-canal-topo"><span class="av-marca">${IC.guia}</span><div><h3>Primeiros passos</h3><p class="av-estado on"><i></i>Já feitos neste computador</p></div></div>
           <p class="av-oque">A apresentação de quando o Carteirada abre pela primeira vez: como começar a carteira e o que está sendo baixado.</p>
           <div class="av-canal-acoes"><button type="button" class="pill-btn" data-cx="guia">Ver de novo</button></div></div>
@@ -174,6 +189,15 @@
     botao.textContent = texto;
     return false;
   }
+
+  document.addEventListener("change", (ev) => {
+    const sel = ev.target.closest?.("[data-cx-paleta]");
+    if (!sel) return;
+    window.escolherPaleta(sel.dataset.cxPaleta, sel.value);
+    sel.closest(".ap-linha").querySelector(".ap-amostra").dataset.paleta = sel.value;
+    const st = $("#cx-tema-estado");
+    if (st) st.innerHTML = `<i></i>${estadoTema()}`;
+  });
 
   // restaurar troca a carteira inteira: escolher o arquivo só prepara, a troca pede um clique a mais
   document.addEventListener("change", (ev) => {

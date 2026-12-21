@@ -372,6 +372,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
         if p == "/style.css":
             return self._send_file(os.path.join(STATIC_DIR, "style.css"), "text/css; charset=utf-8")
+        if p == "/temas.css":
+            return self._send_file(os.path.join(STATIC_DIR, "temas.css"), "text/css; charset=utf-8")
         if p == "/app.js":
             return self._send_file(os.path.join(STATIC_DIR, "app.js"), "application/javascript; charset=utf-8")
         if p == "/terminal_chart.js":

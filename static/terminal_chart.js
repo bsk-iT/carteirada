@@ -257,7 +257,7 @@
             pontos: [{ t: ts, preco: price }],
             visivel: true,
             bloqueado: false,
-            estilo: { cor: this.tool === "suporte" ? "#34d399" : this.tool === "resistencia" ? "#f87171" : "#f59e0b" },
+            estilo: {},
           };
           this._pushUndo();
           this.drawings.push(desenho);
@@ -291,7 +291,7 @@
             pontos: [{ t: p1.t, preco: p1.preco }, { t: p2.t, preco: p2.preco }],
             visivel: true,
             bloqueado: false,
-            estilo: { cor: "#fb923c" },
+            estilo: {},
           };
           this._pushUndo();
           this.drawings.push(desenho);
@@ -396,7 +396,7 @@
               pontos: [{ t: ctxData.date, preco: ctxData.price }],
               visivel: true,
               bloqueado: false,
-              estilo: { cor: tp === "resistencia" ? "#f87171" : "#34d399" },
+              estilo: {},
             };
             this._pushUndo();
             this.drawings.push(d);
@@ -415,7 +415,11 @@
         if (d.visivel === false) continue;
         const pts = d.pontos || [];
         if (!pts.length) continue;
-        const cor = (d.estilo && d.estilo.cor) || (d.tipo === "suporte" ? "#34d399" : d.tipo === "resistencia" ? "#f87171" : "#f59e0b");
+        // Desenhos antigos guardaram a cor padrão em hex; essas seguem o tema, só cor escolhida à mão fica fixa.
+        const legado = { "#34d399": "--up", "#f87171": "--down", "#f59e0b": "--warn", "#fb923c": "--amber" };
+        const salva = d.estilo && d.estilo.cor;
+        const cor = salva && !legado[salva] ? salva
+          : corTema(salva ? legado[salva] : d.tipo === "suporte" ? "--up" : d.tipo === "resistencia" ? "--down" : "--warn");
         ctx.save();
         ctx.strokeStyle = cor;
         ctx.fillStyle = cor;
@@ -457,10 +461,10 @@
             ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
             ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(x1, y1 - 24); ctx.lineTo(x2, y2 - 24); ctx.stroke();
-            ctx.fillStyle = "rgba(251,146,60,0.08)";
+            ctx.fillStyle = corAlfa("--amber", 0.08);
             ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2 - 24); ctx.lineTo(x1, y1 - 24); ctx.closePath(); ctx.fill();
           } else if (d.tipo === "retangulo") {
-            ctx.fillStyle = "rgba(245,158,11,0.12)";
+            ctx.fillStyle = corAlfa("--warn", 0.12);
             ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
             ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
           } else if (d.tipo === "fibonacci") {
@@ -487,11 +491,11 @@
         const x2 = M.xOf(p2.gIdx - this.viewStart);
         const y2 = M.yOf(p2.preco);
         ctx.save();
-        ctx.fillStyle = pct >= 0 ? "rgba(52,211,153,0.14)" : "rgba(248,113,113,0.14)";
-        ctx.strokeStyle = pct >= 0 ? "#34d399" : "#f87171";
+        ctx.fillStyle = corAlfa(pct >= 0 ? "--up" : "--down", 0.14);
+        ctx.strokeStyle = corTema(pct >= 0 ? "--up" : "--down");
         ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-        ctx.fillStyle = corTema("--text", "#f5f5f4");
+        ctx.fillStyle = corTema("--text");
         ctx.font = "11px ui-monospace, monospace";
         ctx.fillText(`Régua: ${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) · ${bars} barras`, Math.min(x1, x2) + 6, Math.min(y1, y2) + 14);
         ctx.restore();
@@ -508,12 +512,12 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       ctx.clearRect(0, 0, M.W, M.H);
-      ctx.fillStyle = corTema("--chart-bg", "#11100f");
+      ctx.fillStyle = corTema("--chart-bg");
       ctx.fillRect(0, 0, M.W, M.H);
 
       // Grid horizontal + eixo Y
-      ctx.strokeStyle = corTema("--chart-grid", "rgba(255,255,255,0.06)");
-      ctx.fillStyle = corTema("--chart-text", "#8b837b");
+      ctx.strokeStyle = corTema("--chart-grid");
+      ctx.fillStyle = corTema("--chart-text");
       ctx.font = "11px ui-monospace, monospace";
       for (let g = 0; g <= 4; g++) {
         const gy = M.padT + (g / 4) * M.chartH;
@@ -530,7 +534,7 @@
       const barW = Math.max(2, (M.chartW / M.n) * 0.66);
       M.slice.forEach((c, i) => {
         const vh = ((c.v || 0) / M.maxVol) * M.volH;
-        ctx.fillStyle = c.c >= c.o ? "rgba(52,211,153,0.28)" : "rgba(248,113,113,0.28)";
+        ctx.fillStyle = corAlfa(c.c >= c.o ? "--up" : "--down", 0.28);
         ctx.fillRect(M.xOf(i) - barW / 2, volBase - vh, barW, vh);
       });
 
@@ -549,19 +553,19 @@
       };
 
       if (this.opts.bollinger && ind.bollinger) {
-        drawSeries(ind.bollinger.superior, "rgba(96,165,250,0.5)", [4, 3]);
-        drawSeries(ind.bollinger.inferior, "rgba(96,165,250,0.5)", [4, 3]);
+        drawSeries(ind.bollinger.superior, corAlfa("--info", 0.5), [4, 3]);
+        drawSeries(ind.bollinger.inferior, corAlfa("--info", 0.5), [4, 3]);
       }
       if (this.opts.sma) {
-        drawSeries(ind.sma20, "#f97316");
-        drawSeries(ind.sma50, "#60a5fa");
+        drawSeries(ind.sma20, corTema("--amber"));
+        drawSeries(ind.sma50, corTema("--info"));
       }
       if (this.opts.ema) {
-        drawSeries(ind.ema9, "#a78bfa");
-        drawSeries(ind.ema21, "#2dd4bf");
+        drawSeries(ind.ema9, corTema("--title"));
+        drawSeries(ind.ema21, corTema("--text-2"));
       }
       if (this.opts.vwap) {
-        drawSeries(ind.vwap, "#facc15", [5, 3]);
+        drawSeries(ind.vwap, corTema("--warn"), [5, 3]);
       }
 
       // Candles / Linha / Área / Barras
@@ -572,14 +576,14 @@
           const x = M.xOf(i), y = M.yOf(c.c);
           if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         });
-        ctx.strokeStyle = "#fb923c"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = corTema("--amber"); ctx.lineWidth = 2; ctx.stroke();
         if (modo === "area") {
           ctx.lineTo(M.xOf(M.slice.length - 1), M.padT + M.chartH);
           ctx.lineTo(M.xOf(0), M.padT + M.chartH);
           ctx.closePath();
           const grad = ctx.createLinearGradient(0, M.padT, 0, M.padT + M.chartH);
-          grad.addColorStop(0, "rgba(249,115,22,0.35)");
-          grad.addColorStop(1, "rgba(249,115,22,0)");
+          grad.addColorStop(0, corAlfa("--amber", 0.35));
+          grad.addColorStop(1, corAlfa("--amber", 0));
           ctx.fillStyle = grad; ctx.fill();
         }
       } else {
@@ -587,7 +591,7 @@
           const x = M.xOf(i);
           const yH = M.yOf(c.h), yL = M.yOf(c.l), yO = M.yOf(c.o), yC = M.yOf(c.c);
           const alta = c.c >= c.o;
-          const cor = alta ? "#34d399" : "#f87171";
+          const cor = corTema(alta ? "--up" : "--down");
           ctx.strokeStyle = cor; ctx.fillStyle = cor; ctx.lineWidth = 1.2;
           ctx.beginPath(); ctx.moveTo(x, yH); ctx.lineTo(x, yL); ctx.stroke();
           if (modo === "barras") {
@@ -604,7 +608,7 @@
       if (this.opts.benchmark && this.opts.benchmark.candles && this.opts.benchmark.candles.length) {
         const bMap = new Map(this.opts.benchmark.candles.map((b) => [String(b.t).slice(0, 10), b.c]));
         let firstB = null;
-        ctx.save(); ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.6; ctx.setLineDash([5, 3]);
+        ctx.save(); ctx.strokeStyle = corTema("--info"); ctx.lineWidth = 1.6; ctx.setLineDash([5, 3]);
         ctx.beginPath(); let s = false;
         M.slice.forEach((c, i) => {
           const bc = bMap.get(String(c.t).slice(0, 10));
@@ -622,7 +626,7 @@
 
       // Eixo X (datas BR)
       const stepX = Math.max(1, Math.floor(M.slice.length / 6));
-      ctx.fillStyle = corTema("--chart-text", "#8b837b");
+      ctx.fillStyle = corTema("--chart-text");
       ctx.font = "10px ui-monospace, monospace";
       M.slice.forEach((c, i) => {
         if (i % stepX === 0 || i === M.slice.length - 1) {
@@ -633,7 +637,7 @@
       // HUD OHLCV no topo
       const hudC = (this.hoverIdx >= 0 && M.slice[this.hoverIdx]) ? M.slice[this.hoverIdx] : M.slice[M.slice.length - 1];
       if (hudC) {
-        ctx.fillStyle = corTema("--text", "#e7e5e4");
+        ctx.fillStyle = corTema("--text");
         ctx.font = "11px ui-monospace, monospace";
         const varPct = hudC.o > 0 ? ((hudC.c / hudC.o) - 1) * 100 : 0;
         const hudTxt = `${this.payload.ticker || ""} · ${fmtBrDate(hudC.t)}  A:${Number(hudC.o).toFixed(2)}  M:${Number(hudC.h).toFixed(2)}  m:${Number(hudC.l).toFixed(2)}  F:${Number(hudC.c).toFixed(2)} (${varPct >= 0 ? "+" : ""}${varPct.toFixed(2)}%)  Vol:${Math.round(hudC.v || 0).toLocaleString("pt-BR")}`;
@@ -643,15 +647,15 @@
       // Crosshair interativo
       if (this.hoverX >= M.padL && this.hoverX <= M.W - M.padR && this.hoverY >= M.padT && this.hoverY <= M.padT + M.chartH) {
         ctx.save();
-        ctx.strokeStyle = corTema("--chart-ref", "rgba(255,255,255,0.28)");
+        ctx.strokeStyle = corTema("--chart-ref");
         ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(this.hoverX, M.padT); ctx.lineTo(this.hoverX, M.padT + M.chartH); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(M.padL, this.hoverY); ctx.lineTo(M.W - M.padR, this.hoverY); ctx.stroke();
         ctx.setLineDash([]);
         // Badge de preço no eixo Y
-        ctx.fillStyle = "#f59e0b";
+        ctx.fillStyle = corTema("--amber");
         ctx.fillRect(M.W - M.padR + 2, this.hoverY - 9, M.padR - 4, 18);
-        ctx.fillStyle = corTema("--chart-bg", "#11100f");
+        ctx.fillStyle = corTema("--sobre-ambar");
         ctx.font = "bold 10px ui-monospace, monospace";
         const pLbl = this.opts.escala === "percentual"
           ? `${this._scaleTransform(this.hoverPrice, M.basePrice).toFixed(1)}%`
@@ -664,7 +668,7 @@
       if (this.pendingPoint) {
         const px = M.xOf(this.pendingPoint.gIdx - this.viewStart);
         const py = M.yOf(this.pendingPoint.preco);
-        ctx.fillStyle = "#f59e0b";
+        ctx.fillStyle = corTema("--warn");
         ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
       }
     }

@@ -20,6 +20,35 @@
   const tagsHtml = (ts) => (ts || []).map((t) => `<span class="orc-tag">#${e(t)}</span>`).join("");
   const naAba = () => !!$("#tab-orcamento")?.classList.contains("active");
 
+  // O placeholder ("Buscar ativo ou despesa") não cabe na caixa estreita do topo: vira um trilho que corre como a fita
+  // de cotações, só quando não cabe. O input guarda o aria-label; o trilho é só visual.
+  const gsPh = (() => {
+    if (!gs) return () => {};
+    const caixa = gs.closest(".search-box"), texto = gs.placeholder;
+    gs.placeholder = "";
+    const ph = document.createElement("span");
+    ph.className = "gs-ph";
+    ph.setAttribute("aria-hidden", "true");
+    ph.innerHTML = `<span class="gs-ph-trilho"><span>${e(texto)}</span><span>${e(texto)}</span></span>`;
+    caixa.appendChild(ph);
+    const medir = () => {
+      const cs = getComputedStyle(gs);
+      ph.style.left = gs.offsetLeft + "px";
+      ph.style.width = gs.offsetWidth + "px";
+      ph.style.font = cs.font;
+      ph.style.color = getComputedStyle(gs, "::placeholder").color;
+      const largura = ph.querySelector(".gs-ph-trilho > span").offsetWidth;
+      ph.classList.toggle("rola", gs.offsetWidth > 0 && largura - 40 > gs.offsetWidth);
+      ph.style.setProperty("--gs-dur", Math.max(6, largura / 28).toFixed(1) + "s");   // ~28 px/s, perto da fita
+    };
+    const sync = () => caixa.classList.toggle("com-texto", !!gs.value);
+    new ResizeObserver(medir).observe(gs);
+    gs.addEventListener("input", sync);
+    medir(); sync();
+    document.fonts?.ready.then(medir);   // a fonte da caixa chega depois e muda a largura do texto
+    return sync;
+  })();
+
   async function carregar() {
     if (VISAO === "busca") {
       try { B = await (await fetch("/api/orcamento/busca?" + new URLSearchParams(F), { cache: "no-store" })).json(); } catch (_) { B = { ok: false }; }
@@ -605,7 +634,7 @@
     if (tg) return abrirTags((VISAO === "busca" ? B.itens.filter((x) => x.tipo === "despesa") : D.despesas).find((x) => String(x.id) === tg.dataset.orcTags));
     if (ev.target.closest("[data-orc-salvar-filtro]")) return abrirSalvarFiltro();
     const fs = ev.target.closest("[data-orc-filtro]");
-    if (fs) { F = { ...LISTAS.filtros.find((x) => String(x.id) === fs.dataset.orcFiltro).filtro }; if (gs) gs.value = F.q || ""; return carregar(); }
+    if (fs) { F = { ...LISTAS.filtros.find((x) => String(x.id) === fs.dataset.orcFiltro).filtro }; if (gs) gs.value = F.q || ""; gsPh(); return carregar(); }
     const fa = ev.target.closest("[data-orc-filtro-apagar]");
     if (fa) {
       if (!fa.dataset.confirma) { fa.dataset.confirma = "1"; fa.textContent = "apagar?"; fa.classList.add("perigo"); return; }
@@ -615,7 +644,7 @@
     }
     const tq = ev.target.closest("[data-orc-tag]");
     if (tq) { F.tag = tq.dataset.orcTag; return carregar(); }
-    if (ev.target.closest("[data-orc-limpar-q]")) { delete F.q; if (gs) gs.value = ""; return carregar(); }
+    if (ev.target.closest("[data-orc-limpar-q]")) { delete F.q; if (gs) gs.value = ""; gsPh(); return carregar(); }
     if (ev.target.closest("[data-orc-limpar]")) { F = F.q ? { q: F.q } : {}; return carregar(); }
     if (ev.target.closest("[data-orc-filtros]")) { FILTROS_ABERTOS = !FILTROS_ABERTOS; return pintarBusca(); }
     const m = ev.target.closest("[data-orc-mes]");

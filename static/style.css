@@ -2105,7 +2105,9 @@ button { font-size: 13px; }
    [título da área]   [abas da área, no centro da página]   [busca · ferramentas]
    Abaixo, a fita de cotações. Antes eram 4 faixas (≈330px); agora 2 (≈130px).
    ===================================================================== */
-.topbar { display: grid !important; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important; align-items: center; column-gap: 24px; row-gap: 12px; padding: 16px 0 !important; margin: 0; min-height: 72px; }
+/* lados com no mínimo o próprio conteúdo: a busca que cresce no foco empurra (ou encolhe) as abas, em vez de ficar por
+   cima delas. Com espaço sobrando, os lados dividem igual e as abas seguem no centro da página. */
+.topbar { display: grid !important; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr) !important; align-items: center; column-gap: 24px; row-gap: 12px; padding: 16px 0 !important; margin: 0; min-height: 72px; }
 .top-titulo { justify-self: start; margin: 0; font-family: var(--font-head); font-size: 36px; line-height: 40px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
 .top-abas { justify-self: center; display: flex; gap: 2px; padding: 4px; height: 40px; border-radius: 999px; background: var(--surface); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .top-abas:empty { display: none; }
@@ -3940,6 +3942,15 @@ html.privado :is(#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #ta
 .orc-aporte li.feita .orc-barra i { background: var(--up); }
 .orc-aporte .orc-lista li.feita .orc-cat-saldo b { color: var(--up); }
 .orc-aporte-fora { margin: 8px 0 0; font-size: 12px; }
+/* placeholder da busca do topo: quando não cabe, corre como a fita de cotações (orcamento.js monta o trilho) */
+.gs-ph { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; overflow: hidden; pointer-events: none; white-space: nowrap; }
+.gs-ph-trilho { display: flex; width: max-content; }
+.gs-ph-trilho span { padding-right: 40px; }
+.gs-ph:not(.rola) .gs-ph-trilho span + span { display: none; }
+.gs-ph.rola { mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); }
+.gs-ph.rola .gs-ph-trilho { animation: fita var(--gs-dur, 8s) linear infinite; }
+.search-box.com-texto .gs-ph { visibility: hidden; }   /* visibility, não display: a largura continua medível com texto */
+@media (prefers-reduced-motion: reduce) { .gs-ph.rola .gs-ph-trilho { animation: none; } }
 .orc-busca-q { margin: 0; }
 .orc-busca-dica { margin: 0; font-size: 12px; }
 .orc-busca-linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }

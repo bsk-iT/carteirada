@@ -698,7 +698,9 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
             })
     total_darf = sum(m["darf"]["valor"] for m in saida if m["darf"])
     avisos = [m["nota"] for m in movs if m.get("sintetico") and m.get("nota")] + list(r["avisos"])
-    sem_taxa = sum(1 for m in movs if m["tipo"] in ("compra", "venda") and not m.get("sintetico") and not float(m.get("custos") or 0))
+    # negócio com opção (id negativo, tabela própria) fica fora: a nota de corretagem do app só corrige o livro de ações
+    sem_taxa = sum(1 for m in movs if m["tipo"] in ("compra", "venda") and not m.get("sintetico") and not float(m.get("custos") or 0)
+                   and int(m.get("id") or 0) >= 0)
     if sem_taxa:
         avisos.append(f"{sem_taxa} compra{'s' if sem_taxa > 1 else ''} e venda{'s' if sem_taxa > 1 else ''} sem os custos da nota de corretagem "
                       "(corretagem, emolumentos e taxa de liquidação): o extrato da B3 não traz esses valores. Eles entram no custo da compra e "

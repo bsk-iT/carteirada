@@ -114,5 +114,20 @@ class TestNota(unittest.TestCase):
         self.assertIn("RICO", r["erro"])
 
 
+class TestAvisoDoImposto(unittest.TestCase):
+    def test_opcao_sem_taxa_nao_entra_no_contador_da_nota(self):
+        import imposto
+        base = {"instituicao": "XP", "custos": 0, "opcao": ""}
+        movs = [
+            dict(base, id=1, ticker="PETR4", data="2026-03-02", tipo="compra", quantidade=100, preco_unitario=30.0, valor_total=3000.0),
+            dict(base, id=2, ticker="PETR4", data="2026-03-10", tipo="venda", quantidade=100, preco_unitario=32.0, valor_total=3200.0),
+            # negócio com opção vem da tabela própria com id negativo: a nota de corretagem do app não chega nele
+            dict(base, id=-1000000001, ticker="PETRC350", data="2026-03-05", tipo="compra", quantidade=100, preco_unitario=1.0,
+                 valor_total=100.0, vencimento="2026-03-20"),
+        ]
+        r = imposto.apurar(2026, movs=movs, hoje=date(2026, 12, 21))
+        self.assertEqual(r["sem_custos"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

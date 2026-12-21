@@ -276,7 +276,10 @@ function renderAreaChart() {
     tip.innerHTML = `<span style="color:#666">${esc(c.label)} ↗</span><strong>${fmtBRL(c.valor)}</strong>`;
     tip.style.left = Math.min(82, Math.max(18, (c.x / W) * 100)) + "%";
   }
-  showPoint(focus);
+  // o cartão só aparece com o mouse sobre o gráfico; ao sair, some e o ponto volta para o último valor
+  tip.classList.add("hidden");
+  const wrap = svg.parentElement;
+  wrap.onmouseleave = () => { showPoint(focus); tip.classList.add("hidden"); };
 
   svg.onmousemove = (e) => {
     const rect = svg.getBoundingClientRect();

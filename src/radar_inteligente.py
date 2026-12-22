@@ -885,6 +885,14 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
             r = conn.execute("SELECT nome, classe, setor FROM ativos WHERE UPPER(ticker) = ? LIMIT 1", (tk,)).fetchone()
         if r:
             a_dict.update(nome_comercial=r["nome"] or tk, classe=r["classe"] or classe_tipo, setor=r["setor"] or "Geral")
+    if tk.endswith("11"):
+        try:
+            import etf_cvm
+            from fii_cvm import classe_pelo_local
+            if classe_pelo_local(tk)["classe"] in (None, "pendente"):
+                etf_cvm.fundos_b3(baixar=True)  # antes da primeira sincronização a lista ainda não está no computador
+        except Exception:
+            pass
     # classe/nome coerentes sem mercado_ativos: evidência local B3/CVM + cadastro, nunca o padrão "ação"
     try:
         from lobos_v2 import classe_do_papel as _classe_do_papel
@@ -916,7 +924,10 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
         f_atual = indicadores_no_preco(f_atual, float(c_dict["preco"]), p_ref)
 
     lentes = cruzar_lentes_empresa(tk, classe=(a_dict.get("classe") or "acao_br"), db_path=db_path)
-    cota = a_dict["classe"] in ("fii", "fiagro", "pendente")
+    if a_dict["classe"] == "etf":
+        from etf_cvm import fundo_b3
+        a_dict["setor"] = (fundo_b3(tk) or {}).get("rotulo") or "ETF"
+    cota = a_dict["classe"] in ("fii", "fiagro", "fip", "pendente")
     if cota:
         fundo = lentes["metodologias"]["fundo"]
         f_atual = {"dy_pct": fundo.get("dy_12m_pct"), "pvp": fundo.get("p_vp")}

@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
-        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|graficos|rentabilidade)\.(css|js)", p):
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|etf|graficos|rentabilidade)\.(css|js)", p):
             mime = "text/css" if p.endswith(".css") else "application/javascript"
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
@@ -757,6 +757,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(composicao(tk, (qs.get("trimestre") or [""])[0]))
             from fii_rendimentos import rendimentos
             return self._send_json(rendimentos(tk))
+        if p in ("/api/etf/ficha", "/api/etf/carteira", "/api/etf/similares"):
+            tk = (qs.get("ticker") or [""])[0].strip().upper()
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk):
+                return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
+            import etf_cvm
+            if p == "/api/etf/carteira":
+                return self._send_json(etf_cvm.carteira(tk, (qs.get("mes") or [""])[0]))
+            return self._send_json(etf_cvm.ficha(tk) if p == "/api/etf/ficha" else etf_cvm.similares(tk))
         if p == "/api/ativo/historico":
             return self._send_json(historico_ativo((qs.get("ticker") or [""])[0]))
         if p == "/api/precos":

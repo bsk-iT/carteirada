@@ -8,7 +8,7 @@
   const pct = (v, d = 1) => (v == null ? "—" : (v > 0 ? "+" : "") + n(v, d) + "%");
   const cls = (v) => (v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "");
   const meses = (m) => { const v = Math.max(1, Math.round(m || 0)); return v === 1 ? "1 mês" : v + " meses"; };
-  const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", etf: "ETF", bdr: "BDR", cripto: "Cripto",
+  const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", fip: "FIP", etf: "ETF", bdr: "BDR", cripto: "Cripto",
     exterior: "Exterior", renda_fixa: "Renda fixa", outros: "Outro" };
   const RISCO = { BAIXO: "Baixo", ATENCAO: "Atenção", MODERADO: "Moderado", ALTO: "Alto", CRITICO: "Crítico" };
   const risco = (v) => RISCO[v] || v || "—";
@@ -59,7 +59,7 @@
     S[chave] = d;
     S.carregando[chave] = false;
     if (chave === "raiox") {
-      if (d.ok && !["fii", "pendente"].includes(classe())) {
+      if (d.ok && !["fii", "etf", "fip", "pendente"].includes(classe())) {
         carregarEstr(); carregarCrises(); carregarLentes(); carregarTrap();
       }
       if (classe() === "fii" && S.aba === "lobos") S.aba = "analise";
@@ -69,6 +69,10 @@
     if (chave === "hist" && classe() === "fii") {
       atualizarMetricas();
       if (!["resumo", "bola"].includes(S.aba)) return;
+    }
+    if (chave === "hist" && classe() === "etf") {
+      pintarAbas(); // as abas de rendimentos e simulação dependem do histórico
+      if (!["resumo", "bola", "dividendos"].includes(S.aba)) return;
     }
     if (!abas || abas.includes(S.aba)) renderAba();
   }
@@ -92,13 +96,21 @@
     ["bola", "Bola de neve"], ["estrategias", "Estratégias"], ["lobos", "Lobos"], ["crises", "Crises"], ["concorrentes", "Concorrentes"],
   ];
 
-  const SEM_BALANCO = ["etf", "indice", "cripto", "moeda"];
+  const SEM_BALANCO = ["fi_infra", "indice", "cripto", "moeda"];
   const semBalanco = () => SEM_BALANCO.includes((((S.raiox || {}).visao_geral || {}).classe || "").toLowerCase());
   const classe = () => S.raiox?.visao_geral?.classe;
   const ABAS_FII = [["resumo", "Visão geral"], ["analise", "Análise"], ["composicao", "Composição"], ["dividendos", "Rendimentos"], ["crises", "Crises"], ["pares", "Concorrentes"], ["bola", "Simulação"]];
+  function abasDoEtf() {
+    const p = S.hist?.precos, distribui = S.hist?.proventos?.length > 0 || p?.total_desde === null;
+    // simulação e crises pedem histórico longo e confiável: ETF de renda fixa só tem o do Yahoo, com trechos parados
+    const b3 = !S.hist || /^B3/.test(S.hist.fontes?.precos || ""), simula = b3 && p?.total_desde !== null;
+    return [["resumo", "Visão geral"], ["analise", "Análise"], ["composicao", "Composição"], ...(!S.hist || distribui ? [["dividendos", "Rendimentos"]] : []),
+      ...(b3 ? [["crises", "Crises"]] : []), ["pares", "Similares"], ...(simula ? [["bola", "Simulação"]] : [])];
+  }
   function abasDoAtivo() {
-    if (!S.raiox?.ok || classe() === "pendente") return [["resumo", "Resumo"]];
+    if (!S.raiox?.ok || ["pendente", "fip"].includes(classe())) return [["resumo", "Resumo"]];
     if (classe() === "fii") return ABAS_FII;
+    if (classe() === "etf") return abasDoEtf();
     return semBalanco() ? ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k)) : ABAS;
   }
   function pintarAbas() {
@@ -311,6 +323,29 @@
     if (S.aba === "analise") window.FiiAnalise.montar(el, S.tk);
   }
 
+  function renderEtf(c) {
+    if (S.aba === "resumo") {
+      c.innerHTML = `${cardPreco()}<div class="fii-conteudo sem-escolha" id="etf-ficha"></div>`;
+      window.Etf.ficha($("etf-ficha"), S.tk);
+      return;
+    }
+    if (S.aba === "bola") {
+      if (!S.hist) { c.innerHTML = carregandoHtml("o período de simulação"); return; }
+      const base = S.hist.precos?.total_desde || S.hist.precos?.t[0];
+      if (!base) { c.innerHTML = erroHtml({ erro: "Sem histórico de preço para simular." }); return; }
+      c.innerHTML = `<h2>Simulação</h2><p class="muted">Dados desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
+      window.BolaDeNeve.montar($("bn-root"), S.tk, base);
+      return;
+    }
+    c.innerHTML = '<div class="fii-conteudo sem-escolha"></div>';
+    const el = c.firstElementChild;
+    if (S.aba === "crises") { el.innerHTML = abaCrises(); carregarCrises(); }
+    if (S.aba === "dividendos") el.innerHTML = abaDividendos();
+    if (S.aba === "analise") window.FiiAnalise.montar(el, S.tk);
+    if (S.aba === "composicao") window.Etf.carteira(el, S.tk);
+    if (S.aba === "pares") window.Etf.similares(el, S.tk);
+  }
+
   function renderAba() {
     const c = $("at-corpo");
     if (!c) return;
@@ -318,11 +353,13 @@
     c.setAttribute("aria-labelledby", "at-tab-" + S.aba);
     if (!S.raiox) { c.innerHTML = carregandoHtml("o ativo"); return; }
     if (!S.raiox.ok) { c.innerHTML = erroHtml(S.raiox); return; }
-    if (classe() === "pendente") {
-      c.innerHTML = `<p class="card">A B3 identifica uma cota, mas o tipo de fundo ainda não está confirmado. Atualize a base da bolsa para conferir o cadastro.</p>${cardPreco()}`;
+    if (["pendente", "fip"].includes(classe())) {
+      c.innerHTML = `<p class="card">${classe() === "fip" ? "Fundo de Investimento em Participações, confirmado pela B3. O app ainda não tem ficha própria para este tipo."
+        : "A B3 identifica uma cota, mas o tipo de fundo ainda não está confirmado. Atualize a base da bolsa para conferir o cadastro."}</p>${cardPreco()}`;
       return;
     }
     if (classe() === "fii") { renderFii(c); return; }
+    if (classe() === "etf") { renderEtf(c); return; }
     const f = {
       resumo: abaResumo, indicadores: abaIndicadores, resultados: abaResultados, dividendos: abaDividendos,
       estrategias: abaEstrategias, lobos: abaLobos, crises: abaCrises, concorrentes: abaConcorrentes,
@@ -479,7 +516,8 @@
     const el = $("at-rent"), p = S.hist?.precos;
     if (!el || !p) return;
     window.Rentabilidade.montar(el, { ticker: S.tk, t: p.t, a: p.a, desde: p.total_desde || p.t[0],
-      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], padrao: classe() === "fii" ? ["CDI", "IFIX"] : ["CDI", "IBOV"], risco: classe() === "fii" });
+      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], risco: ["fii", "etf"].includes(classe()),
+      padrao: ["CDI", classe() === "fii" ? "IFIX" : S.raiox?.visao_geral?.setor === "Renda fixa" ? "IMAB" : "IBOV"] });
   }
 
   function cardPreco() {
@@ -504,9 +542,9 @@
     // rentabilidade exige proventos conhecidos; sem eles só a cotação faz sentido
     const temTotal = p.a?.length === p.t.length && p.total_desde !== null && (classe() !== "fii" || !!p.total_desde);
     const rent = temTotal && S.modoPreco === "rentabilidade";
-    const semTotal = temTotal || classe() !== "fii" ? "" : p.total_desde === null
-      ? "Rentabilidade indisponível: a B3 marcou rendimentos que as fontes locais não têm com valor."
-      : "Rentabilidade indisponível: nenhuma fonte local tem os rendimentos deste fundo.";
+    const semTotal = temTotal ? "" : p.total_desde === null
+      ? "Rentabilidade indisponível: a B3 marcou proventos que as fontes do app não têm com valor. A cotação, sozinha, mostra menos do que o investidor recebeu."
+      : classe() === "fii" ? "Rentabilidade indisponível: nenhuma fonte local tem os rendimentos deste fundo." : "";
     const desde = dataBR(t[inicio]);
     const sim = (rotulo, v, sub, destaque) => `<div class="sim-item ${destaque ? "on" : ""}"><span>${rotulo}</span><strong class="num ${cls(v - 1000)}">${brl(v)}</strong><small class="num ${cls(v - 1000)}">${pct((v / 1000 - 1) * 100)}</small>${sub ? `<em>${sub}</em>` : ""}</div>`;
     return `
@@ -527,7 +565,7 @@
         </div>
         ${p.provento_pendente ? `<p class="at-fonte">O rendimento com data ex em ${dataBR(p.provento_pendente)} ainda não tem valor publicado. Ele entra na conta quando sair.</p>` : ""}
         ${semTotal ? `<p class="at-fonte">${semTotal}</p>` : !coberto ? '<p class="at-fonte">Sem cobertura suficiente para calcular o reinvestimento.</p>' : inicio ? `<p class="at-fonte">O gráfico mostra preços desde ${dataBR(t[0])}. A comparação começa em ${desde} porque faltam valores de proventos anteriores.</p>` : ""}
-        <p class="muted at-fonte">Preço ajustado por desdobramentos. Fonte: ${e((h.fontes || {}).precos || "")}.</p>
+        <p class="muted at-fonte">Preço ajustado por desdobramentos. Fonte: ${e((h.fontes || {}).precos || "")}.${classe() === "etf" ? (h.avisos || []).map((x) => " " + e(x)).join("") : ""}</p>
       </div>`;
   }
 
@@ -772,13 +810,23 @@
   }
 
   // ------------------------------------------------------------ dividendos
+  function dyEtf() {
+    const preco = S.raiox?.cotacao_atual?.preco, de = new Date();
+    de.setFullYear(de.getFullYear() - 1);
+    const soma = S.hist.proventos.filter((p) => p.data_ex > de.toLocaleDateString("sv-SE") && p.data_ex <= new Date().toLocaleDateString("sv-SE")).reduce((t, p) => t + p.valor, 0);
+    return preco > 0 && S.hist.precos?.total_desde !== null ? n((soma / preco) * 100) + "%" : "—";
+  }
+
   function abaDividendos() {
-    const d = S.trap, h = S.hist, rx = S.raiox;
+    const etf = classe() === "etf", un = etf ? "cota" : "ação";
+    const d = etf ? { ok: false } : S.trap, h = S.hist, rx = S.raiox; // risco de armadilha é medida de empresa
     if (!d || !h) return carregandoHtml("os dividendos");
+    if (etf && !h.proventos?.length) return `<div class="card"><h3>Valores não encontrados</h3><p>A B3 marcou proventos deste ETF, mas nenhuma fonte do app tem os valores pagos. Consulte o site do gestor.</p></div>`;
     const ind = (rx && rx.indicadores_atuais) || {};
     const anoCorr = new Date().getFullYear();
     const dyAnos = h.ok ? h.dy_anos.slice(-15) : [];
-    const completos = dyAnos.filter((x) => !x.parcial && x.dy != null).slice(-5);
+    // no ano em que o ETF estreou o rendimento é de poucos meses
+    const completos = dyAnos.filter((x) => !x.parcial && x.dy != null && !(etf && x.ano <= Number(h.precos?.t?.[0]?.slice(0, 4)))).slice(-5);
     const dyMedio = completos.length ? completos.reduce((s, x) => s + x.dy, 0) / completos.length : null;
     const ult = h.ok && h.anos.length ? h.anos[h.anos.length - 1] : {};
     const mp = h.ok ? h.meses_pagamento : [];
@@ -790,18 +838,18 @@
     const temCom = provs.some((p) => p.data_com), temPag = provs.some((p) => p.pagamento);
     const TIPO = { dividendo: "Dividendo", jcp: "JCP", juros_sobre_capital: "JCP", rendimento: "Rendimento", amortizacao: "Amortização", bonificacao: "Bonificação" };
     return `
-      <div class="at-kpis">
-        ${kpi("Dividend yield 12m", ind.dy_pct != null ? n(ind.dy_pct, 2) + "%" : "—")}
+      <div class="at-kpis"${etf ? ' style="--n:3"' : ""}>
+        ${etf ? kpi("Dividend yield 12m", dyEtf(), "proventos de 12 meses ÷ preço atual") : kpi("Dividend yield 12m", ind.dy_pct != null ? n(ind.dy_pct, 2) + "%" : "—")}
         ${kpi("DY médio 5 anos", dyMedio != null ? n(dyMedio, 2) + "%" : "—", completos.length ? `${completos[0].ano}–${completos[completos.length - 1].ano}` : "")}
-        ${kpi("Payout", ult.payout != null ? n(ult.payout, 0) + "%" : "—", ult.ano ? `em ${ult.ano}` : "")}
-        ${kpi("Dividendo por ação", brl(ult.dpa), ult.ano ? `em ${ult.ano}` : "")}
-        ${kpi("Risco de armadilha", semBaseTrap(d) ? "Dados insuficientes" : e(risco(nivel)), d.ok && d.dy_recorrente_estimado != null ? `DY recorrente ${n(d.dy_recorrente_estimado, 1)}%` : "", nivel === "BAIXO" ? "pos" : nivel === "ALTO" ? "neg" : "")}
+        ${etf ? "" : kpi("Payout", ult.payout != null ? n(ult.payout, 0) + "%" : "—", ult.ano ? `em ${ult.ano}` : "")}
+        ${etf ? kpi("Último provento", brl(provs[0].valor), `ex em ${dataBR(provs[0].data_ex)}`) : kpi("Dividendo por ação", brl(ult.dpa), ult.ano ? `em ${ult.ano}` : "")}
+        ${etf ? "" : kpi("Risco de armadilha", semBaseTrap(d) ? "Dados insuficientes" : e(risco(nivel)), d.ok && d.dy_recorrente_estimado != null ? `DY recorrente ${n(d.dy_recorrente_estimado, 1)}%` : "", nivel === "BAIXO" ? "pos" : nivel === "ALTO" ? "neg" : "")}
       </div>
       <div class="at-grid2 at-grid-dv">
         <div class="card">
-          <div class="card-head-row"><h3>Proventos por ano</h3><span class="muted">R$ por ação · ${anoCorr}* parcial</span></div>
+          <div class="card-head-row"><h3>Proventos por ano</h3><span class="muted">R$ por ${un} · ${anoCorr}* parcial</span></div>
           ${grafBarras("dv-anos", dyAnos.map((x) => String(x.ano) + (x.parcial ? "*" : "")), [
-            { nome: "Por ação", vals: dyAnos.map((x) => x.valor), cor: "var(--amber)" },
+            { nome: `Por ${un}`, vals: dyAnos.map((x) => x.valor), cor: "var(--amber)" },
           ], { altura: 200, fmt: (v) => "R$ " + n(v, 2), destaque: dyAnos.length - 1, sub: dyAnos.map((x) => (x.dy != null ? n(x.dy, 1) + "%" : "")), subNome: "Dividend yield" })}
           <p class="muted at-fonte">Embaixo de cada ano: dividend yield (proventos do ano ÷ preço de fechamento do ano).</p>
         </div>
@@ -814,7 +862,7 @@
       <div class="card">
         <div class="card-head-row"><h3>Histórico de proventos</h3><span class="muted">${provs.length} pagamentos · ${e(h.proventos_fonte || "")}</span></div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Tipo</th>${temCom ? '<th class="num">Data com</th>' : ""}<th class="num">Data ex</th>${temPag ? '<th class="num">Pagamento</th>' : ""}<th class="num">Valor por ação</th></tr></thead>
+          <thead><tr><th>Tipo</th>${temCom ? '<th class="num">Data com</th>' : ""}<th class="num">Data ex</th>${temPag ? '<th class="num">Pagamento</th>' : ""}<th class="num">Valor por ${un}</th></tr></thead>
           <tbody>${mostra.map((p) => `<tr><td>${e(TIPO[(p.tipo || "").toLowerCase()] || p.tipo || "Provento")}</td>${temCom ? `<td class="num">${dataBR(p.data_com)}</td>` : ""}<td class="num">${dataBR(p.data_ex)}</td>${temPag ? `<td class="num">${dataBR(p.pagamento)}</td>` : ""}<td class="num" title="Valor exato: R$ ${n(p.valor, 8)}">${brl(p.valor)}${p.a_receber ? ' <span class="tag-receber">a receber</span>' : ""}${p.fonte === "Yahoo" ? ' <span class="tag-fonte" title="Fonte reserva: o Fundamentus não tem este provento">Yahoo</span>' : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Nenhum provento encontrado.</td></tr>'}</tbody>
         </table></div>
         ${provs.length > 15 ? `<button class="link-btn dv-todos" data-prov-todos>${S.provTodos ? "Mostrar menos" : `Ver todos os ${provs.length}`}</button>` : ""}

@@ -451,7 +451,7 @@ function renderGauge(classes, total) {
   document.getElementById("gauge-legend").innerHTML = legend.join("");
 }
 
-const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", etf: "ETF", bdr: "BDR", acao_eua: "Ação EUA", cripto: "Cripto", renda_fixa: "Renda fixa", unit: "Unit", indice: "Índice", fundo: "Fundo" };
+const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", fip: "FIP", etf: "ETF", bdr: "BDR", acao_eua: "Ação EUA", cripto: "Cripto", renda_fixa: "Renda fixa", unit: "Unit", indice: "Índice", fundo: "Fundo" };
 function rotuloClasse(c) { return c === "pendente" ? "Classe pendente" : ROTULO_CLASSE[c] || String(c || "").replace(/_/g, " "); }
 
 function nivelConcentracao(hhi) {

@@ -342,7 +342,7 @@ def classe_pelo_local(ticker: str) -> dict:
     """Classe do papel só com evidência local (sem rede), sem chutar pelo final 11 nem pelo CTF isolado.
 
     Retorna {ticker, classe, subtipo, nome, isin, codbdi, confirmado_cota, fonte}.
-    classe: fii/fiagro/etf/fi_infra/bdr/acao_br quando a evidência decide; "pendente" quando o papel está
+    classe: fii/fiagro/etf/fi_infra/fip/bdr/acao_br quando a evidência decide; "pendente" quando o papel está
     confirmado como cota de fundo (ISIN CTF ou codbdi 14 da B3) mas nada confiável diz qual fundo é;
     None quando não há evidência local nenhuma.
     """
@@ -376,7 +376,13 @@ def classe_pelo_local(ticker: str) -> dict:
                 return _decide("fiagro", "FIAGRO", "Informe mensal Fiagro da CVM (cache local)", ult.get("nome"))
             return _decide("fii", "FII", f"Informe mensal {ult.get('tipo') or 'FII'} da CVM (cache local)", ult.get("nome"))
 
-    # 2) Código de distribuição da B3 no COTAHIST: é a bolsa que separa o que negocia.
+    # 2) Lista de fundos da B3 já em cache: o COTAHIST põe ETF, FI-Infra e FIP no mesmo código, e omite ETF de renda fixa.
+    from etf_cvm import fundo_b3
+    listado = fundo_b3(tk)
+    if listado:
+        return _decide(listado["classe"], listado["classe"].upper().replace("_", "-"), "Lista de fundos da B3", out["nome"] or listado["nome"])
+
+    # 2.1) Código de distribuição da B3 no COTAHIST: é a bolsa que separa o que negocia.
     if codbdi == "12":
         return _decide("fii", "FII", "B3 (codbdi 12)")
     if codbdi == "13":

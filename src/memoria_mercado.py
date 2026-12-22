@@ -228,6 +228,8 @@ def _traduzir_setor(setor_raw: str, classe: str, desc_norm: str) -> str:
         return "FI-Infra"
     if classe == "etf":
         return "ETF"
+    if classe == "fip":
+        return "FIP"
     if classe == "bdr":
         return "BDR / Exterior"
     s = (setor_raw or "").strip()
@@ -353,6 +355,12 @@ def sincronizar_memoria_mercado(
     rows_ev = []
     rows_radar_cache = []
 
+    import etf_cvm
+    try:
+        etf_cvm.fundos_b3(baixar=registros_override is None)
+    except Exception:
+        pass  # sem a lista da B3 vale a classificação pela descrição
+
     por_classe: dict[str, int] = {}
     com_fundamentos = 0
     com_dividendos = 0
@@ -368,6 +376,14 @@ def sincronizar_memoria_mercado(
         tipo_tv = str(r.get("type") or "")
         subtipo_tv = str(r.get("subtype") or "")
         classe, subtipo = classificar_instrumento_b3(tk, tipo_tv, subtipo_tv, desc)
+        listado = etf_cvm.fundo_b3(tk)
+        if listado:
+            classe, subtipo = listado["classe"], listado["classe"].upper().replace("_", "-")
+        elif classe == "etf":
+            from fii_cvm import classe_pelo_local
+            ev = classe_pelo_local(tk)  # a fonte chama unit de ETF (BPAC11); a especificação da B3 desfaz
+            if ev["classe"] in ("acao_br", "bdr"):
+                classe, subtipo = ev["classe"], ev["subtipo"]
         setor = _traduzir_setor(str(r.get("sector") or ""), classe, desc_norm)
         subsetor = str(r.get("industry") or "").strip()
         cnpj = str(r.get("cnpj") or "").strip()
@@ -647,6 +663,7 @@ def sincronizar_memoria_mercado(
         try:
             from fii_cvm import confirmar_donos
             confirmar_donos()
+            etf_cvm.completar_cnpjs()
         except Exception:
             pass  # o catálogo já está salvo; o desempate acontece também ao abrir cada fundo
 
@@ -743,7 +760,7 @@ def buscar_ativos_memoria(
         if cls_f and (r["classe"] or "").lower() != cls_f:
             continue
         # em fundo, o setor gravado não vale: o segmento oficial entra (e é filtrado) no fim
-        if set_f and (r["classe"] or "").lower() not in ("fii", "fiagro") and set_f not in normalizar_texto(r["setor"] or ""):
+        if set_f and (r["classe"] or "").lower() not in ("fii", "fiagro", "etf") and set_f not in normalizar_texto(r["setor"] or ""):
             continue
 
         score = 0.0
@@ -833,7 +850,7 @@ def buscar_ativos_memoria(
                 cad = {}
             ev_classe = (ev.get("classe") or "").lower()
             cad_classe = (cad.get("classe") or "").strip().lower()
-            if ev_classe in ("fii", "fiagro", "etf", "fi_infra", "bdr"):
+            if ev_classe in ("fii", "fiagro", "etf", "fi_infra", "fip", "bdr"):
                 classe_res, subtipo_res = ev_classe, ev.get("subtipo")
             elif cad_classe and cad_classe != "acao_br":
                 classe_res, subtipo_res = cad_classe, ev.get("subtipo") or cad_classe.upper()
@@ -886,9 +903,12 @@ def buscar_ativos_memoria(
         oficiais = classificacoes(i["ticker"] for i in itens if i["classe"] in ("fii", "fiagro"))
     except Exception:  # sem informe legível a busca continua, só sem o segmento
         oficiais = {}
+    from etf_cvm import fundo_b3
     for i in itens:
         if (oficiais.get(i["ticker"]) or {}).get("rotulo"):
             i["setor"] = oficiais[i["ticker"]]["rotulo"]
+        elif i["classe"] == "etf":
+            i["setor"] = (fundo_b3(i["ticker"]) or {}).get("rotulo") or i["setor"]
     total = len(candidatos)
     if set_f:
         itens = [i for i in itens if set_f in normalizar_texto(i["setor"] or "")]

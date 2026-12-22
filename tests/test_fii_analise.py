@@ -90,7 +90,7 @@ class TestContrato(Base):
         self.pagina["total_desde"] = None
         r = F.analise("HGLG11")
         self.assertFalse(r["ok"])
-        self.assertIn("total_desde", r["erro"])
+        self.assertIn("não têm com valor", r["erro"])
 
     def test_sem_pagina_falha_explicando(self):
         with mock.patch.object(F, "_precos_pagina", return_value=None):

@@ -242,7 +242,32 @@ def _trava(chave: str) -> threading.Lock:
 def precos(ticker: str, forcar: bool = False) -> dict:
     tk = ticker.upper()
     with _trava("px:" + tk):
-        return _precos(tk, forcar)
+        px = _precos(tk, forcar)
+    if px.get("ok") and "total_desde" not in px and not px.get("proventos"):
+        import bolsa_ajuste
+        if bolsa_ajuste.tem_marca_ex(tk):  # a B3 marcou proventos que a fonte não trouxe: o retorno total seria falso
+            return {**px, "total_desde": None}
+    if px.get("ok") and px.get("fonte") == "Yahoo Finance":
+        from etf_cvm import fundo_b3
+        if (fundo_b3(tk) or {}).get("tipo") == "ETF-RF":  # nos outros, salto de 10% num dia pode ser do mercado
+            return _sem_preco_parado(px)
+    return px
+
+
+def _sem_preco_parado(px: dict) -> dict:
+    """ETF de renda fixa no Yahoo: a série às vezes repete o mesmo preço por meses e depois salta (B5P211: 71,25 até
+    07/01/2026 e 101,92 no dia seguinte). Vale só o que vem depois do último trecho parado ou salto impossível.
+    shortcut: 10 fechamentos iguais ou variação acima de 10%; trocar por fonte oficial de cota quando houver."""
+    c, ini, iguais = px["c"], 0, 1
+    for i in range(1, len(c)):
+        iguais = iguais + 1 if c[i] == c[i - 1] else 1
+        if iguais >= 10 or abs(c[i] / c[i - 1] - 1) > 0.10:
+            ini = i
+    if not ini:
+        return px
+    desde = px["t"][ini]
+    return {**px, **{k: px[k][ini:] for k in ("t", "c", "a")}, "proventos": [p for p in px.get("proventos") or [] if p[0] > desde],
+            "aviso": f"O Yahoo repete preços parados antes de {desde[8:]}/{desde[5:7]}/{desde[:4]}. Esse trecho ficou de fora."}
 
 
 def _precos(tk: str, forcar: bool) -> dict:
@@ -343,7 +368,7 @@ def historico_ativo(ticker: str) -> dict:
     if not tk or not tk.replace(".", "").isalnum():
         return {"ok": False, "erro": "Ticker inválido."}
     from lobos_v2 import classe_do_papel
-    cota = classe_do_papel(tk) in ("fii", "fiagro", "pendente")
+    cota = classe_do_papel(tk) in ("fii", "fiagro", "etf", "fip", "pendente")
     f = {} if cota else fundamentos(tk)
     px = precos(tk)
     if not f.get("ok") and not px.get("ok"):

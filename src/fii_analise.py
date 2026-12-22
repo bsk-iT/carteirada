@@ -149,7 +149,15 @@ def _resumo(datas: list[str], vals: list[float], rf_anual: float | None) -> dict
 
 # ------------------------------------------------------------------ fontes (seams p/ teste)
 def _precos_pagina(ticker: str):
-    return bolsa_ajuste.precos_para_pagina(ticker)
+    p = bolsa_ajuste.precos_para_pagina(ticker)
+    from fii_cvm import classe_pelo_local
+    if p or classe_pelo_local(ticker)["classe"] != "etf":
+        return p
+    # o arquivo histórico da B3 não traz ETF de renda fixa: vale a mesma série que a ficha mostra
+    from ativo_historico import precos
+    p = precos(ticker)
+    return {**p, "avisos_memoria": ["Preços e proventos do Yahoo: o arquivo histórico da B3 não traz este ETF, então não há conferência "
+                                    "com a bolsa.", *([p["aviso"]] if p.get("aviso") else [])]} if p.get("ok") else p
 
 
 def _linhas_indicador(serie: str, de_exclusivo: int, ate_inclusivo: int) -> list[tuple[int, float]]:
@@ -321,10 +329,11 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     lacunas: list[str] = []
     if "total_desde" not in p:
         total_desde = _data(datas_all[0])
-        lacunas.append("Sem marcador `total_desde` nesta série: retorno total = preço (sem provento/marca na série).")
+        if not p.get("proventos"):
+            lacunas.append("Nenhum provento registrado nesta série: o retorno total é igual ao do preço.")
     elif p.get("total_desde") is None:
-        return {"ok": False, "erro": "Cobertura de proventos não basta para um retorno total comparável de "
-                                     f"{tk}: o `total_desde` veio vazio. Nada foi calculado com esses proventos."}
+        return {"ok": False, "erro": f"A B3 marcou proventos de {tk} que as fontes do app não têm com valor. Sem eles, o retorno total "
+                                     "sairia menor do que o real, então a análise fica de fora."}
     else:
         total_desde = _data(p["total_desde"])
         if total_desde is None:
@@ -399,7 +408,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     # comparativo: ativo e cada referência na JANELA COMUM de cada uma
     comparativo = []
     bloco_ativo = _resumo(datas, total, rf_para(datas[0], datas[-1]))
-    comparativo.append({"nome": tk, "rotulo": "FII (retorno total)", "disponivel": True, "motivo": None,
+    comparativo.append({"nome": tk, "rotulo": f"{tk} (retorno total)", "disponivel": True, "motivo": None,
                         "fonte": p.get("fonte") or "memória local da bolsa", **bloco_ativo, **real_de(datas, total)})
     for nome in usados:
         b, rotulo = benches[nome], benchmarks.CATALOGO[nome][0]

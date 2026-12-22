@@ -759,7 +759,7 @@ def _lentes_de_fundo(tk: str, ident: dict, b3: dict | None) -> dict:
 def classe_do_papel(ticker: str, db_path: str | None = None, classe_mercado: str = "") -> str:
     """Classe coerente do papel, só com evidência local (sem rede, sem chutar pelo final 11 ou pelo CTF).
 
-    Ordem: evidência forte da B3/CVM local (fii/fiagro/etf/fi_infra/bdr) > classe da memória de mercado
+    Ordem: evidência forte da B3/CVM local (fii/fiagro/etf/fi_infra/fip/bdr) > classe da memória de mercado
     específica > cadastro da carteira específico > cota confirmada sem tipo ("pendente") > cadastro genérico
     > ação/unit com evidência > "acao_br" (padrão histórico dos chamadores).
     """
@@ -771,9 +771,11 @@ def classe_do_papel(ticker: str, db_path: str | None = None, classe_mercado: str
     except Exception:
         ev = {}
     ev_classe = (ev.get("classe") or "").lower()
-    if ev_classe in ("fii", "fiagro", "etf", "fi_infra", "bdr"):
+    if ev_classe in ("fii", "fiagro", "etf", "fi_infra", "fip", "bdr"):
         return ev_classe
     mkt = (classe_mercado or "").strip().lower()
+    if mkt == "etf" and ev_classe == "acao_br":
+        return ev_classe  # o catálogo chama unit de ETF (BPAC11); a especificação da B3 desfaz
     if mkt and mkt not in ("acao_br", "outros", "fundo", "pendente"):
         return mkt
     cad = ""
@@ -818,7 +820,7 @@ def cruzar_lentes_empresa(ticker: str, classe: str = "acao_br", setor: str = "",
         except Exception:
             pass
     b3 = memoria_b3(tk)
-    if classe in ("fii", "fiagro", "pendente"):
+    if classe in ("fii", "fiagro", "fip", "pendente"):
         return _lentes_de_fundo(tk, ident, b3)
     demo = carregar_demonstracao(tk, db_path=db_path, preco_ref=(b3 or {}).get("preco"))
 

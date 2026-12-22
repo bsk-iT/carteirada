@@ -503,6 +503,27 @@ def _grupos_marca_ex(conn: sqlite3.Connection, linha: list[dict]) -> list[tuple[
     return grupos
 
 
+def tem_marca_ex(ticker: str) -> bool:
+    """A B3 marcou algum provento neste código, com ou sem valor conhecido."""
+    try:
+        conn = bh.conectar()
+        try:
+            return conn.execute("SELECT 1 FROM marca_ex WHERE ticker = ? LIMIT 1", (_tk(ticker),)).fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+
+
+def _etf_conferido(ticker: str, cobertura: dict) -> bool:
+    """ETF que as fontes responderam não ter proventos. A maioria não distribui: quem diz se falta valor é a marca ex da B3."""
+    st = lambda f: (cobertura.get(f) or {}).get("status")  # noqa: E731
+    if st("yahoo") != "ok" or not any(st(f) in ("ok", "sem_dados") for f in ("fundamentus", "yahoo_div")):
+        return False
+    from fii_cvm import classe_pelo_local
+    return classe_pelo_local(ticker)["classe"] == "etf"
+
+
 def _ex_sem_valor_recente(datas: list[int], grupos: list[tuple[int, int]], valorizados: list[int]) -> int | None:
     """Ex dos últimos dias que as fontes de proventos ainda não publicaram: atraso normal, não buraco no histórico."""
     if not datas or not grupos or not valorizados:
@@ -558,8 +579,13 @@ def precos_para_pagina(ticker: str) -> dict | None:
         s = serie(ticker)
     except sqlite3.Error:
         return None
-    if not s.get("ok") or not tem_proventos(s["cobertura"]) or len(s["datas"]) < 30:
+    if not s.get("ok") or len(s["datas"]) < 30:
         return None
+    avisos = s["avisos"]
+    if not tem_proventos(s["cobertura"]):
+        if not _etf_conferido(ticker, s["cobertura"]):
+            return None
+        avisos = [a for a in avisos if not a.startswith("Proventos ainda não coletados")]
     hoje = date.today()
     if (hoje - _dt(s["datas"][-1])).days > 10:
         return None  # parou de negociar ou a memória está atrasada: deixa a fonte online responder
@@ -585,7 +611,7 @@ def precos_para_pagina(ticker: str) -> dict | None:
         "proventos": provs,
         "desdobramentos": desd,
         "fonte": "B3 (série histórica oficial) + Fundamentus + Yahoo, guardados no seu computador",
-        "avisos_memoria": s["avisos"],
+        "avisos_memoria": avisos,
     }
     try:
         conn = bh.conectar()
@@ -952,7 +978,10 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
         ipca = _fluxo_corrigido(conn, "ipca", sim["fluxos"], fim)
         avisos = []
         if not cobertura & {"fundamentus", "yahoo_div"}:
-            avisos.append("Os proventos deste ativo ainda não foram coletados: a simulação fica sem renda.")
+            from fii_cvm import classe_pelo_local
+            avisos.append("Nenhuma fonte registra proventos deste ETF: o resultado vem só da variação da cota."
+                          if classe_pelo_local(tk)["classe"] == "etf" else
+                          "Os proventos deste ativo ainda não foram coletados: a simulação fica sem renda.")
         elif registro and (_dt(registro) - _dt(ini)).days > 400:
             avisos.append(f"A fonte só registra proventos a partir de {_d(registro)[:4]}: antes disso a renda está subestimada.")
         for sg in linha:

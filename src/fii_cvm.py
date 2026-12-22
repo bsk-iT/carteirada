@@ -4,11 +4,14 @@ Valor patrimonial da cota, patrimônio, cotas, cotistas e segmento declarado.
 (Taxa de administração e DY do informe ficam de fora: FII e Fiagro usam unidades diferentes no arquivo.) Junto com preço e
 proventos da memória da B3, vira a lente própria de fundo (P/VP, constância, patrimônio crescendo ou encolhendo).
 O ticker só é ligado ao fundo pelo ISIN oficial; sem ISIN na CVM o dado fica indisponível, nunca adivinhado.
+Quando mais de um fundo declara o mesmo ISIN (erro de preenchimento comum), o CNPJ que a B3 publica desempata.
 """
 from __future__ import annotations
 
+import base64
 import csv
 import io
+import json
 import os
 import re
 import time
@@ -21,8 +24,10 @@ from db import BASE_DIR
 CACHE = os.path.join(BASE_DIR, "data", "cvm_cache")
 URL_FII = "https://dados.cvm.gov.br/dados/FII/DOC/INF_MENSAL/DADOS/inf_mensal_fii_{ano}.zip"
 URL_FIAGRO = "https://dados.cvm.gov.br/dados/FIAGRO/DOC/INF_MENSAL/DADOS/inf_mensal_fiagro_{am}.zip"
+URL_B3 = "https://sistemaswebb3-listados.b3.com.br/fundsListedProxy/Search/{metodo}/{pedido}"
 IDADE_MAX_DIAS = 7
 _CACHE: dict = {}
+_B3_FALHOU: dict[str, float] = {}
 
 
 def _sem_acento(txt: str) -> str:
@@ -65,10 +70,57 @@ def _csv(zf: zipfile.ZipFile, nome: str):
         return list(csv.DictReader(io.TextIOWrapper(fh, encoding="latin1"), delimiter=";"))
 
 
+def _digitos(v) -> str:
+    return re.sub(r"\D", "", str(v or ""))
+
+
+_IMOVEIS = ("Direitos_Bens_Imoveis", "Acoes_Sociedades_Atividades_FII", "Cotas_Sociedades_Atividades_FII", "FIP")
+_OBRAS = ("Terrenos", "Imoveis_Renda_Construcao", "Imoveis_Venda_Construcao")
+
+
+def classificar_fii(carteira: dict | None, patrimonio: float | None, segmento: str | None) -> dict | None:
+    """Tipo do FII pelo critério da ANBIMA (acima de 2/3 do patrimônio) aplicado à carteira do informe mensal da CVM.
+
+    Regras e Procedimentos ANBIMA, arts. 29 e 30: tijolo, papel ou multiestratégia, com subtipo e segmento.
+    A ANBIMA classifica pelo objetivo do regulamento; aqui a conta é sobre a carteira declarada, por isso é "calculado".
+    Quem tem mais de 2/3 em cotas de outros FIIs fica como "Fundos": o informe não diz se eles têm imóvel ou papel."""
+    if not carteira or not patrimonio or patrimonio <= 0:
+        return None
+    parte = lambda *ks: sum(_n(carteira.get(k)) or 0.0 for k in ks) / patrimonio  # noqa: E731
+    imoveis, fundos = parte(*_IMOVEIS), parte("FII")
+    credito = parte("Total_Investido") - imoveis - fundos
+    corte = 2 / 3
+    subtipo = None
+    if imoveis > corte:
+        tipo = "Tijolo"
+        renda, obras = parte("Imoveis_Renda_Acabados"), parte(*_OBRAS)
+        # imóvel dentro de sociedade não diz se está pronto ou em obra: sem maioria clara, fica sem subtipo
+        subtipo = "Renda" if renda > corte else "Desenvolvimento" if obras > corte else None
+    elif credito > corte:
+        tipo, subtipo = "Papel", "CRI" if parte("CRI", "CRI_CRA") > corte else "Híbrido"
+    elif fundos > corte:
+        tipo = "Fundos"
+    elif credito + fundos > corte and imoveis + fundos <= corte:
+        tipo, subtipo = "Papel", "Híbrido"
+    else:
+        tipo = "Multiestratégia"
+    # pela ANBIMA, segmento de imóvel não se aplica a fundo de papel
+    seg = None if tipo == "Papel" else (segmento or "").strip() or None
+    return {"tipo": tipo, "subtipo": subtipo, "segmento": seg,
+            "imoveis_pct": round(imoveis * 100, 1), "fundos_pct": round(fundos * 100, 1), "credito_pct": round(credito * 100, 1),
+            "rotulo": " · ".join(x for x in (tipo, seg or subtipo) if x)}
+
+
 def _ler_fii(zp: str, ano: int, por_isin: dict) -> None:
     with zipfile.ZipFile(zp) as zf:
         geral = _csv(zf, f"inf_mensal_fii_geral_{ano}.csv")
         comp = _csv(zf, f"inf_mensal_fii_complemento_{ano}.csv")
+        ativo = _csv(zf, f"inf_mensal_fii_ativo_passivo_{ano}.csv")
+    carteiras: dict = {}
+    for a in ativo:
+        k = (a["CNPJ_Fundo_Classe"], a["Data_Referencia"])
+        if k not in carteiras or int(a.get("Versao") or 1) >= int(carteiras[k].get("Versao") or 1):
+            carteiras[k] = a
     info = {}
     for g in geral:
         k = (g["CNPJ_Fundo_Classe"], g["Data_Referencia"])
@@ -104,6 +156,7 @@ def _ler_fii(zp: str, ano: int, por_isin: dict) -> None:
             "patrimonio": _n(c.get("Patrimonio_Liquido")),
             "cotas": _n(c.get("Cotas_Emitidas")),
             "cotistas": _n(c.get("Total_Numero_Cotistas")),
+            "classificacao": classificar_fii(carteiras.get(k), _n(c.get("Patrimonio_Liquido")), g.get("Segmento_Atuacao")),
         })
 
 
@@ -114,8 +167,12 @@ def _ler_fiagro(zp: str, am: str, por_isin: dict) -> None:
         isin = (c.get("Codigo_ISIN") or "").strip().upper()
         if not isin:
             continue
+        # o Fiagro segue também o anexo da categoria em que mais investe (Resolução CVM 175, Anexo VI, art. 2º)
+        anexos = set(re.findall(r"\b(II|III|IV)\b", (c.get("Regra_Anexo") or "").upper()))
+        regra = {"II": "Direitos creditórios", "III": "Imobiliário", "IV": "Participações"}[anexos.pop()] if len(anexos) == 1 else None
         por_isin.setdefault(isin, []).append({
             "tipo": "Fiagro",
+            "classificacao": {"tipo": "Fiagro", "subtipo": regra, "segmento": None, "rotulo": regra or ""},
             "data": c.get("Data_Referencia"),
             "cnpj": c.get("CNPJ_Classe"),
             "nome": c.get("Nome_Classe"),
@@ -169,6 +226,83 @@ def indice(baixar: bool = True) -> dict[str, list[dict]]:
         v.sort(key=lambda r: r["data"] or "")
     _CACHE.update(chave=chave, indice=por_isin)
     return por_isin
+
+
+def _pedir_b3(metodo: str, pedido: dict) -> dict:
+    url = URL_B3.format(metodo=metodo, pedido=base64.b64encode(json.dumps(pedido).encode()).decode())
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as r:
+        return json.loads(r.read().decode("utf-8") or "{}")
+
+
+def cnpj_b3(ticker: str, baixar: bool = True) -> str | None:
+    """CNPJ do fundo listado, publicado pela B3 e guardado em cache (o CNPJ de um código não muda)."""
+    sigla = (ticker or "").strip().upper()[:4]
+    arq = os.path.join(CACHE, "b3_cnpj_fundos.json")
+    try:
+        with open(arq, encoding="utf-8") as fh:
+            guardado = json.load(fh)
+    except (OSError, ValueError):
+        guardado = {}
+    if sigla in guardado or not baixar or time.time() - _B3_FALHOU.get(sigla, 0) < 600:
+        return guardado.get(sigla)
+    try:
+        lista = _pedir_b3("GetListFunds", {"language": "pt-br", "typeFund": "FII", "pageNumber": 1, "pageSize": 20, "keyword": sigla})
+        fundo = next(x for x in lista.get("results") or [] if x.get("acronym") == sigla)
+        d = _pedir_b3("GetDetailFund", {"language": "pt-br", "idFNET": fundo["id"], "idCEM": sigla, "typeFund": "FII"})
+        cnpj = _digitos(d.get("cnpj"))
+        if len(cnpj) != 14:
+            raise ValueError("B3 sem CNPJ")
+        os.makedirs(CACHE, exist_ok=True)
+        with open(arq + ".parcial", "w", encoding="utf-8") as fh:
+            json.dump({**guardado, sigla: cnpj}, fh)
+        os.replace(arq + ".parcial", arq)
+        return cnpj
+    except Exception:  # B3 fora do ar ou fundo deslistado: tenta de novo daqui a 10 minutos
+        _B3_FALHOU[sigla] = time.time()
+        return None
+
+
+def registros(ticker: str, isin: str | None, baixar: bool = True) -> list[dict]:
+    """Informes mensais só do fundo dono do ticker. ISIN declarado por mais de um CNPJ sem desempate da B3 volta vazio."""
+    regs = indice(baixar=baixar).get(isin or "") or []
+    if len({_digitos(r.get("cnpj")) for r in regs}) < 2:
+        return regs
+    dono = cnpj_b3(ticker, baixar)
+    return [r for r in regs if _digitos(r.get("cnpj")) == dono] if dono else []
+
+
+def confirmar_donos() -> None:
+    """Pergunta à B3 o CNPJ dos papéis cujo ISIN mais de um fundo declarou. Roda na sincronização, que já usa a rede."""
+    import bolsa_historica as bh
+    if not os.path.isfile(bh.caminho_banco()):
+        return
+    disputados = {i for i, regs in indice(baixar=False).items() if len({_digitos(r.get("cnpj")) for r in regs}) > 1}
+    conn = bh.conectar()
+    try:
+        tks = [t for t, i in conn.execute("SELECT ticker, isin FROM ticker_isin") if i in disputados]
+    finally:
+        conn.close()
+    for t in tks:
+        cnpj_b3(t)
+
+
+def classificacoes(tickers) -> dict[str, dict]:
+    """Classificação de vários FIIs e Fiagros de uma vez, só com o que já está no computador."""
+    import bolsa_historica as bh
+    tks = {str(t).upper() for t in tickers}
+    if not tks or not os.path.isfile(bh.caminho_banco()):
+        return {}
+    conn = bh.conectar()
+    try:
+        isins = {t: i for t, i in conn.execute("SELECT ticker, isin FROM ticker_isin ORDER BY ultimo") if t in tks}
+    finally:
+        conn.close()
+    out = {}
+    for t, i in isins.items():
+        regs = registros(t, i, baixar=False)
+        if regs and regs[-1].get("classificacao"):
+            out[t] = regs[-1]["classificacao"]
+    return out
 
 
 def registro_b3(ticker: str) -> dict | None:
@@ -237,7 +371,7 @@ def classe_pelo_local(ticker: str) -> dict:
         except Exception:
             regs = []
         if regs:
-            ult = regs[-1]
+            ult = (registros(tk, isin, baixar=False) or [{**regs[-1], "nome": None}])[-1]
             if (ult.get("tipo") or "").lower() == "fiagro":
                 return _decide("fiagro", "FIAGRO", "Informe mensal Fiagro da CVM (cache local)", ult.get("nome"))
             return _decide("fii", "FII", f"Informe mensal {ult.get('tipo') or 'FII'} da CVM (cache local)", ult.get("nome"))
@@ -330,7 +464,11 @@ def dados_fundo(ticker: str, baixar: bool = True) -> dict:
     isin = isin_do_ticker(ticker)
     if not isin:
         return {"ok": False, "motivo": "Papel sem ISIN na memória da B3."}
-    regs = [r for r in indice(baixar=baixar).get(isin, []) if r.get("vp_cota")]
+    todos = indice(baixar=baixar).get(isin, [])
+    regs = [r for r in registros(ticker, isin, baixar) if r.get("vp_cota")]
+    if todos and not regs and len({_digitos(r.get("cnpj")) for r in todos}) > 1:
+        return {"ok": False, "isin": isin,
+                "motivo": "Mais de um fundo declarou este código à CVM e a B3 não confirmou o CNPJ do papel. Sem a confirmação, os dados ficam de fora."}
     if not regs:
         return {"ok": False, "isin": isin,
                 "motivo": "A CVM não publicou o ISIN deste fundo no informe mensal, então não dá para ligar o papel ao fundo com segurança."}

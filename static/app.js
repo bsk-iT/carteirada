@@ -78,6 +78,21 @@ function irParaAba(tab) {
   if (tab === "pregao" && window.Pregao) { window.Pregao.abrir(window._pregaoPedido); window._pregaoPedido = null; }
 }
 
+/* Voltar ao topo: aparece depois de uma tela inteira de rolagem. */
+{
+  const topo = document.getElementById("ir-topo");
+  const mostrar = () => { topo.hidden = window.scrollY < window.innerHeight; };
+  window.addEventListener("scroll", mostrar, { passive: true });
+  window.addEventListener("resize", mostrar);
+  topo.addEventListener("click", () => {
+    window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    // o botão some no topo: sem isto, quem usa teclado perderia o lugar na página
+    const alvo = document.getElementById("subnav");
+    alvo.tabIndex = -1;
+    alvo.focus({ preventScroll: true });
+  });
+}
+
 async function carregarEstado() {
   const r = await fetch("/api/estado");
   ESTADO = await r.json();

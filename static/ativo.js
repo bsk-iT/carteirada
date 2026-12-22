@@ -62,18 +62,13 @@
       if (d.ok && !["fii", "pendente"].includes(classe())) {
         carregarEstr(); carregarCrises(); carregarLentes(); carregarTrap();
       }
-      if (classe() === "fii" && ["lobos", "crises"].includes(S.aba)) S.aba = "analise";
+      if (classe() === "fii" && S.aba === "lobos") S.aba = "analise";
       renderCabecalho();
       vigiarPreco();
     }
     if (chave === "hist" && classe() === "fii") {
       atualizarMetricas();
       if (!["resumo", "bola"].includes(S.aba)) return;
-    }
-    if (chave === "crises" && S.aba === "analise") {
-      const box = $("fii-crises");
-      if (box) box.innerHTML = abaCrises();
-      return;
     }
     if (!abas || abas.includes(S.aba)) renderAba();
   }
@@ -100,7 +95,7 @@
   const SEM_BALANCO = ["etf", "indice", "cripto", "moeda"];
   const semBalanco = () => SEM_BALANCO.includes((((S.raiox || {}).visao_geral || {}).classe || "").toLowerCase());
   const classe = () => S.raiox?.visao_geral?.classe;
-  const ABAS_FII = [["resumo", "Visão geral"], ["analise", "Análise"], ["composicao", "Composição"], ["dividendos", "Rendimentos"], ["bola", "Simulação"]];
+  const ABAS_FII = [["resumo", "Visão geral"], ["analise", "Análise"], ["composicao", "Composição"], ["dividendos", "Rendimentos"], ["crises", "Crises"], ["pares", "Concorrentes"], ["bola", "Simulação"]];
   function abasDoAtivo() {
     if (!S.raiox?.ok || classe() === "pendente") return [["resumo", "Resumo"]];
     if (classe() === "fii") return ABAS_FII;
@@ -258,13 +253,13 @@
     if (dy) dy.textContent = ind.dy_pct == null ? "—" : n(ind.dy_pct) + "%";
     const hoje = new Date().toLocaleDateString("sv-SE");
     const ultimo = S.hist?.proventos?.find(p => !p.a_receber && p.tipo !== "amortizacao" && p.data_ex <= hoje);
-    box.innerHTML = kpi("P/VP", ind.pvp == null ? "—" : n(ind.pvp) + "×", fundo.vp_cota ? `VP ${brl(fundo.vp_cota)}` : "Sem VP oficial") +
+    box.innerHTML = kpi("P/VP", ind.pvp == null ? "—" : n(ind.pvp) + "×", fundo.vp_cota ? `VP ${brl(fundo.vp_cota)}${fundo.informe?.data ? ` de ${fundo.informe.data.slice(5, 7)}/${fundo.informe.data.slice(0, 4)}` : ""}` : "Sem VP oficial") +
       kpi("DY de mercado · 12 meses", ind.dy_pct == null ? "—" : n(ind.dy_pct) + "%", fundo.rendimentos_12m == null ? "Sem base anual" : `${brl(fundo.rendimentos_12m)} por cota`) +
       kpi("Último rendimento", brl(ultimo?.valor), ultimo ? `${ultimo.pagamento ? "Pago" : "Ex"} em ${e(dataBR(ultimo.pagamento || ultimo.data_ex))}` : S.hist ? "Sem valor registrado" : "Consultando histórico");
   }
 
   function renderFii(c) {
-    const f = lenteFundo(), info = f.informe || {}, pos = S.raiox.posicao_fii;
+    const f = lenteFundo(), info = f.informe || {}, pos = S.raiox.posicao_fii, cl = f.classificacao || {};
     if (S.aba === "resumo") {
       const vg = S.raiox.visao_geral, preco = S.raiox.cotacao_atual?.preco;
       const site = /^https?:\/\//i.test(info.administrador_site || "") ? info.administrador_site : "";
@@ -272,8 +267,9 @@
       const grupos = [
         ["Identificação", [["Nome", f.nome_cvm || vg.nome_comercial], ["Ticker", S.tk], ["ISIN", info.isin], ["CNPJ", info.cnpj],
           ["Bolsa", "B3 (BVMF)"], ["Moeda", "Real (BRL)"], ["País", "Brasil"], ["Índice do setor", "IFIX"]]],
-        ["Classificação", [["Setor", "Imobiliário"], ["Classe na B3", vg.setor && !/^(fii|geral|outros?)$/i.test(vg.setor) ? vg.setor : null], ["Segmento na CVM", f.segmento_declarado],
-          ["Mandato", info.mandato], ["Gestão", info.gestao], ["Público-alvo", info.publico_alvo && info.publico_alvo.charAt(0) + info.publico_alvo.slice(1).toLowerCase()],
+        ["Classificação", [["Categoria na CVM", "Fundo de Investimento Imobiliário"], ["Tipo, pela regra da ANBIMA", [cl.tipo, cl.subtipo].filter(Boolean).join(" · ")],
+          ["Segmento declarado", cl.tipo === "Papel" ? "Não se aplica a fundo de papel" : f.segmento_declarado],
+          ["Sobre o patrimônio", cl.tipo && `${n(cl.imoveis_pct, 0)}% em imóveis, ${n(cl.fundos_pct, 0)}% em outros FIIs e ${n(cl.credito_pct, 0)}% em títulos`], ["Gestão", info.gestao], ["Público-alvo", info.publico_alvo && info.publico_alvo.charAt(0) + info.publico_alvo.slice(1).toLowerCase()],
           ["Início do fundo", info.inicio && dataBR(info.inicio)], ["Prazo", info.prazo], ["Fim do exercício", info.exercicio]]],
         ["Tamanho", [["Valor de mercado", info.cotas && preco ? "R$ " + compacto(info.cotas * preco) : null],
           ["Patrimônio líquido", info.patrimonio == null ? null : "R$ " + compacto(info.patrimonio)], ["Cotas emitidas", n(info.cotas, 0)], ["Cotistas", n(f.cotistas, 0)],
@@ -291,6 +287,9 @@
         <details><summary>Como interpretar estes números</summary>
         <p>O P/VP divide o preço de mercado pelo valor patrimonial da cota no último informe. A avaliação patrimonial pode estar defasada.</p>
         <p>O DY divide os rendimentos por cota de 12 meses pelo preço de mercado. Na aba Rendimentos, compare com o retorno sobre o patrimônio.</p>
+        <p>O tipo segue a regra da ANBIMA: mais de dois terços do patrimônio em imóveis é tijolo; em títulos, papel; sem concentração, multiestratégia. A ANBIMA olha o objetivo do regulamento; aqui a conta usa a carteira do último informe da CVM, então pode haver diferença.</p>
+        <p>“Fundos” é quem tem mais de dois terços em cotas de outros FIIs: o informe não diz se esses FIIs têm imóveis ou títulos. A soma pode passar de 100% quando o fundo tem dívida.</p>
+        <p>O segmento é declarado pelo administrador à CVM. “Multicategoria” é o fundo com imóveis de mais de um segmento.</p>
         ${(f.sinais || []).map(s => `<p>${e(s)}</p>`).join("")}</details></section>`;
       if ($("fii-carteira")) $("fii-carteira").onclick = () => irParaAba("carteira");
       return;
@@ -303,15 +302,13 @@
       window.BolaDeNeve.montar($("bn-root"), S.tk, base);
       return;
     }
+    if (S.aba === "crises") { c.innerHTML = `<div class="fii-conteudo sem-escolha">${abaCrises()}</div>`; carregarCrises(); return; }
     c.innerHTML = '<div class="fii-conteudo sem-escolha"></div>';
     const el = c.firstElementChild;
+    if (S.aba === "pares") window.FiiPares.montar(el, S.tk);
     if (S.aba === "composicao") window.FiiComposicao.montar(el, S.tk);
     if (S.aba === "dividendos") window.FiiRendimentos.montar(el, S.tk, S.raiox, S.hist);
-    if (S.aba === "analise") {
-      window.FiiAnalise.montar(el, S.tk);
-      c.insertAdjacentHTML("beforeend", `<details class="card" id="fii-ver-crises"><summary>Desempenho nas crises</summary><div id="fii-crises">${abaCrises()}</div></details>`);
-      $("fii-ver-crises").ontoggle = ev => { if (ev.target.open) carregarCrises(); };
-    }
+    if (S.aba === "analise") window.FiiAnalise.montar(el, S.tk);
   }
 
   function renderAba() {
@@ -470,14 +467,8 @@
 
   // ------------------------------------------------------------ preço (período + simulação)
   const PERIODOS = [["1M", 1], ["6M", 6], ["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
-  function inicioPeriodo(t, meses) {
-    if (!meses) return 0;
-    const d = new Date(t[t.length - 1]);
-    d.setMonth(d.getMonth() - meses);
-    const lim = d.toISOString().slice(0, 10);
-    const i = t.findIndex((x) => x >= lim);
-    return i < 0 ? 0 : i;
-  }
+  // mesma data de partida da Rentabilidade: o último fechamento até o dia de N meses atrás
+  const inicioPeriodo = (t, meses) => Math.max(0, window.Rentabilidade.inicio(t, meses));
   function valorEm(serieT, serieV, data) { // último valor até a data
     let lo = 0, hi = serieT.length - 1, r = -1;
     while (lo <= hi) { const m = (lo + hi) >> 1; if (serieT[m] <= data) { r = m; lo = m + 1; } else hi = m - 1; }
@@ -488,7 +479,7 @@
     const el = $("at-rent"), p = S.hist?.precos;
     if (!el || !p) return;
     window.Rentabilidade.montar(el, { ticker: S.tk, t: p.t, a: p.a, desde: p.total_desde || p.t[0],
-      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], padrao: classe() === "fii" ? ["CDI", "IFIX"] : ["CDI", "IBOV"] });
+      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], padrao: classe() === "fii" ? ["CDI", "IFIX"] : ["CDI", "IBOV"], risco: classe() === "fii" });
   }
 
   function cardPreco() {
@@ -513,6 +504,9 @@
     // rentabilidade exige proventos conhecidos; sem eles só a cotação faz sentido
     const temTotal = p.a?.length === p.t.length && p.total_desde !== null && (classe() !== "fii" || !!p.total_desde);
     const rent = temTotal && S.modoPreco === "rentabilidade";
+    const semTotal = temTotal || classe() !== "fii" ? "" : p.total_desde === null
+      ? "Rentabilidade indisponível: a B3 marcou rendimentos que as fontes locais não têm com valor."
+      : "Rentabilidade indisponível: nenhuma fonte local tem os rendimentos deste fundo.";
     const desde = dataBR(t[inicio]);
     const sim = (rotulo, v, sub, destaque) => `<div class="sim-item ${destaque ? "on" : ""}"><span>${rotulo}</span><strong class="num ${cls(v - 1000)}">${brl(v)}</strong><small class="num ${cls(v - 1000)}">${pct((v / 1000 - 1) * 100)}</small>${sub ? `<em>${sub}</em>` : ""}</div>`;
     return `
@@ -531,7 +525,8 @@
           ${sim("Só pela cotação", soPreco, "sem proventos")}
           ${ibov != null ? sim("No Ibovespa", ibov, "mesmo período") : IBOV && IBOV.carregando ? '<div class="sim-item"><span>No Ibovespa</span><strong class="muted">…</strong></div>' : ""}
         </div>
-        ${!coberto ? '<p class="at-fonte">Sem cobertura suficiente para calcular o reinvestimento.</p>' : inicio ? `<p class="at-fonte">O gráfico mostra preços desde ${dataBR(t[0])}. A comparação começa em ${desde} porque faltam valores de proventos anteriores.</p>` : ""}
+        ${p.provento_pendente ? `<p class="at-fonte">O rendimento com data ex em ${dataBR(p.provento_pendente)} ainda não tem valor publicado. Ele entra na conta quando sair.</p>` : ""}
+        ${semTotal ? `<p class="at-fonte">${semTotal}</p>` : !coberto ? '<p class="at-fonte">Sem cobertura suficiente para calcular o reinvestimento.</p>' : inicio ? `<p class="at-fonte">O gráfico mostra preços desde ${dataBR(t[0])}. A comparação começa em ${desde} porque faltam valores de proventos anteriores.</p>` : ""}
         <p class="muted at-fonte">Preço ajustado por desdobramentos. Fonte: ${e((h.fontes || {}).precos || "")}.</p>
       </div>`;
   }
@@ -862,7 +857,7 @@
     const maxQ = Math.max(10, ...d.crises.flatMap((c) => [Math.abs(c.ativo.queda_max_pct), Math.abs((c.ibov || {}).queda_max_pct || 0)]));
     const barra = (v, tipo) => `<div class="cr-bar"><i class="${tipo}" style="width:${(Math.abs(v || 0) / maxQ) * 100}%"></i></div>`;
     return `
-      <div class="at-kpis">
+      <div class="at-kpis cr-kpis">
         <div class="at-kpi"><span>Crises com dados</span><strong class="num">${r.crises_analisadas}</strong><small>desde ${dataBR(d.inicio_historico)}</small></div>
         <div class="at-kpi"><span>Queda média</span><strong class="num neg">${pct(r.queda_media_pct)}</strong></div>
         <div class="at-kpi"><span>Pior queda</span><strong class="num neg">${pct(r.pior_queda_pct)}</strong><small>${e(r.pior_crise)}</small></div>

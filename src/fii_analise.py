@@ -128,9 +128,11 @@ def _anos_completos(datas: list[str], vals: list[float]) -> dict:
     return {"melhor_ano_pct": _pct(m), "melhor_ano": am, "pior_ano_pct": _pct(p), "pior_ano": ap}
 
 
-def _resumo(datas: list[str], vals: list[float], rf_anual: float) -> dict:
-    """Pacote de `quant` + CAGR de calendário, Ulcer e datas do drawdown."""
-    q = quant.indices_risco_retorno(vals, rf_anual=rf_anual)
+def _resumo(datas: list[str], vals: list[float], rf_anual: float | None) -> dict:
+    """Pacote de `quant` + CAGR de calendário, Ulcer e datas do drawdown. Sem CDI (None), Sharpe e Sortino ficam vazios."""
+    q = quant.indices_risco_retorno(vals, rf_anual=rf_anual or 0.0)
+    if rf_anual is None:
+        q = {**q, "sharpe": None, "sortino": None}
     dd = _drawdown(datas, vals)
     return {
         "inicio": datas[0], "fim": datas[-1], "pregoes": len(vals),
@@ -288,13 +290,15 @@ def _janelas_moveis(datas, total, bench_idx: dict, fins: list[int]) -> list[dict
 
 
 # ------------------------------------------------------------------ contrato
-def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") -> dict:
+def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", extras: list[str] | None = None) -> dict:
     tk = str(ticker or "").strip().upper()
     if not _TICKER_RE.fullmatch(tk):
         return {"ok": False, "erro": f"Ticker inválido: {ticker!r}."}
     ind = _ALIAS.get(str(indice or "CDI").strip().upper(), str(indice or "CDI").strip().upper())
     if ind not in _INDICES:
         return {"ok": False, "erro": f"Índice inválido: {indice!r}. Use um de {', '.join(_INDICES)}."}
+    extras = [x for x in dict.fromkeys(_ALIAS.get(str(x).strip().upper(), str(x).strip().upper()) for x in extras or [])
+              if x in _INDICES and x != ind]
     d_desde, d_ate = _data(desde), _data(ate)
     if (desde and d_desde is None) or (ate and d_ate is None):
         return {"ok": False, "erro": "Data inválida: use AAAA-MM-DD em `desde` e `ate`."}
@@ -326,6 +330,9 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
         if total_desde is None:
             return {"ok": False, "erro": f"`total_desde` inválido na série local de {tk}: {p['total_desde']!r}."}
     lacunas += [str(a) for a in (p.get("avisos_memoria") or [])]
+    if p.get("provento_pendente") and (not d_ate or d_ate >= _data(p["provento_pendente"])):
+        lacunas.append(f"O rendimento com data ex em {_br(p['provento_pendente'])} ainda não tem valor publicado: "
+                       "fica fora do retorno total até sair.")
 
     ini_req = d_desde or _data(datas_all[0])
     fim_req = d_ate or _data(datas_all[-1])
@@ -354,7 +361,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
             lacunas.append(f"Lacuna na série: sem pregão de {_br(datas[k - 1])} a {_br(datas[k])} "
                            f"({gap} dias corridos). Nada foi preenchido nesse intervalo.")
 
-    usados = _FIXOS if ind in _FIXOS else (*_FIXOS, ind)
+    usados = tuple(dict.fromkeys((*_FIXOS, ind, *extras)))
     benches = {"CDI": _indice_cdi(datas), "IPCA": _indice_ipca(datas),
                **{n: _indice_preco(n, datas) for n in usados if n not in ("CDI", "IPCA")}}
     pos = {d: i for i, d in enumerate(datas)}
@@ -369,10 +376,13 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
             rets_mes_idx[datas[b][:7]] = vb / va - 1.0
 
     cdi = benches["CDI"]
-    def rf_para(ini: str | None, fim: str | None) -> float:
-        if ini in cdi["idx"] and fim in cdi["idx"] and cdi["idx"][ini] > 0 and (_data(fim) - _data(ini)).days > 0:
-            return (cdi["idx"][fim] / cdi["idx"][ini]) ** (365.25 / (_data(fim) - _data(ini)).days) - 1.0
-        return 0.0
+    def rf_para(ini: str, fim: str) -> float | None:
+        """CDI ao ano na janela, até o último dia publicado: ele sai um pregão depois da bolsa."""
+        k = bisect.bisect_right(cdi["datas"], fim) - 1
+        ate = cdi["datas"][k] if k >= 0 else None
+        if ate is None or ini not in cdi["idx"] or ate <= ini:
+            return None
+        return (cdi["idx"][ate] / cdi["idx"][ini]) ** (365.25 / (_data(ate) - _data(ini)).days) - 1.0
 
     ipca = benches["IPCA"]
 
@@ -427,7 +437,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
         correl["n_mensal"] = len(meses)
         if len(meses) >= 6:
             correl["corr_mensal"] = _r(quant.correlacao_pearson(ma, mb), 3)
-            capm = quant.beta_e_alpha(ma, mb, rf_anual=rf_para(comum[0], comum[-1]), periodos_ano=12)
+            capm = quant.beta_e_alpha(ma, mb, rf_anual=rf_para(comum[0], comum[-1]) or 0.0, periodos_ano=12)
             correl["beta_mensal"] = capm.get("beta")
         else:
             lacunas.append(f"Correlação mensal com {ind}: só {len(meses)} mês(es) comum(ns); mínimo 6.")
@@ -469,6 +479,9 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
                  for d, v in zip(datas, total)],
         "indice": [_r(sel["idx"][d] / base_sel * 100.0, 3) if base_sel and d in sel["idx"] else None for d in datas],
     }
+    series_extras = [{"id": n, "nome": benchmarks.CATALOGO[n][0],
+                      "v": [_r(b["idx"][d] / b["idx"][b["datas"][0]] * 100.0, 3) if d in b["idx"] else None for d in datas]}
+                     for n in extras if (b := benches[n])["disponivel"]]
     real_bloco = None
     if base_ipca and ipca["disponivel"] and ipca["fim"] in ipca["idx"] and ipca["idx"][ipca["fim"]] > 0:
         # o real vai até o último mês de IPCA publicado (o mês corrente ainda não tem IPCA)
@@ -545,7 +558,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
         "vitorias_mensais": vit_mes,
         "correlacao": correl,
         "matriz": {"nomes": [n for n, _ in por_serie], "valores": matriz},
-        "diaria": diaria,
+        "diaria": diaria, "extras": series_extras,
         "mapa_mensal": mapa,
         "metodologia": [
             "O retorno total considera reinvestimento na data ex e começa quando há cobertura dos proventos.",

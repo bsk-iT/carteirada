@@ -166,11 +166,13 @@ class TestBuscaExataSemMercado(ComEvidenciaLocal):
         self.assertEqual(self.busca_um("XTOT11")["classe"], "pendente")  # codbdi 14 sem tipo confiável
         self.assertEqual(self.busca_um("ZETA11")["classe"], "pendente")  # CTF isolado: cota, não FII
 
-    def test_sem_evidencia_e_parcial_nao_inventam_papel(self):
+    def test_sem_evidencia_nao_inventa_papel_e_parcial_acha_pela_b3(self):
         self.semear_tudo()
         self.assertIsNone(self.busca_um("WXYZ11"))
-        self.assertIsNone(self.busca_um("HGLG1"))
-        self.assertIsNone(self.busca_um("HGLG"))
+        self.assertIsNone(self.busca_um("WXYZ"))
+        for parcial in ("HGLG1", "HGLG", "HGL"):
+            r = buscar_ativos_memoria(query=parcial, db_path=self.db_path)
+            self.assertEqual([(i["ticker"], i["classe"]) for i in r["itens"]], [("HGLG11", "fii")])
 
     def test_escopos_e_filtros_preservados(self):
         self.semear_tudo()

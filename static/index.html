@@ -329,8 +329,8 @@
             <table>
               <thead id="thead-mercado">
                 <tr>
-                  <th scope="col" data-ord="ticker" aria-sort="none"><button type="button" class="ord-btn">Ativo</button></th>
-                  <th scope="col" data-ord="tipo" aria-sort="none"><button type="button" class="ord-btn">Tipo e setor</button></th>
+                  <th scope="col" data-ord="ticker" aria-sort="none"><button type="button" class="ord-btn">Ticker</button></th>
+                  <th scope="col" data-ord="tipo" aria-sort="none"><button type="button" class="ord-btn">Classe e segmento</button></th>
                   <th scope="col" data-ord="preco" aria-sort="none" class="num"><button type="button" class="ord-btn">Preço</button></th>
                   <th scope="col" data-ord="variacao_pct" aria-sort="none" class="num"><button type="button" class="ord-btn">Hoje</button></th>
                   <th scope="col" data-ord="pl" aria-sort="none" class="num"><button type="button" class="ord-btn">P/L</button></th>
@@ -1375,6 +1375,10 @@
     </div>
   </div>
 
+  <button type="button" class="ir-topo" id="ir-topo" aria-label="Voltar ao topo" title="Voltar ao topo" hidden>
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+  </button>
+
   <script src="/fluido.js"></script>
   <script src="/terminal_chart.js"></script>
   <script src="/graficos.js"></script>
@@ -1384,6 +1388,7 @@
   <script src="/fii_analise.js"></script>
   <script src="/fii_composicao.js"></script>
   <script src="/fii_rendimentos.js"></script>
+  <script src="/fii_pares.js"></script>
   <script src="/ativo.js"></script>
   <script src="/renda.js"></script>
   <script src="/carteira.js"></script>

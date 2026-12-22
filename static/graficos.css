@@ -68,6 +68,38 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 .rt-tab { margin-top: 18px; overflow-x: auto; }
 .rt-tab table { width: 100%; }
 .rt-tab td, .rt-tab th { white-space: nowrap; }
+.rt-risco { margin-top: 22px; }
+.rt-risco h4 { margin: 0; font-size: 14px; }
+
+.fii-pares tbody th { text-align: left; font-weight: 500; }
+.fii-pares tbody th small { display: block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 12px; font-weight: 400; }
+.fii-pares tbody .link-btn { font-weight: 600; min-height: 28px; }
+.fii-pares :is(.fii-pares-eu, .fii-pares-med) :is(th, td) { background: var(--surface-2); font-weight: 600; }
+
+/* z-index abaixo do menu e das janelas; a pastilha de sincronia ocupa o canto, por isso ele fica acima dela */
+.ir-topo {
+  position: fixed; right: 20px; bottom: 68px; z-index: 50; width: 44px; height: 44px; display: grid; place-items: center; padding: 0;
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 50%; cursor: pointer;
+}
+.ir-topo[hidden] { display: none; }
+.ir-topo:hover { background: var(--amber); border-color: var(--amber); color: var(--sobre-ambar); }
+.ir-topo:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+#subnav:focus { outline: none; }
+
+@media (pointer: coarse) {
+  .seg-btn, .ord-btn, .rt-menu summary, .fii-pares tbody .link-btn { min-height: 44px; }
+  .fii-a-info > button::after { inset: -12px; }
+}
+@media (max-width: 767px) {
+  .ir-topo { right: 14px; bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
+  /* a primeira coluna diz de quem é a linha: fica parada enquanto os números deslizam */
+  :is(.fii-a-tabela, .rt-tab table, .fii-pares table) :is(th:first-child, td:first-child) { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  .fii-pares :is(.fii-pares-eu, .fii-pares-med) th { background: var(--surface-2); }
+  .fii-a-tabela th:first-child, .fii-pares th:first-child { min-width: 96px; max-width: 132px; white-space: normal; }
+  /* o mapa tem vão entre as células: a coluna fixa avança sobre ele para nada aparecer por trás */
+  .fii-a-tabela.fii-a-mapa th:first-child { min-width: 0; left: -3px; }
+  .fii-pares tbody th small { max-width: 116px; }
+}
 @media (max-width: 760px) {
   .gr-tela { margin-right: 0; }
   .gr-y { left: auto; right: 0; transform: translateY(-100%); font-size: 11px; padding: 0 3px; background: color-mix(in oklab, var(--surface) 82%, transparent); color: var(--text); }

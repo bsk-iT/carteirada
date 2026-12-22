@@ -12,7 +12,9 @@ Armazena localmente no SQLite o universo completo e dinâmico da B3 (sem lista f
 """
 import json
 import math
+import os
 import re
+import sqlite3
 import time
 import unicodedata
 import urllib.request
@@ -219,15 +221,7 @@ def classificar_instrumento_b3(ticker: str, tipo_tv: str, subtipo_tv: str, desc:
 
 def _traduzir_setor(setor_raw: str, classe: str, desc_norm: str) -> str:
     if classe == "fii":
-        if "log" in desc_norm or "galp" in desc_norm:
-            return "FII Logística"
-        if "shop" in desc_norm or "mall" in desc_norm:
-            return "FII Shopping"
-        if any(w in desc_norm for w in ("receb", "cri", "rendim", "papel", "credito", "indice")):
-            return "FII Papel"
-        if any(w in desc_norm for w in ("laje", "corp", "office", "escrit")):
-            return "FII Lajes"
-        return "FII Imobiliário"
+        return "FII"  # tipo e segmento vêm da CVM na leitura (fii_cvm.classificacoes); o nome do fundo não prova nada
     if classe == "fiagro":
         return "Fiagro"
     if classe == "fi_infra":
@@ -649,6 +643,13 @@ def sincronizar_memoria_mercado(
             ),
         )
 
+    if registros_override is None:
+        try:
+            from fii_cvm import confirmar_donos
+            confirmar_donos()
+        except Exception:
+            pass  # o catálogo já está salvo; o desempate acontece também ao abrir cada fundo
+
     return {
         "ok": True,
         "data_ref": d_ref,
@@ -663,6 +664,24 @@ def sincronizar_memoria_mercado(
         "duracao_ms": dur_ms,
         "fonte": fonte,
     }
+
+
+def _tickers_da_bolsa(prefixo: str, limite: int = 8) -> list[str]:
+    """Papéis negociados no último ano, pela memória da B3, que começam com o prefixo digitado."""
+    import bolsa_historica as bh
+    if not os.path.isfile(bh.caminho_banco()):
+        return []
+    conn = bh.conectar()
+    try:
+        linhas = conn.execute(
+            """SELECT ticker FROM ativo_b3 WHERE ticker >= ? AND ticker < ?
+               AND ultimo_pregao >= (SELECT MAX(ultimo_pregao) FROM ativo_b3) - 10000 ORDER BY ticker""",
+            (prefixo, prefixo + "[")).fetchall()  # "[" vem logo depois do "Z"
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+    return [r[0] for r in linhas if re.fullmatch(TICKER_B3, r[0])][:limite]
 
 
 def buscar_ativos_memoria(
@@ -723,7 +742,8 @@ def buscar_ativos_memoria(
             continue
         if cls_f and (r["classe"] or "").lower() != cls_f:
             continue
-        if set_f and set_f not in normalizar_texto(r["setor"] or ""):
+        # em fundo, o setor gravado não vale: o segmento oficial entra (e é filtrado) no fim
+        if set_f and (r["classe"] or "").lower() not in ("fii", "fiagro") and set_f not in normalizar_texto(r["setor"] or ""):
             continue
 
         score = 0.0
@@ -761,7 +781,7 @@ def buscar_ativos_memoria(
                 "nome": r["nome_comercial"] or r["nome_empresarial"] or tk,
                 "classe": r["classe"],
                 "subtipo": r["subtipo"],
-                "setor": r["setor"],
+                "setor": "FII" if r["classe"] == "fii" else r["setor"],
                 "subsetor": r["subsetor"],
                 "cnpj": r["cnpj"],
                 "status_negociacao": r["status_negociacao"],
@@ -783,8 +803,13 @@ def buscar_ativos_memoria(
         ))
 
     # Busca exata por ticker fora da memória: evidência local B3/CVM (sem rede) + cadastro da carteira.
-    # Só no ticker exato (nunca por tecla parcial) e só para 1 papel: custo de uma consulta PK + índice em cache.
+    # Código incompleto ("HGLG") só vai à memória da B3 quando o catálogo não tem nenhum papel que comece assim.
+    locais: list[str] = []
     if not encontrado and re.fullmatch(TICKER_B3, tk_exato):
+        locais = [tk_exato]
+    if re.fullmatch(r"[A-Z][A-Z0-9]{2,4}", tk_exato) and not any(r["ticker"].upper().startswith(tk_exato) for r in rows):
+        locais = list(dict.fromkeys(locais + _tickers_da_bolsa(tk_exato)))
+    for tk_exato in locais:
         escopo_ok = not (
             (escopo == "carteira" and tk_exato not in tks_cart)
             or (escopo == "fora_carteira" and tk_exato in tks_cart)
@@ -826,7 +851,7 @@ def buscar_ativos_memoria(
                 setor_res = (cad.get("setor") or "").strip()
                 if not setor_res or setor_res.lower() == "geral":
                     setor_res = _traduzir_setor("", classe_res, normalizar_texto(f"{nome_res} {ev.get('nome') or ''}"))
-                if not set_f or set_f in normalizar_texto(setor_res):
+                if not set_f or classe_res in ("fii", "fiagro") or set_f in normalizar_texto(setor_res):
                     candidatos.append((1000.0, {
                         "ticker": tk_exato,
                         "nome": nome_res,
@@ -853,13 +878,29 @@ def buscar_ativos_memoria(
                     }))
 
     candidatos.sort(key=lambda x: x[0], reverse=True)
+    itens = [x[1] for x in candidatos]
+    if not set_f:
+        itens = itens[: max(1, int(limite))]
+    try:
+        from fii_cvm import classificacoes
+        oficiais = classificacoes(i["ticker"] for i in itens if i["classe"] in ("fii", "fiagro"))
+    except Exception:  # sem informe legível a busca continua, só sem o segmento
+        oficiais = {}
+    for i in itens:
+        if (oficiais.get(i["ticker"]) or {}).get("rotulo"):
+            i["setor"] = oficiais[i["ticker"]]["rotulo"]
+    total = len(candidatos)
+    if set_f:
+        itens = [i for i in itens if set_f in normalizar_texto(i["setor"] or "")]
+        total = len(itens)
+        itens = itens[: max(1, int(limite))]
     dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {
         "ok": True,
         "query": query,
-        "total_encontrados": len(candidatos),
+        "total_encontrados": total,
         "tempo_ms": dur_ms,
-        "itens": [x[1] for x in candidatos[: max(1, int(limite))]],
+        "itens": itens,
     }
 
 

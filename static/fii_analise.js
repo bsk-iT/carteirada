@@ -45,11 +45,13 @@
     const g = d.diaria, C = Grafico.CORES, ind = d.indice_rotulo;
     const eixoX = (x) => `${x.slice(5, 7)}/${x.slice(0, 4)}`, eixoPct = (v) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
     const fundo = { id: "fundo", nome: d.ticker, cor: C[0] }, indice = { id: "indice", nome: ind, cor: C[2] };
+    // C[1] é a linha real do fundo na Acumulação: os índices a mais começam depois da cor do índice de referência
+    const extras = (d.extras || []).map((x, i) => ({ id: x.id, nome: x.nome, cor: C[3 + i % (C.length - 3)], tracejada: true, v: x.v }));
     const desenhar = (id, o) => Grafico.montar(corpo.querySelector(`[data-fa-graf="${id}"]`), { x: g.t, titulo: dataBR, eixoX, ocultas: (est.ocultas[id] ??= new Set()), ...o });
     desenhar("acum", { altura: 320, fmt: (v) => numero(v, 1), fmtEixo: (v) => numero(v, 0), aria: `Acumulação de ${d.ticker} com base 100`,
-      series: [{ ...fundo, nome: `${d.ticker} nominal`, v: g.nominal }, { id: "real", nome: `${d.ticker} real (acima do IPCA)`, cor: C[1], v: g.real }, { ...indice, tracejada: true, v: g.indice }] });
+      series: [{ ...fundo, nome: `${d.ticker} nominal`, v: g.nominal }, { id: "real", nome: `${d.ticker} real (acima do IPCA)`, cor: C[1], v: g.real }, { ...indice, tracejada: true, v: g.indice }, ...extras] });
     desenhar("queda", { fmt: pct, fmtEixo: eixoPct, aria: `Quedas de ${d.ticker} e ${ind} em relação ao pico anterior`,
-      series: [{ ...fundo, v: quedas(g.nominal) }, { ...indice, v: quedas(g.indice) }] });
+      series: [{ ...fundo, v: quedas(g.nominal) }, { ...indice, v: quedas(g.indice) }, ...extras.map((x) => ({ ...x, v: quedas(x.v) }))] });
     const hs = horizontes(g.t), box = corpo.querySelector('[data-fa-graf="jan"]'), placar = corpo.querySelector("[data-fa-placar]");
     if (!hs.length) { box.innerHTML = '<p class="fii-a-vazio">Escolha pelo menos um ano de histórico para ver janelas móveis.</p>'; placar.textContent = ""; return; }
     if (!hs.includes(est.anos)) est.anos = hs[0];
@@ -57,8 +59,9 @@
     let total = 0, vit = 0;
     a.forEach((v, i) => { if (v != null && b[i] != null) { total++; if (v > b[i]) vit++; } });
     placar.innerHTML = total ? `Em janelas de ${est.anos} ${est.anos === 1 ? "ano" : "anos"}, ${e(d.ticker)} superou ${e(ind)} em <strong>${inteiro(vit)} de ${inteiro(total)}</strong> (${numero((vit / total) * 100, 0)}%). As janelas se sobrepõem: isto descreve o passado, não a chance futura.` : `Sem ${e(ind)} para comparar nestas janelas.`;
-    desenhar("jan", { fmt: pct, fmtEixo: eixoPct, aria: `Retorno em janelas móveis de ${est.anos} anos`, x: g.t.slice(a.findIndex((v) => v != null)),
-      series: [{ ...fundo, v: a.slice(a.findIndex((v) => v != null)) }, { ...indice, v: b.slice(a.findIndex((v) => v != null)) }] });
+    const k0 = a.findIndex((v) => v != null);
+    desenhar("jan", { fmt: pct, fmtEixo: eixoPct, aria: `Retorno em janelas móveis de ${est.anos} anos`, x: g.t.slice(k0),
+      series: [{ ...fundo, v: a.slice(k0) }, { ...indice, v: b.slice(k0) }, ...extras.map((x) => ({ ...x, v: janelas(g.t, x.v, est.anos).slice(k0) }))] });
   }
 
   // intensidade da cor pelo tamanho do número; o texto continua na cor normal para manter o contraste
@@ -229,6 +232,7 @@
           </select></label>
         <label>De <input type="date" name="desde" aria-label="Data inicial"></label>
         <label>Até <input type="date" name="ate" aria-label="Data final"></label>
+        <details class="rt-menu fii-a-extras"><summary>Outros índices</summary><div class="rt-lista"></div></details>
         <button type="submit" class="fii-a-btn">Atualizar análise</button>
         <div class="fii-a-info">
           <button type="button" aria-expanded="false" aria-controls="fii-a-info-txt" aria-label="O que o índice de referência muda">i</button>
@@ -240,6 +244,7 @@
               <li>Risco e correlação: correlação e beta.</li>
               <li>Mapa mensal: o número de baixo, a diferença e o percentual.</li></ul>
             <p>Os números do próprio fundo não mudam. CDI, IPCA, IFIX e Ibovespa ficam sempre no comparativo; outro índice entra como linha extra.</p>
+            <p>Em Outros índices, marque quantos quiser: eles entram como linhas a mais nos gráficos, no comparativo e na correlação, sem mudar a régua.</p>
             <p>De e Até mudam o período de tudo.</p>
           </div>
         </div>
@@ -262,6 +267,7 @@
       const q = new URLSearchParams({
         ticker: tk, indice: String(dados.get("indice") || "CDI"),
         desde: String(dados.get("desde") || ""), ate: String(dados.get("ate") || ""),
+        extras: dados.getAll("extra").join(","),
       });
       status.textContent = `Carregando análise de ${tk}…`;
       el.setAttribute("aria-busy", "true");
@@ -285,11 +291,23 @@
       }
     }
     form.addEventListener("submit", (ev) => { ev.preventDefault(); carregar(); });
-    form.querySelector('[name="indice"]').addEventListener("change", carregar);
+    const menu = form.querySelector(".fii-a-extras");
+    // o índice de referência já está nos gráficos: some da lista de extras
+    const semRepetir = () => menu.querySelectorAll("input").forEach((i) => {
+      const igual = i.value === form.elements.indice.value;
+      i.closest("label").hidden = igual;
+      if (igual) i.checked = false;
+    });
+    form.querySelector('[name="indice"]').addEventListener("change", () => { semRepetir(); carregar(); });
+    menu.addEventListener("change", carregar);
+    menu.onkeydown = (ev) => { if (ev.key === "Escape" && menu.open) { ev.stopPropagation(); menu.open = false; menu.querySelector("summary").focus(); } };
+    menu.onfocusout = (ev) => { if (ev.relatedTarget && !menu.contains(ev.relatedTarget)) menu.open = false; };
     carregar();
     window.Rentabilidade.listar().then((itens) => {
       const sel = form.querySelector('[name="indice"]');
       if (itens.length) sel.innerHTML = itens.map((b) => `<option value="${e(b.id)}" title="${e(b.nome)}"${b.id === sel.value ? " selected" : ""}>${e(b.rotulo)}</option>`).join("");
+      menu.querySelector(".rt-lista").innerHTML = itens.map((b) => `<label title="${e(b.fonte)}"><input type="checkbox" name="extra" value="${e(b.id)}"><span>${e(b.rotulo)}<small>${e(b.nome)}</small></span></label>`).join("");
+      semRepetir();
     });
   }
 

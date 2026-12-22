@@ -411,6 +411,7 @@ def historico_ativo(ticker: str) -> dict:
         # da memória local: ISO da 1ª base segura do retorno total, ou None sem cobertura de valores;
         # vindo do Yahoo/cache a chave não existe e o total não se aplica
         precos_px["total_desde"] = px.get("total_desde")
+        precos_px["provento_pendente"] = px.get("provento_pendente")
     return {
         "ok": True,
         "ticker": tk,

@@ -1757,6 +1757,13 @@ def radar_dividendos(
                 it["motivo_status"] = f"DY de {float(dy_v):.1f}% em 12 meses passa do teto de {teto:.0f}% para a classe: provento extraordinário ou erro de fonte"
                 validos -= 1
 
+    # segmento de fundo: o oficial da CVM, no lugar do rótulo escrito à mão no universo
+    from fii_cvm import classificacoes
+    oficiais = classificacoes(it["ticker"] for it in base if (it.get("classe") or "").lower() in ("fii", "fiagro"))
+    for it in base:
+        if (oficiais.get(it["ticker"]) or {}).get("rotulo"):
+            it["setor_nome"] = oficiais[it["ticker"]]["rotulo"]
+
     # Aplica filtros combinaveis
     def _ok(it: dict) -> bool:
         if classe_filtro and (it.get("classe") or "").lower() != classe_filtro:

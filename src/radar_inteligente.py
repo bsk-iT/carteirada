@@ -920,6 +920,8 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
     if cota:
         fundo = lentes["metodologias"]["fundo"]
         f_atual = {"dy_pct": fundo.get("dy_12m_pct"), "pvp": fundo.get("p_vp")}
+        if a_dict["classe"] == "fii":
+            a_dict["setor"] = (fundo.get("classificacao") or {}).get("rotulo") or "FII"
         if not c_dict.get("preco") and fundo.get("preco"):
             c_dict.update(preco=fundo["preco"], preco_fonte="Memória da B3")
     concorrentes = comparar_concorrentes(tk, db_path=db_path) if ativo and not cota else {"ok": False}

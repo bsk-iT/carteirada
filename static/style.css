@@ -2954,6 +2954,7 @@ table.ir-bens { table-layout: fixed; width: 100%; min-width: 960px; }
 #at-corpo .fii-cadastro { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .fii-cad-tit { margin: 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; }
 .at-preco-ctl { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 1100px) { #at-corpo .cr-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .fii-cadastro dt { color: var(--text-2); font-size: 13px; }
 .fii-cadastro dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 500; }
 #fii-mais, html.privado #fii-posicao .num { display: none; }

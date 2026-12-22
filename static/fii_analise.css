@@ -87,6 +87,11 @@
 .fii-a-termo b { font-weight: 500; }
 .fii-a-tons { display: flex; gap: 3px; }
 .fii-a-tons i { width: 30px; height: 14px; }
+.fii-a-extras { align-self: end; }
+.fii-a-controles .fii-a-extras summary { margin: 0; }
+.fii-a-controles .fii-a-extras .rt-lista label { display: flex; flex-direction: row; align-items: center; font-weight: 400; }
+.fii-a-controles .fii-a-extras .rt-lista label[hidden] { display: none; }
+.fii-a-controles .fii-a-extras .rt-lista input { flex: 0 0 auto; width: auto; min-height: 0; }
 .fii-a-info { position: relative; align-self: end; margin: 0 0 10px -4px; }
 .fii-a-info > button {
   position: relative; width: 20px; height: 20px; min-height: 0; display: grid; place-items: center; padding: 0; font: 700 11px/1 var(--font-board); color: var(--text-2);

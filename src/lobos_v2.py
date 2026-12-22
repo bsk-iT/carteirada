@@ -706,6 +706,7 @@ def avaliar_fundo(ticker: str, b3: dict | None, fundo: dict | None) -> dict:
         "anos_pagando_seguidos": (b3 or {}).get("sequencia"),
         "cotistas": int(fundo["cotistas"]) if fundo.get("cotistas") else None,
         "segmento_declarado": fundo.get("segmento"),
+        "classificacao": fundo.get("classificacao"),
         "nome_cvm": fundo.get("nome"),
         "informe": {k: fundo.get(k) for k in ("data", "cnpj", "isin", "administrador", "administrador_cnpj", "administrador_site",
                                                    "administrador_email", "inicio", "publico_alvo", "prazo", "exercicio",

@@ -30,6 +30,7 @@ TIPOS_RENDA = ("dividendo", "jcp", "rendimento")
 
 LIMITE_SALTO = 0.45          # variação diária acima disso, sem evento, vira aviso
 TOLERANCIA_MARCA_DIAS = 20   # marca até esse tanto depois de um ex com valor conta como sendo dele, não como provento sem valor
+PRAZO_PUBLICACAO_DIAS = 25   # marca ex mais nova que isso e sem valor: as fontes ainda não publicaram o provento
 PROPORCOES_LIMPAS = [2, 3, 4, 5, 8, 10, 20, 25, 50, 100, 200, 500, 1000]
 TOLERANCIA_INFERIDO = 0.03
 MERCADO_CALMO = 0.05  # só deduz desdobramento em dia em que a ação mediana andou menos que isso
@@ -502,6 +503,16 @@ def _grupos_marca_ex(conn: sqlite3.Connection, linha: list[dict]) -> list[tuple[
     return grupos
 
 
+def _ex_sem_valor_recente(datas: list[int], grupos: list[tuple[int, int]], valorizados: list[int]) -> int | None:
+    """Ex dos últimos dias que as fontes de proventos ainda não publicaram: atraso normal, não buraco no histórico."""
+    if not datas or not grupos or not valorizados:
+        return None
+    ini, fim = grupos[-1]
+    recente = (_dt(datas[-1]) - _dt(ini)).days <= PRAZO_PUBLICACAO_DIAS
+    coberto = any(v <= fim and (_dt(ini) - _dt(v)).days <= TOLERANCIA_MARCA_DIAS for v in valorizados)
+    return ini if recente and not coberto and max(valorizados) < ini else None
+
+
 def _base_total(datas: list[int], grupos: list[tuple[int, int]], valorizados: list[int]) -> int | None:
     """Primeiro pregão de onde o retorno com reinvestimento (`a`) compara com o preço (`c`) até o fim da série.
 
@@ -541,7 +552,8 @@ def precos_para_pagina(ticker: str) -> dict | None:
 
     `total_desde` (ISO) marca onde o retorno total começa a ser comparável ao preço: a série de preço vai
     inteira de `t[0]`, mas o `a` só vale daquela data. Chave presente com None quando a cobertura de valores
-    não basta; ausente quando o ativo não tem provento com valor nem marca na série (total = preço)."""
+    não basta; ausente quando o ativo não tem provento com valor nem marca na série (total = preço).
+    `provento_pendente` (ISO) é o último ex, ainda sem valor publicado: fica fora do `a` até as fontes trazerem."""
     try:
         s = serie(ticker)
     except sqlite3.Error:
@@ -594,6 +606,10 @@ def precos_para_pagina(ticker: str) -> dict | None:
     vals = [e["data_ex"] for e in s["eventos"]
             if not e.get("futuro") and e["tipo"] in TIPOS_DINHEIRO and e["valor"] and aplicado(e)]
     if any(datas_s[0] <= v <= datas_s[-1] for v in vals) or any(datas_s[0] <= ini <= datas_s[-1] for ini, _ in grupos):
+        pendente = _ex_sem_valor_recente(datas_s, grupos, vals)
+        if pendente:
+            grupos = grupos[:-1]
+            out["provento_pendente"] = _d(pendente)
         base = _base_total(datas_s, grupos, vals)
         out["total_desde"] = _d(base) if base else None
     return out

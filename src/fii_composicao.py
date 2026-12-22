@@ -227,10 +227,10 @@ def _resolver_cnpj(ticker: str):
     isin = fii_cvm.isin_do_ticker(tk)
     if not isin:
         return tk, None, None, [], f"{tk} não tem ISIN na memória da B3; sem ISIN não dá para ligar o papel ao informe da CVM."
-    regs = list((fii_cvm.indice(baixar=False).get(isin) or []))
+    regs = list(fii_cvm.registros(tk, isin, baixar=False))
     if not regs:
         try:
-            regs = list((fii_cvm.indice(baixar=True).get(isin) or []))
+            regs = list(fii_cvm.registros(tk, isin, baixar=True))
         except Exception:
             regs = []
     cnpj = _digitos(regs[-1].get("cnpj")) if regs else ""

@@ -56,13 +56,44 @@
   }
   const variacao = (v, i) => { let k = v.length - 1; while (k > i && v[k] == null) k--; return i < 0 || v[i] == null || k <= i ? null : (v[k] / v[i] - 1) * 100; };
 
-  /* o: {ticker, t, a, desde, meses, padrao}. t/a = datas e retorno total; desde = primeira data com proventos conhecidos */
+  // Só períodos de um ano ou mais: anualizar poucos meses exagera qualquer resultado.
+  const ANUAIS = [["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
+  /* Retorno, volatilidade e Sharpe de cada período. Mesmas contas de quant.indices_risco_retorno:
+     volatilidade = desvio-padrão amostral dos retornos diários × √252; Sharpe = (retorno ao ano − CDI ao ano) ÷ volatilidade. */
+  function risco(t, a, cdi) {
+    return ANUAIS.map(([k, h]) => {
+      const i = inicio(t, h), n = a.length - 1 - i, dias = i < 0 ? 0 : (Date.parse(t.at(-1)) - Date.parse(t[i])) / 864e5;
+      if (i < 0 || dias < 360) return { k };
+      const r = [];
+      for (let j = i + 1; j < a.length; j++) r.push(a[j] / a[j - 1] - 1);
+      const media = r.reduce((s, x) => s + x, 0) / n, total = a.at(-1) / a[i];
+      const vol = Math.sqrt(r.reduce((s, x) => s + (x - media) ** 2, 0) / (n - 1)) * Math.sqrt(252);
+      let f = cdi.length - 1;
+      while (f > i && cdi[f] == null) f--;
+      const livre = cdi[i] == null || f <= i ? null : (cdi[f] / cdi[i]) ** (365.25 / ((Date.parse(t[f]) - Date.parse(t[i])) / 864e5)) - 1;
+      return { k, ano: (total ** (365.25 / dias) - 1) * 100, vol: vol * 100, sharpe: livre == null || !vol ? null : (total ** (252 / n) - 1 - livre) / vol };
+    });
+  }
+  const tabelaRisco = (tk, linhas) => {
+    const dec = (v) => (v == null ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    const linha = (nome, f) => `<tr><th scope="row">${nome}</th>${linhas.map((x) => `<td class="num">${f(x)}</td>`).join("")}</tr>`;
+    return `<h4>Risco e retorno por período</h4><div class="rt-tab" tabindex="0" role="region" aria-label="Risco e retorno de ${e(tk)} por período"><table>
+      <thead><tr><th scope="col">${e(tk)}</th>${linhas.map((x) => `<th scope="col" class="num">${x.k}</th>`).join("")}</tr></thead>
+      <tbody>${linha("Retorno ao ano", (x) => pct(x.ano))}${linha("Volatilidade ao ano", (x) => (x.vol == null ? "—" : dec(x.vol) + "%"))}${linha("Sharpe", (x) => dec(x.sharpe))}</tbody></table></div>
+      <p class="muted at-fonte">Volatilidade mede o quanto o retorno diário oscila. Sharpe é o ganho acima do CDI para cada ponto de volatilidade: abaixo de zero, o fundo rendeu menos que o CDI.</p>`;
+  };
+
+  /* o: {ticker, t, a, desde, meses, padrao, risco}. t/a = datas e retorno total; desde = primeira data com proventos conhecidos */
   async function montar(el, o) {
     const corte = Math.max(0, o.t.findIndex((d) => d >= o.desde));
     const t = o.t.slice(corte), a = o.a.slice(corte);
     let sel = escolhidos(o.padrao);
     el.innerHTML = `<div class="rt-topo"><details class="rt-menu"><summary>Comparar com índices</summary><div class="rt-lista"></div></details><span class="muted" role="status"></span></div>
-      <div class="rt-graf"></div><div class="rt-tab" tabindex="0"></div><div class="rt-notas"></div>`;
+      <div class="rt-graf"></div><div class="rt-tab" tabindex="0"></div><div class="rt-notas"></div>${o.risco ? '<div class="rt-risco"></div>' : ""}`;
+    if (o.risco) serie("CDI").then((b) => {
+      const box = el.querySelector(".rt-risco");
+      if (box) box.innerHTML = tabelaRisco(o.ticker, risco(t, a, b.ok ? alinhar(t, b) : t.map(() => null)));
+    });
     const menu = el.querySelector(".rt-menu"), status = el.querySelector("[role=status]");
     const lista = await listar();
     if (!el.isConnected) return;
@@ -113,5 +144,5 @@
     pintar();
   }
   document.addEventListener("pointerdown", (ev) => document.querySelectorAll(".rt-menu[open]").forEach((m) => { if (!m.contains(ev.target)) m.open = false; }));
-  window.Rentabilidade = { montar, listar, serie, alinhar, inicio };
+  window.Rentabilidade = { montar, listar, serie, alinhar, inicio, risco };
 })();

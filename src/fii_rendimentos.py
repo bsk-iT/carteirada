@@ -64,8 +64,8 @@ def _baixar_ano(ano: int, baixar: bool, hoje: date) -> str | None:
     return zp if fii_cvm._baixar(fii_cvm.URL_FII.format(ano=ano), zp, idade) else None
 
 
-def _ler_ano(zp: str, ano: int, isin: str) -> list[dict]:
-    chave = (zp, os.path.getmtime(zp), os.path.getsize(zp), isin)
+def _ler_ano(zp: str, ano: int, isin: str, dono: str | None = None) -> list[dict]:
+    chave = (zp, os.path.getmtime(zp), os.path.getsize(zp), isin, dono)
     if chave in _MES_CACHE:
         return _MES_CACHE[chave]
     out: list[dict] = []
@@ -85,6 +85,8 @@ def _ler_ano(zp: str, ano: int, isin: str) -> list[dict]:
         return (r.get("CNPJ_Fundo_Classe") or r.get("CNPJ_Fundo") or "")
 
     cnpjs = {_cnpj(g) for g in geral if (g.get("Codigo_ISIN") or "").strip().upper() == isin}
+    if len(cnpjs) > 1:  # outro fundo declarou o mesmo ISIN: vale só o dono do ticker
+        cnpjs = {c for c in cnpjs if fii_cvm._digitos(c) == dono}
     melhor: dict = {}
     for c in comp:
         k = (_cnpj(c), c.get("Data_Referencia") or "")
@@ -104,7 +106,7 @@ def _ler_ano(zp: str, ano: int, isin: str) -> list[dict]:
     return out
 
 
-def _cvm_mensal(isin: str | None, baixar: bool = True, hoje: date | None = None) -> tuple[list[dict], list[str]]:
+def _cvm_mensal(isin: str | None, baixar: bool = True, hoje: date | None = None, dono: str | None = None) -> tuple[list[dict], list[str]]:
     """Informe mensal FII da CVM de 2017 até hoje para o ISIN (cache em data/cvm_cache)."""
     if not isin:
         return [], ["Sem ISIN na memória da B3: o informe mensal da CVM não pôde ser ligado ao ticker."]
@@ -113,7 +115,7 @@ def _cvm_mensal(isin: str | None, baixar: bool = True, hoje: date | None = None)
     for ano in range(ANO_INICIAL_CVM, hoje.year + 1):
         zp = _baixar_ano(ano, baixar, hoje)
         if zp:
-            meses.extend(_ler_ano(zp, ano, isin))
+            meses.extend(_ler_ano(zp, ano, isin, dono))
     meses.sort(key=lambda r: r["data"])
     # mesmo mês em anos repetidos (zip reapresentado): fica a última leitura já deduplicada por Versao
     vistos: dict[str, dict] = {}
@@ -392,7 +394,17 @@ def rendimentos(ticker: str, baixar: bool = True, hoje: date | None = None) -> d
         if loc.get("erro"):
             return {"ok": False, "erro": loc["erro"]}
         hoje = hoje or date.today()
-        mensal, avisos_cvm = _cvm_mensal(loc.get("isin"), baixar=baixar, hoje=hoje)
+        isin = loc.get("isin")
+        regs = fii_cvm.registros(tk, isin, baixar=False)
+        disputado = not regs and bool(fii_cvm.indice(baixar=False).get(isin))
+        if disputado and fii_cvm.cnpj_b3(tk, baixar):
+            regs = fii_cvm.registros(tk, isin, baixar=False)
+        if disputado and not regs:
+            mensal, avisos_cvm = [], ["Mais de um fundo declarou este código à CVM e a B3 não confirmou o CNPJ do papel: "
+                                      "o informe mensal fica de fora."]
+        else:
+            mensal, avisos_cvm = _cvm_mensal(isin, baixar=baixar, hoje=hoje,
+                                             dono=fii_cvm._digitos(regs[-1].get("cnpj")) if regs else None)
         dados = _consolidar(tk, hoje, loc.get("isin"), loc.get("classe") or {}, mensal,
                            loc.get("eventos") or [], loc.get("cobertura") or {},
                            loc.get("ultimo_preco_ajustado"), loc.get("fechamento_fim_ano") or {},

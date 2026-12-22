@@ -103,7 +103,7 @@
       </tr>${sub}`;
     }).join("");
     return `<div class="fii-a-tabela-wrap"><table class="fii-a-tabela">
-      <caption>Comparativo na janela comum de cada série (retorno total de ${e(d.ticker)}, com reinvestimento)</caption>
+      <caption>Comparativo na janela comum de cada série (retorno total de ${e(d.ticker)}${d.fundo ? "" : ", com reinvestimento"})</caption>
       <thead><tr><th scope="col">Série</th><th scope="col">Janela</th><th scope="col">Retorno</th><th scope="col">Retorno real</th><th scope="col">CAGR</th><th scope="col">Volatilidade</th><th scope="col">Melhor ano</th><th scope="col">Pior ano</th><th scope="col">Sharpe</th><th scope="col">Sortino</th><th scope="col">Ulcer</th><th scope="col">Drawdown máximo</th><th scope="col">Recuperação</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
   }
@@ -171,17 +171,17 @@
     ];
     corpo.innerHTML = `
     <section class="fii-a-bloco fii-a-fundo" aria-labelledby="fii-a-titulo">
-      <h3 id="fii-a-titulo">${e(d.ticker)} — retorno total reinvestido</h3>
+      <h3 id="fii-a-titulo">${e(d.ticker)} — ${d.fundo ? "retorno da cota" : "retorno total reinvestido"}</h3>
       <p class="fii-a-periodo">${dataBR(p.inicio)} → ${dataBR(p.fim)} · comparável desde ${dataBR(p.total_desde)} · ${inteiro(p.pregoes_total)} pregões · fonte: ${e(d.fonte)}</p>
       <dl class="fii-a-kpis">
         ${kpi("Retorno acumulado", pct(t.retorno_acumulado_pct), "", t.retorno_acumulado_pct)}
         ${kpi("CAGR ao ano", pct(t.cagr_pct), "", t.cagr_pct)}
-        ${kpi("R$ 1.000 aplicados no início viram", brl0(d.valor_1000), "nominais, com reinvestimento")}
+        ${kpi("R$ 1.000 aplicados no início viram", brl0(d.valor_1000), d.fundo ? "nominais, antes do imposto" : "nominais, com reinvestimento")}
         ${kpi("Retorno real (acima do IPCA)", real ? pct(real.retorno_real_pct) : TRAV, real ? `IPCA acumulado ${pct(real.ipca_acumulado_pct)} até ${dataBR(real.fim)}` : "sem IPCA na janela", real?.retorno_real_pct)}
-        ${kpi("Só preço, sem proventos", pct(pre.retorno_comparavel_pct), `${dataBR(p.inicio)} → ${dataBR(p.fim)}`, pre.retorno_comparavel_pct)}
+        ${d.fundo ? "" : kpi("Só preço, sem proventos", pct(pre.retorno_comparavel_pct), `${dataBR(p.inicio)} → ${dataBR(p.fim)}`, pre.retorno_comparavel_pct)}
       </dl>
     </section>
-    ${bloco("acum", "Acumulação", `Quanto viram 100 reais aplicados em ${dataBR(p.inicio)}, com proventos reinvestidos.`)}
+    ${bloco("acum", "Acumulação", `Quanto viram 100 reais aplicados em ${dataBR(p.inicio)}${d.fundo ? "" : ", com proventos reinvestidos"}.`)}
     ${bloco("queda", "Quedas em relação ao pico", "Quanto o investimento estava abaixo do ponto mais alto até ali. Zero é recorde.")}
     ${bloco("jan", "Janelas móveis", '<span data-fa-placar></span>', seletor("anos", "Tamanho da janela", horizontes(d.diaria.t).map((a) => [a, `${a} ${a === 1 ? "ano" : "anos"}`]), est.anos))}
     <section class="fii-a-bloco" aria-labelledby="fii-a-cmp-titulo">
@@ -218,9 +218,10 @@
     };
   }
 
-  function montar(el, ticker) {
+  // nome: como chamar o ativo na tela quando o código não diz nada (fundo identificado por CNPJ)
+  function montar(el, ticker, nome) {
     if (!el) return;
-    const tk = String(ticker || "").trim().toUpperCase();
+    const codigo = String(ticker || "").trim().toUpperCase(), tk = nome || codigo;
     let pedido = 0;
     const est = { anos: 1, mapa: "ret", ocultas: {} };
     el.innerHTML = `
@@ -265,7 +266,7 @@
       const meu = ++pedido;
       const dados = new FormData(form);
       const q = new URLSearchParams({
-        ticker: tk, indice: String(dados.get("indice") || "CDI"),
+        ticker: codigo, indice: String(dados.get("indice") || "CDI"),
         desde: String(dados.get("desde") || ""), ate: String(dados.get("ate") || ""),
         extras: dados.getAll("extra").join(","),
       });
@@ -273,11 +274,12 @@
       el.setAttribute("aria-busy", "true");
       try {
         const resp = await fetch(`/api/fii/analise?${q}`, { cache: "no-store" });
-        const d = await resp.json();
+        let d = await resp.json();
         if (meu !== pedido || !el.isConnected) return;
         el.removeAttribute("aria-busy");
         if (!resp.ok || !d || !d.ok) throw new Error((d && d.erro) || `HTTP ${resp.status}`);
         status.textContent = "";
+        if (nome) d = { ...JSON.parse(JSON.stringify(d).replaceAll(codigo, JSON.stringify(nome).slice(1, -1))), fundo: true };
         renderizar(corpo, d, est);
         corpo.querySelectorAll(".fii-a-tabela-wrap").forEach(box => box.tabIndex = 0);
       } catch (err) {

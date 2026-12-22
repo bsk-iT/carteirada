@@ -80,6 +80,18 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 .fii-pares tbody .link-btn { font-weight: 600; min-height: 28px; }
 .fii-pares :is(.fii-pares-eu, .fii-pares-med) :is(th, td) { background: var(--surface-2); font-weight: 600; }
 
+.fd-filtros { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; align-items: center; }
+.fd-filtros .fc-sel { max-width: 240px; }
+.fd-todos { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; cursor: pointer; }
+#fd-tabela tbody .link-btn { display: block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.fd-voltar { min-height: 40px; }
+.fd-nome { margin: 0 0 6px; font-size: 20px; line-height: 1.25; text-wrap: balance; }
+.fd-nome ~ p { margin-bottom: 0; }
+.fd-abas { margin: 12px 0; }
+dl.fd-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+#fd-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+#fd-corpo .fii-cadastro { margin-top: 12px; }
+
 .bl-tab th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .bl-tab .ind-linha.on th { background: var(--surface-2); }
 .bl-tab .bl-grupo th { padding-top: 16px; font-weight: 650; color: var(--text); }
@@ -116,6 +128,10 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
   /* o mapa tem vão entre as células: a coluna fixa avança sobre ele para nada aparecer por trás */
   .fii-a-tabela.fii-a-mapa th:first-child { min-width: 0; left: -3px; }
   .fii-pares tbody th small { max-width: 116px; }
+  #tab-fundos .fii-pares tbody .link-btn {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-width: 120px; overflow: hidden; white-space: normal; text-align: left; font-size: 12px; line-height: 1.25; min-height: 0; padding: 0; margin: 6px 0 4px;
+  }
+  .fd-filtros .fc-sel { flex: 1 1 140px; max-width: none; }
 }
 @media (max-width: 760px) {
   .gr-tela { margin-right: 0; }

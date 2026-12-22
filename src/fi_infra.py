@@ -175,6 +175,18 @@ def _grafo(zf: zipfile.ZipFile, raizes: set[str]) -> set[str]:
     return {fii_cvm._digitos(c) for c in todos}
 
 
+def linha_cda(x: dict, sigiloso: bool) -> dict:
+    """Uma linha da carteira na CVM no formato curto que `etf_cvm._posicoes` lê."""
+    t = x.get("TP_APLIC") or ""
+    # na debênture a CVM dá o código (AESLA9), não o emissor
+    emissor = x.get("CD_ATIVO") if t.upper().startswith("DEBÊNTURES") else x.get("EMISSOR") or x.get("NM_FUNDO_CLASSE_SUBCLASSE_COTA") or x.get("NM_FUNDO_COTA")
+    return {k: v for k, v in {
+        "t": t, "c": x.get("CD_ATIVO"), "d": x.get("DS_ATIVO"), "e": emissor, "s": x.get("CD_SELIC"), "m": x.get("DT_VENC") or x.get("DT_FIM_VIGENCIA"),
+        "q": fii_cvm._n(x.get("QT_POS_FINAL")), "v": fii_cvm._n(x.get("VL_MERC_POS_FINAL")),
+        "j": fii_cvm._digitos(x.get("CNPJ_FUNDO_CLASSE_COTA") or x.get("CNPJ_FUNDO_COTA") or x.get("CPF_CNPJ_EMISSOR") or x.get("CNPJ_EMISSOR")),
+        "x": (x.get("DT_CONFID_APLIC") or "sim") if sigiloso else None}.items() if v}
+
+
 def ler_cda(zf: zipfile.ZipFile, raizes: set[str]) -> dict[str, dict]:
     alvo = _grafo(zf, raizes)
     out: dict[str, dict] = {}
@@ -194,14 +206,7 @@ def ler_cda(zf: zipfile.ZipFile, raizes: set[str]) -> dict[str, dict]:
             if "_PL_" in nome:
                 f["pl"] = fii_cvm._n(x.get("VL_PATRIM_LIQ"))
                 continue
-            t = x.get("TP_APLIC") or ""
-            # na debênture a CVM dá o código (AESLA9), não o emissor
-            emissor = x.get("CD_ATIVO") if t.upper().startswith("DEBÊNTURES") else x.get("EMISSOR") or x.get("NM_FUNDO_CLASSE_SUBCLASSE_COTA") or x.get("NM_FUNDO_COTA")
-            f["linhas"].append({k: v for k, v in {
-                "t": t, "c": x.get("CD_ATIVO"), "d": x.get("DS_ATIVO"), "e": emissor, "s": x.get("CD_SELIC"), "m": x.get("DT_VENC") or x.get("DT_FIM_VIGENCIA"),
-                "q": fii_cvm._n(x.get("QT_POS_FINAL")), "v": fii_cvm._n(x.get("VL_MERC_POS_FINAL")),
-                "j": fii_cvm._digitos(x.get("CNPJ_FUNDO_CLASSE_COTA") or x.get("CNPJ_FUNDO_COTA") or x.get("CPF_CNPJ_EMISSOR") or x.get("CNPJ_EMISSOR")),
-                "x": (x.get("DT_CONFID_APLIC") or "sim") if sigiloso else None}.items() if v})
+            f["linhas"].append(linha_cda(x, sigiloso))
     return out
 
 
@@ -288,6 +293,11 @@ def carteira(ticker: str, mes: str = "") -> dict:
             hist[m] = {"pl": todos[c]["pl"], "linhas": linhas}
     if not hist:
         return {"ok": False, "erro": f"A CVM não tem carteira publicada de {ticker}, ou não respondeu agora."}
+    return responder(ticker, c, hist, caminhos, mes)
+
+
+def responder(ticker: str, c: str, hist: dict[str, dict], caminhos: dict[str, list], mes: str) -> dict:
+    """Contrato da aba Composição para carteira aberta por dentro, com emissor e índice das debêntures."""
     d = etf_cvm.montar_carteira(ticker, c, hist, mes)
     snd = debentures()
     indices: dict[str, float] = {}

@@ -17,7 +17,8 @@
   const PAG = 15;
 
   async function pedir(rota, q) {
-    try { return await (await fetch(`/api/etf/${rota}?${new URLSearchParams(q)}`)).json(); } catch (_) { return { ok: false, erro: "Servidor local não respondeu." }; }
+    const area = /^\d{14}/.test(q.ticker) ? "fundos" : "etf"; // fundo fora da bolsa é identificado pelo CNPJ
+    try { return await (await fetch(`/api/${area}/${rota}?${new URLSearchParams(q)}`)).json(); } catch (_) { return { ok: false, erro: "Servidor local não respondeu." }; }
   }
   const espera = (el, txt) => { el.innerHTML = `<p class="muted" role="status">${txt}</p>`; };
   function falha(el, d, denovo) {
@@ -137,7 +138,7 @@
         ${d.ultimo_sigilo_ate && d.mes !== d.ultimo ? `<p class="fc-nota">Em ${mesBR(d.ultimo)} o fundo pediu sigilo dos itens à CVM${d.ultimo_sigilo_ate === "sim" ? "" : ` até ${dataBR(d.ultimo_sigilo_ate)}`}. O mês mostrado é o que você escolheu ou o último com a lista aberta.</p>` : ""}
         ${d.sigilo_ate ? `<p class="fc-nota">${pct(100 - d.aberta_pct, 1)} dos valores deste mês estão em sigilo: a CVM mostra o tipo, mas não o item.</p>` : ""}
         ${d.so_um_fundo && !d.por_dentro ? "<p class=\"fc-nota\">Este ETF investe quase tudo em outro fundo. A CVM mostra só a cota desse fundo, não o que há dentro dele.</p>" : ""}
-        ${d.por_dentro ? `<p class="fc-nota">${d.por_dentro.length ? `Este fundo investe por meio de outros fundos da gestora. A lista mostra o que há dentro deles, na parte que cabe a ${e(tk)}.`
+        ${d.por_dentro ? `<p class="fc-nota">${d.por_dentro.length ? `Este fundo investe por meio de outros fundos da gestora. A lista mostra o que há dentro deles, na parte que cabe a ${/^\d{14}/.test(tk) ? "ele" : e(tk)}.`
           : "Este fundo investe por meio de outro fundo que não dá para abrir neste mês: a cota está em sigilo ou as posições publicadas não fecham com o patrimônio dele. A lista mostra só a cota."}</p>` : ""}
         ${d.agregada ? '<p class="fc-nota">A CVM publica o total de cada tipo de ativo, não os papéis um a um.</p>' : ""}
         ${Math.abs(soma - 100) >= 1 ? `<p class="fc-nota">Os itens publicados somam ${pct(soma, 1)} do patrimônio declarado. A diferença está no arquivo da CVM, então leia os pesos com cautela.</p>` : ""}

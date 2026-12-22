@@ -28,8 +28,8 @@
     return padrao;
   }
 
-  // primeiro pregão dentro do horizonte
-  function inicio(t, h) {
+  // primeiro pregão dentro do horizonte. folga: máximo de dias entre a data-alvo e o último valor (fundo que parou de informar)
+  function inicio(t, h, folga = Infinity) {
     if (!h) return 0;
     if (h < 0) return Math.max(0, t.length - 1 + h);
     const fim = t.at(-1);
@@ -43,7 +43,7 @@
     // vale o último fechamento até a data-alvo; sem ele, o histórico não cobre o horizonte
     let i = -1;
     while (i + 1 < t.length && t[i + 1] <= alvo) i++;
-    return i;
+    return i >= 0 && Date.parse(alvo) - Date.parse(t[i]) > folga * 864e5 ? -1 : i;
   }
   // nível do índice em cada data do ativo: último conhecido até o dia (feriado); fora da cobertura ou em buraco fica vazio
   function alinhar(t, b) {
@@ -60,9 +60,9 @@
   const ANUAIS = [["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
   /* Retorno, volatilidade e Sharpe de cada período. Mesmas contas de quant.indices_risco_retorno:
      volatilidade = desvio-padrão amostral dos retornos diários × √252; Sharpe = (retorno ao ano − CDI ao ano) ÷ volatilidade. */
-  function risco(t, a, cdi) {
+  function risco(t, a, cdi, folga) {
     return ANUAIS.map(([k, h]) => {
-      const i = inicio(t, h), n = a.length - 1 - i, dias = i < 0 ? 0 : (Date.parse(t.at(-1)) - Date.parse(t[i])) / 864e5;
+      const i = inicio(t, h, folga), n = a.length - 1 - i, dias = i < 0 ? 0 : (Date.parse(t.at(-1)) - Date.parse(t[i])) / 864e5;
       if (i < 0 || dias < 360) return { k };
       const r = [];
       for (let j = i + 1; j < a.length; j++) r.push(a[j] / a[j - 1] - 1);
@@ -83,7 +83,8 @@
       <p class="muted at-fonte">Volatilidade mede o quanto o retorno diário oscila. Sharpe é o ganho acima do CDI para cada ponto de volatilidade: abaixo de zero, ${e(tk)} rendeu menos que o CDI.</p>`;
   };
 
-  /* o: {ticker, t, a, desde, meses, padrao, risco}. t/a = datas e retorno total; desde = primeira data com proventos conhecidos */
+  /* o: {ticker, t, a, desde, meses, padrao, risco, nota, pctCdi, folga}. t/a = datas e retorno total; desde = primeira data com proventos
+     conhecidos; nota = explica a série no lugar da frase dos proventos; pctCdi = mostra quanto do CDI o fundo rendeu */
   async function montar(el, o) {
     const corte = Math.max(0, o.t.findIndex((d) => d >= o.desde));
     const t = o.t.slice(corte), a = o.a.slice(corte);
@@ -92,7 +93,7 @@
       <div class="rt-graf"></div><div class="rt-tab" tabindex="0"></div><div class="rt-notas"></div>${o.risco ? '<div class="rt-risco"></div>' : ""}`;
     if (o.risco) serie("CDI").then((b) => {
       const box = el.querySelector(".rt-risco");
-      if (box) box.innerHTML = tabelaRisco(o.ticker, risco(t, a, b.ok ? alinhar(t, b) : t.map(() => null)));
+      if (box) box.innerHTML = tabelaRisco(o.ticker, risco(t, a, b.ok ? alinhar(t, b) : t.map(() => null), o.folga));
     });
     const menu = el.querySelector(".rt-menu"), status = el.querySelector("[role=status]");
     const lista = await listar();
@@ -125,6 +126,10 @@
         if (base == null) { notas.push(`${l.nome} não tem dados desde ${dataBR(x[0])}: escolha um período menor para ver no gráfico.`); return []; }
         return [{ id: l.id, nome: l.nome, cor: cor(l.id), v: l.v.slice(i0).map((v) => (v == null ? null : (v / base - 1) * 100)) }];
       });
+      const cdi = o.pctCdi && linhas.find((l) => l.id === "CDI");
+      // percentual do CDI só faz sentido com os dois ganhos positivos
+      const linhaCdi = () => (!cdi ? "" : `<tr><th scope="row">% do CDI</th>${HORIZONTES.map(([, h]) => { const i = inicio(t, h, o.folga), f = variacao(a, i), c = variacao(cdi.v, i);
+        return `<td class="num">${f > 0 && c > 0 ? (f / c * 100).toLocaleString("pt-BR", { maximumFractionDigits: 0 }) + "%" : "—"}</td>`; }).join("")}</tr>`);
       const longo = x.length > 280;
       Grafico.montar(el.querySelector(".rt-graf"), {
         x, series, fmt: pct, fmtEixo: (v) => v.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%", titulo: dataBR,
@@ -132,8 +137,8 @@
         aria: `Rentabilidade de ${o.ticker} e dos índices escolhidos de ${dataBR(x[0])} a ${dataBR(x.at(-1))}`,
       });
       el.querySelector(".rt-tab").innerHTML = `<table><thead><tr><th scope="col">Rentabilidade</th>${HORIZONTES.map(([k]) => `<th scope="col" class="num">${k}</th>`).join("")}</tr></thead>
-        <tbody>${linhas.map((l) => `<tr><th scope="row">${e(l.nome)}</th>${HORIZONTES.map(([, h]) => { let v = variacao(l.v, inicio(t, h)); if (l.id === "IPCA" && v === 0) v = null; /* o mês do início ainda é o último publicado */ return `<td class="num ${cls(v)}">${pct(v)}</td>`; }).join("")}</tr>`).join("")}</tbody></table>`;
-      el.querySelector(".rt-notas").innerHTML = `<p class="muted at-fonte">Proventos reinvestidos na data ex, desde ${dataBR(t[0])}. “—” é período sem cobertura, não zero.</p>` +
+        <tbody>${linhas.map((l) => `<tr><th scope="row">${e(l.nome)}</th>${HORIZONTES.map(([, h]) => { let v = variacao(l.v, inicio(t, h, o.folga)); if (l.id === "IPCA" && v === 0) v = null; /* o mês do início ainda é o último publicado */ return `<td class="num ${cls(v)}">${pct(v)}</td>`; }).join("")}</tr>`).join("")}${linhaCdi()}</tbody></table>`;
+      el.querySelector(".rt-notas").innerHTML = `<p class="muted at-fonte">${o.nota ? e(o.nota) : `Proventos reinvestidos na data ex, desde ${dataBR(t[0])}.`} “—” é período sem cobertura, não zero.</p>` +
         [...new Set(notas)].map((x_) => `<p class="muted at-fonte">${e(x_)}</p>`).join("");
     }
     el.querySelector(".rt-lista").onchange = () => {

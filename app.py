@@ -303,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
     # já avisam o cache sozinhas quando mudam a carteira (lancamentos._invalidar). Antes, cada mensagem que chegava no
     # WhatsApp, de qualquer conversa, e cada consulta de um robô faziam a próxima leitura da tela esperar a conta inteira.
     SO_LEITURA |= {"/api/whatsapp/recebida", "/api/bot/acao", "/mcp", "/api/robo/mensagem",
-                   "/api/tecnica/regua", "/api/tecnica/estudos", "/api/desenhos", "/api/workspaces"}
+                   "/api/tecnica/regua", "/api/tecnica/estudos", "/api/desenhos", "/api/workspaces", "/api/fundos/baixar"}
 
     ROTAS_VIVAS = {
         "/api/agora": (lambda qs: analisar_agora(), 120, "agora"),
@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
-        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|etf|graficos|rentabilidade)\.(css|js)", p):
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|etf|fundos|graficos|rentabilidade)\.(css|js)", p):
             mime = "text/css" if p.endswith(".css") else "application/javascript"
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
@@ -742,7 +742,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(benchmarks.serie(chave) if chave else {"ok": True, "itens": benchmarks.catalogo()})
         if p in ("/api/fii/analise", "/api/fii/composicao", "/api/fii/rendimentos", "/api/fii/pares"):
             tk = (qs.get("ticker") or [""])[0].strip().upper()
-            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk):
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?", tk)):
                 return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
             if p == "/api/fii/analise":
                 from fii_analise import analise
@@ -765,6 +765,19 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/acao/demonstrativo":
                 return self._send_json(acao_cvm.demonstrativo(tk, (qs.get("doc") or [""])[0], (qs.get("ref") or [""])[0]))
             return self._send_json({"empresa": acao_cvm.empresa, "balancos": acao_cvm.balancos, "quem-tem": acao_cvm.quem_tem}[p.rsplit("/", 1)[1]](tk))
+        if p.startswith("/api/fundos/"):
+            import fundos
+            um = lambda k, padrao="": (qs.get(k) or [padrao])[0].strip()  # noqa: E731
+            if p == "/api/fundos/estado":
+                return self._send_json(fundos.estado())
+            if p == "/api/fundos/lista":
+                pagina = um("pagina", "1")
+                return self._send_json(fundos.lista(um("q")[:120], um("classe"), um("tipo"), um("publico"), um("todos") == "1", um("ordem", "pl"),
+                                                    um("dir", "-1") != "1", int(pagina) if re.fullmatch(r"[0-9]{1,6}", pagina) else 1))
+            if p == "/api/fundos/ficha":
+                return self._send_json(fundos.ficha(um("ticker").upper()))
+            if p == "/api/fundos/carteira":
+                return self._send_json(fundos.carteira(um("ticker").upper(), um("mes")))
         if p == "/api/bdr/ficha":
             import bdr
             return self._send_json(bdr.ficha((qs.get("ticker") or [""])[0]))
@@ -885,6 +898,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not anterior.get("tem_segredo") or any(saved.get(k)!=cfg.get(k) for k in ("host","usuario","porta","seguranca")):
                     return self._send_json({"ok":False,"erro":"Informe a senha de aplicativo para esta conta e servidor."})
 
+        if p == "/api/fundos/baixar":
+            import fundos
+            return self._send_json(fundos.iniciar())
         if p == "/api/pregao/assistir":
             return self._send_json({"ok": True, "assistindo": PREGAO.assistir(list(body.get("tickers") or []))})
         if p == "/api/pregao/remover":

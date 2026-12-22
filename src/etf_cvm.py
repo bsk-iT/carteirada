@@ -41,6 +41,8 @@ GRUPOS = (
     ("DISPONIBILIDADES", "Caixa"), ("OPERAÇÕES COMPROMISSADAS", "Caixa"), ("MERCADO FUTURO", "Futuros"),
     ("VALORES A RECEBER", "A receber"), ("COMPRAS A TERMO", "A receber"), ("VENDAS A TERMO", "A receber"),
     ("VALORES A PAGAR", "A pagar"), ("OBRIGAÇÕES", "A pagar"), ("OUTRAS OPERAÇÕES PASSIVAS", "A pagar"),
+    ("DIFERENCIAL DE SWAP A RECEBER", "A receber"), ("DIFERENCIAL DE SWAP A PAGAR", "A pagar"), ("OPÇÕES", "Opções"),
+    ("DEPÓSITOS A PRAZO", "Títulos de bancos"), ("TÍTULOS DE CRÉDITO PRIVADO", "Crédito privado"), ("TÍTULOS LIGADOS AO AGRO", "Crédito privado"),
 )
 SEM_SETOR = "Sem setor no catálogo"
 SEM_COMPARAR = ("Caixa", "A receber", "A pagar", "Futuros")
@@ -325,7 +327,7 @@ def _posicoes(f: dict) -> list[dict]:
     for x in sorted(f["linhas"], key=lambda x: "EMPRÉSTIMO" in (x.get("t") or "").upper()):
         t = (x.get("t") or "").upper()
         grupo = next((g for ini, g in GRUPOS if t.startswith(ini)), "Outros")
-        passivo = grupo == "A pagar"
+        passivo = grupo == "A pagar" or t.startswith("OPÇÕES - POSIÇÕES LANÇADAS")   # opção vendida é dívida do fundo
         if grupo == "Ações" and x.get("j") in fundos:
             grupo = "Cotas de fundos"   # cota emprestada vem declarada como ação; o CNPJ do emissor é o da cota em carteira
         codigo = x.get("c") if re.fullmatch(r"[A-Z0-9]{4}\d{1,2}", x.get("c") or "") and grupo in ("Ações", "BDRs", "Cotas de fundos") else None

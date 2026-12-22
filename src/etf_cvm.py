@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import fii_cvm
+from etf_indices import INDICES
 
 # tipo na B3 -> (classe no app, rótulo do tipo)
 TIPOS = {"ETF": ("etf", "Renda variável"), "ETF-RF": ("etf", "Renda fixa"), "ETF-FII": ("etf", "Fundos imobiliários"),
@@ -221,7 +222,7 @@ def ficha(ticker: str) -> dict:
         cad = _cadastro().get(c or "") or {}
     except (OSError, KeyError, zipfile.BadZipFile):
         cad = {}
-    return {"ok": True, "ticker": ticker, "tipo": f["rotulo"], "tipo_b3": f["tipo"], "cnpj": c, "isin": fii_cvm.isin_do_ticker(ticker),
+    return {"ok": True, "ticker": ticker, "tipo": f["rotulo"], "tipo_b3": f["tipo"], "indice": (INDICES.get(ticker[:4]) or ("",))[0], "cnpj": c, "isin": fii_cvm.isin_do_ticker(ticker),
             **{"nome": f["nome"], **{k: v for k, v in cad.items() if v not in (None, "")}}, "cadastro_cvm": bool(cad)}
 
 

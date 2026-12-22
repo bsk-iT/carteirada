@@ -114,6 +114,7 @@ O Carteirada junta num programa só o que o investidor costuma abrir em cinco ab
 | Proventos | B3 (12 meses de qualquer papel e histórico das ações); o que ela não tem vem do Fundamentus e, por último, do Yahoo | fonte de cada provento |
 | Desdobramentos, grupamentos e bonificações | Yahoo Finance, conferidos com o arquivo da B3 | data do dado |
 | Patrimônio, cota e carteira de Fiagro e FI-Infra | CVM Dados Abertos; emissor e índice das debêntures pelo Sistema Nacional de Debêntures | data do informe |
+| Cota, cotistas, custo e proventos de ETF | Informe diário, balancete e aviso aos cotistas no FNET (B3/CVM) | data do informe |
 | Balanços do Brasil | CVM Dados Abertos (anual e trimestral) | trimestre e versão entregue |
 | Ações e ETFs dos EUA | TradingView | atrasado N min / fechamento |
 | Programa, balanço e índices de BDR | B3 e TradingView (papel de origem, em dólar) | papel de origem e fonte |

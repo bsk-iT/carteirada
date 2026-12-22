@@ -11,6 +11,7 @@ CAGR) sai desses números, sem estimativa. Campo sem dado volta None.
 """
 from __future__ import annotations
 
+import bisect
 import json
 import threading
 import urllib.parse
@@ -280,14 +281,35 @@ def precos(ticker: str, forcar: bool = False) -> dict:
     if px.get("ok") and px.get("fonte") == "Yahoo Finance":
         from etf_cvm import fundo_b3
         if (fundo_b3(tk) or {}).get("tipo") == "ETF-RF":  # nos outros, salto de 10% num dia pode ser do mercado
-            return _sem_preco_parado(px)
+            return _com_cota_oficial(tk, _sem_preco_parado(px))
     return px
+
+
+def _com_cota_oficial(tk: str, px: dict) -> dict:
+    """Antes do primeiro preço confiável do Yahoo entra a cota que o administrador informa todo dia. Em ETF de renda fixa,
+    preço e cota andam juntos. Só com o histórico diário completo: a ficha do ETF dispara a leitura e ela termina em segundo plano."""
+    import etf_fnet
+    e = etf_fnet.documentos(tk, baixar=False)
+    if e and e["pendentes"]:
+        etf_fnet.completar(tk)
+    antes = [x for x in etf_fnet.cotas(e) if x[0] < px["t"][0]] if e and not e["pendentes"] else []
+    if not antes:
+        return px
+    dias, fator, a = [x[0] for x in antes] + [px["t"][0]], px["a"][0] / px["c"][0], []
+    provs = [(dias[i], p["valor"]) for p in etf_fnet.proventos(e) if (i := bisect.bisect_right(dias, p["data_com"])) < len(dias)]
+    for i in range(len(antes) - 1, -1, -1):   # provento ex no dia seguinte desconta os preços daqui para trás
+        fator *= 1 - sum(v for d, v in provs if d == dias[i + 1]) / antes[i][1]
+        a.append(round(antes[i][1] * fator, 6))
+    d = px["t"][0]
+    return {**px, "t": dias[:-1] + px["t"], "c": [round(x[1], 6) for x in antes] + px["c"], "a": a[::-1] + px["a"],
+            "proventos": provs + [p for p in px.get("proventos") or [] if p[0] > d], "fonte": "Cota oficial do fundo (FNET/B3) e preço do Yahoo",
+            "aviso": f"Até {d[8:]}/{d[5:7]}/{d[:4]} o histórico é a cota oficial que o fundo informa por dia; depois, o preço na bolsa."}
 
 
 def _sem_preco_parado(px: dict) -> dict:
     """ETF de renda fixa no Yahoo: a série às vezes repete o mesmo preço por meses e depois salta (B5P211: 71,25 até
     07/01/2026 e 101,92 no dia seguinte). Vale só o que vem depois do último trecho parado ou salto impossível.
-    shortcut: 10 fechamentos iguais ou variação acima de 10%; trocar por fonte oficial de cota quando houver."""
+    O trecho cortado volta com a cota oficial em `_com_cota_oficial`."""
     c, ini, iguais = px["c"], 0, 1
     for i in range(1, len(c)):
         iguais = iguais + 1 if c[i] == c[i - 1] else 1

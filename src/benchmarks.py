@@ -23,7 +23,8 @@ import bolsa_historica as bh
 import bolsa_indicadores as bi
 
 ANO_MIN = 2000
-ANO_B3 = {"IFIX": 2010, "IDIV": 2005}   # primeiro ano publicado; os outros começam em ANO_MIN
+ANO_B3 = {"IFIX": 2010, "IDIV": 2005, "IBSD": 2019, "IDVR": 2019, "IBBR": 2020}   # primeiro ano publicado; os outros começam em ANO_MIN
+ANO_SEGUIDOS = 2017   # a cota oficial de ETF no FNET começa em 2018: antes disso a série do índice não teria uso
 VALIDADE_H = 12
 ESPERA_FALHA_S = 600
 
@@ -50,7 +51,19 @@ CATALOGO = {
             "O índice não tem fonte aberta: usa o ETF BNDW, em reais. Começa em setembro de 2018."),
 }
 
-_TRAVAS = {k: threading.Lock() for k in (*CATALOGO, "ptax")}
+# Índices que só servem para medir o ETF que os segue (etf_indices.py): ficam fora do menu de comparação
+SEGUIDOS = {
+    **{k: (k, n, "b3", k, _B3, "") for k, n in (
+        ("SMLL", "Índice Small Cap"), ("IBXX", "IBrX 100"), ("IBXL", "IBrX 50"), ("ICO2", "Índice Carbono Eficiente"),
+        ("IGCT", "Índice de Governança Corporativa Trade"), ("IMAT", "Índice de Materiais Básicos"),
+        ("ISEE", "Índice de Sustentabilidade Empresarial"), ("IFNC", "Índice Financeiro"), ("UTIL", "Índice Utilidade Pública"),
+        ("IFIL", "IFIX-L"), ("IBSD", "Ibovespa Smart Dividendos"), ("IBBR", "Ibovespa BR+"), ("IBHB", "Ibovespa Smart High Beta"),
+        ("IBLV", "Ibovespa Smart Low Volatility"), ("IEEX", "Índice de Energia Elétrica"), ("IDVR", "Índice Diversidade"))},
+    **{k: (r, r, "anbima", k, _ANBIMA, "") for k, r in (("IMAB5P2", "IMA-B 5 P2"), ("IRFMP2", "IRF-M P2"), ("IRFMP3", "IRF-M P3"))},
+}
+_TODOS = {**CATALOGO, **SEGUIDOS}
+
+_TRAVAS = {k: threading.Lock() for k in (*_TODOS, "ptax")}
 _FALHA: dict[str, tuple[float, str]] = {}
 
 
@@ -183,11 +196,11 @@ def _atualizar_dolar(conn) -> list[tuple[int, float]]:
 
 
 def _atualizar(conn, chave: str) -> None:
-    _, _, tipo, codigo, _, _ = CATALOGO[chave]
+    _, _, tipo, codigo, _, _ = _TODOS[chave]
     serie = "bm_" + chave
     if tipo == "b3":
         ult = conn.execute("SELECT MAX(data) FROM indicador WHERE serie = ?", (serie,)).fetchone()[0]
-        _gravar(conn, chave, serie, _b3(codigo, ult // 10000 if ult else ANO_B3.get(codigo, ANO_MIN)), False)
+        _gravar(conn, chave, serie, _b3(codigo, ult // 10000 if ult else ANO_B3.get(codigo, ANO_SEGUIDOS if chave in SEGUIDOS else ANO_MIN)), False)
     elif tipo == "anbima":
         _gravar(conn, chave, serie, _anbima(codigo), True)
     else:   # em dólar: o ajuste por dividendos muda o passado, então a série inteira é trocada
@@ -208,9 +221,9 @@ def serie(chave: str, desde: str = "", ate: str = "") -> dict:
     """{ok, id, rotulo, fonte, nota, aviso, ate, t: [iso], v: [nível]}. `ate` é o último dia em que o nível vale.
     Inclui a última observação antes de `desde`, para dar base a um início sem pregão do índice."""
     chave = str(chave or "").strip().upper()
-    if chave not in CATALOGO:
+    if chave not in _TODOS:
         return {"ok": False, "erro": f"Índice desconhecido: {chave}."}
-    rotulo, nome, tipo, codigo, fonte, nota = CATALOGO[chave]
+    rotulo, nome, tipo, codigo, fonte, nota = _TODOS[chave]
     aviso = ""
     conn = bh.conectar()
     try:

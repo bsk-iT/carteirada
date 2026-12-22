@@ -347,9 +347,38 @@ def _historico_b3(nome: str, classe: str, timeout: int) -> list[dict]:
     return out
 
 
+def _eh_etf(ticker: str) -> bool:
+    import etf_cvm
+    return (etf_cvm.fundo_b3(ticker) or {}).get("classe") == "etf"
+
+
+def _avisos_etf(ticker: str, baixar: bool) -> list[dict]:
+    """Proventos de ETF pelos avisos aos cotistas vigentes no FNET, desde o começo do fundo. A lista da B3 cobre 12 meses e
+    não recebe a correção que o fundo publica no dia seguinte (GDIV11 em 17/11/2026: R$ 0,766 virou R$ 0,901)."""
+    import etf_fnet
+    e = etf_fnet.documentos(ticker, baixar=baixar)
+    num = lambda iso: int(iso[:10].replace("-", "")) if iso else None  # noqa: E731
+    return [{"tipo": p["tipo"], "tipo_original": p["tipo"].upper(), "data_com": num(p["data_com"]), "data_pagamento": num(p["pagamento"]), "valor": p["valor"]}
+            for p in (etf_fnet.proventos(e) if e else [])]
+
+
+def juntar_avisos_etf(conn: sqlite3.Connection, ticker: str) -> None:
+    """Põe na memória da bolsa os avisos do FNET que já estão no computador, sem consultar a B3."""
+    avisos = _avisos_etf(ticker, baixar=False)
+    vistos = {(e["tipo"], e["data_com"]) for e in avisos}
+    campos = ("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor")
+    conn.execute("BEGIN IMMEDIATE")   # a coleta em segundo plano não pode gravar entre esta leitura e a gravação
+    try:
+        outros = [dict(zip(campos, x)) for x in conn.execute(f"SELECT {', '.join(campos)} FROM evento WHERE ticker = ? AND fonte = 'b3'", (ticker,))]
+        gravar_eventos(conn, ticker, avisos + [e for e in outros if (e["tipo"], e["data_com"]) not in vistos], "b3")
+    finally:
+        if conn.in_transaction:
+            conn.rollback()
+
+
 def coletar_b3(conn: sqlite3.Connection, ticker: str, timeout: int = 25) -> int:
     """Proventos oficiais do papel. A B3 detalha só os últimos 12 meses: o que já estava guardado e saiu da janela continua.
-    Para ação ela também publica o histórico inteiro, relido a cada `VALIDADE_ANTIGOS_DIAS`."""
+    Para ação ela também publica o histórico inteiro, relido a cada `VALIDADE_ANTIGOS_DIAS`. Em ETF vale o aviso do fundo."""
     r = conn.execute("SELECT isin, codbdi FROM ativo_b3 WHERE ticker = ?", (ticker,)).fetchone()
     if not r or not r[0]:
         marcar_cobertura(conn, ticker, "b3", "sem_dados", 0)
@@ -361,6 +390,8 @@ def coletar_b3(conn: sqlite3.Connection, ticker: str, timeout: int = 25) -> int:
             bruto = _pedir_b3(URL_B3_EMPRESA, {"issuingCompany": ticker[:4], "language": "pt-br"}, timeout)
         novos = interpretar_proventos_b3(bruto, r[0])
         inicio = min((e["data_com"] for e in novos), default=99999999)
+        # a maioria dos ETFs não distribui: sem provento na B3, só olha o que já está guardado
+        avisos = _avisos_etf(ticker, baixar=bool(novos)) if r[1] in CODBDI_FII and _eh_etf(ticker) else []
         campos = ("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor")
         velhos = [dict(zip(campos, x)) for x in conn.execute(
             f"SELECT {', '.join(campos)} FROM evento WHERE ticker = ? AND fonte = 'b3' AND data_com < ?", (ticker, inicio))]
@@ -378,7 +409,8 @@ def coletar_b3(conn: sqlite3.Connection, ticker: str, timeout: int = 25) -> int:
                 velhos = [achou.pop(0) if (achou := guardados.get((e["tipo"], e["data_com"], round(e["valor"], 6)))) else e for e in historico]
                 velhos += [e for k, resto in guardados.items() for e in resto if e["data_pagamento"] or k[:2] not in corrigidas]
             marcar_cobertura(conn, ticker, "b3_historico", "ok" if historico else "sem_dados", len(historico))
-        n = gravar_eventos(conn, ticker, velhos + novos, "b3")
+        vistos = {(e["tipo"], e["data_com"]) for e in avisos}
+        n = gravar_eventos(conn, ticker, avisos + [e for e in velhos + novos if (e["tipo"], e["data_com"]) not in vistos], "b3")
         marcar_cobertura(conn, ticker, "b3", "ok" if n else "sem_dados", n)
         return n
     except Exception as e:

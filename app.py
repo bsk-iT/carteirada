@@ -768,11 +768,14 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/bdr/ficha":
             import bdr
             return self._send_json(bdr.ficha((qs.get("ticker") or [""])[0]))
-        if p in ("/api/etf/ficha", "/api/etf/carteira", "/api/etf/similares"):
+        if p in ("/api/etf/ficha", "/api/etf/carteira", "/api/etf/similares", "/api/etf/informes"):
             tk = (qs.get("ticker") or [""])[0].strip().upper()
             if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk):
                 return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
             import etf_cvm
+            if p == "/api/etf/informes":
+                import etf_fnet
+                return self._send_json(etf_fnet.informes(tk))
             if p == "/api/etf/carteira":
                 return self._send_json(etf_cvm.carteira(tk, (qs.get("mes") or [""])[0]))
             return self._send_json(etf_cvm.ficha(tk) if p == "/api/etf/ficha" else etf_cvm.similares(tk))

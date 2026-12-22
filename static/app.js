@@ -23,7 +23,7 @@ const AREAS = [
   { id: "inicio", nome: "Início", abas: [["overview", "Resumo"], ["agora", "Impacto agora"], ["noticias", "Notícias"]] },
   { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"]] },
   { id: "oportunidades", nome: "Oportunidades", abas: [["descobertas", "Descobertas do dia"], ["radar-div", "Radar de dividendos"]] },
-  { id: "mercado", nome: "Mercado", abas: [["mercado", "Explorar B3"], ["fundos", "Fundos"], ["pagadoras", "Pagadoras da bolsa"], ["lobos", "Lente dos lobos"], ["crises", "Crises e PDFs"]] },
+  { id: "mercado", nome: "Mercado", abas: [["mercado", "Explorar B3"], ["fundos", "Fundos"], ["debentures", "Debêntures"], ["pagadoras", "Pagadoras"], ["lobos", "Lente dos lobos"], ["crises", "Crises e PDFs"]] },
   { id: "trader", nome: "Trader", abas: [["pregao", "Pregão ao vivo"], ["terminal", "Gráfico"], ["opcoes", "Opções"], ["simulacao", "Backtest e replay"]] },
   { id: "estrategias", nome: "Estratégias", abas: [["estrategias", "Métodos"], ["regra", "Criar regra"], ["carteiras-teste", "Carteiras de teste"]] },
   { id: "orcamento", nome: "Orçamento", abas: [["orcamento", "Mês"]] },
@@ -3460,6 +3460,8 @@ setInterval(()=>{
   document.addEventListener("focusout", () => setTimeout(aplicarPendentes, 300));
   // F5 ou reabrir o navegador: volta para a tela em que estava. O endereço guarda a tela (#/alertas, #/ativo/PETR4).
   const ROLAGEM = "carteirada_rolagem";
+  const doEndereco = (s) => { try { return decodeURIComponent(s || ""); } catch (_) { return ""; } }; // "%" solto no endereço colado
+  const COM_FICHA = { fundos: () => window.Fundos, debentures: () => window.Debentures }; // telas com lista e ficha: #/fundos/<CNPJ>
   // Cada tela aberta entra no histórico do navegador, para a seta e o botão do mouse voltarem. A rolagem de cada
   // endereço fica guardada para a volta cair no mesmo lugar.
   const alturas = {};
@@ -3467,7 +3469,7 @@ setInterval(()=>{
   let naTela = location.hash;
   document.addEventListener("click", () => { alturas[naTela] = window.scrollY; }, true);
   window.addEventListener("carteirada:aba", (ev) => setTimeout(() => {
-    const tk = ev.detail === "ativo" && window.AtivoPagina?.atual ? window.AtivoPagina.atual() : ev.detail === "fundos" ? window.Fundos?.atual() : "";
+    const tk = ev.detail === "ativo" && window.AtivoPagina?.atual ? window.AtivoPagina.atual() : COM_FICHA[ev.detail]?.()?.atual() || "";
     const h = "#/" + ev.detail + (tk ? "/" + encodeURIComponent(tk) : "");
     // mesmo endereço em outra caixa (#/ativo/petr4) é a mesma tela: corrige sem criar entrada nova
     if (location.hash.toLowerCase() === h.toLowerCase()) history.replaceState(history.state, "", h);
@@ -3478,8 +3480,8 @@ setInterval(()=>{
   function voltarAoLugar() {
     const m = /^#\/([a-z0-9-]+)(?:\/(.+))?$/i.exec(location.hash);
     if (!m || !document.getElementById("tab-" + m[1])) return;
-    if (m[1] === "ativo") { if (m[2] && window.AtivoPagina) window.AtivoPagina.abrir(decodeURIComponent(m[2])); }
-    else if (m[1] === "fundos") window.Fundos?.abrir(decodeURIComponent(m[2] || ""));
+    if (m[1] === "ativo") { if (doEndereco(m[2]) && window.AtivoPagina) window.AtivoPagina.abrir(doEndereco(m[2])); }
+    else if (COM_FICHA[m[1]]) COM_FICHA[m[1]]()?.abrir(doEndereco(m[2]));
     else if (m[1] !== "overview") irParaAba(m[1]);
     let r = null;
     try { r = JSON.parse(sessionStorage.getItem(ROLAGEM) || "null"); } catch (_) {}
@@ -3489,8 +3491,8 @@ setInterval(()=>{
   window.addEventListener("hashchange", () => {
     const m = /^#\/([a-z0-9-]+)(?:\/(.+))?$/i.exec(location.hash);
     if (!m || !document.getElementById("tab-" + m[1])) return;
-    if (m[1] === "ativo") { if (m[2] && window.AtivoPagina) window.AtivoPagina.abrir(decodeURIComponent(m[2])); }
-    else if (m[1] === "fundos") window.Fundos?.abrir(decodeURIComponent(m[2] || ""));
+    if (m[1] === "ativo") { if (doEndereco(m[2]) && window.AtivoPagina) window.AtivoPagina.abrir(doEndereco(m[2])); }
+    else if (COM_FICHA[m[1]]) COM_FICHA[m[1]]()?.abrir(doEndereco(m[2]));
     else if (!document.getElementById("tab-" + m[1]).classList.contains("active")) irParaAba(m[1]);
     const y = alturas[location.hash];
     if (y) setTimeout(() => window.scrollTo(0, y), 60);

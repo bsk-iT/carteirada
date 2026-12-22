@@ -31,7 +31,11 @@
   // primeiro pregão dentro do horizonte. folga: máximo de dias entre a data-alvo e o último valor (fundo que parou de informar)
   function inicio(t, h, folga = Infinity) {
     if (!h) return 0;
-    if (h < 0) return Math.max(0, t.length - 1 + h);
+    if (h < 0) {
+      const k = Math.max(0, t.length - 1 + h);
+      // papel que não negocia todo dia: cinco negócios atrás podem ser cinco meses, não "5D"
+      return folga < Infinity && (Date.parse(t.at(-1)) - Date.parse(t[k])) / 864e5 > 5 - 2 * h ? -1 : k;
+    }
     const fim = t.at(-1);
     let alvo;
     if (h === "ano") alvo = `${Number(fim.slice(0, 4)) - 1}-12-31`;

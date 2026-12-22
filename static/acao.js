@@ -172,6 +172,7 @@
   window.Acao = {
     balancos,
     empresa: (el, tk) => comMemoria(el, tk, "empresa", pintarEmpresa, "Consultando o cadastro na CVM…"),
+    quemTemDebenture: (el, tk) => comMemoria(el, tk, "../debentures/quem-tem", pintarQuemTem, "Vendo quem tem o papel na carteira…"),
     quemTem: (el, tk) => comMemoria(el, tk, "quem-tem", pintarQuemTem, "Vendo quem tem o papel na carteira…"),
   };
 })();

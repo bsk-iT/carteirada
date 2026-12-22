@@ -171,7 +171,7 @@
     ];
     corpo.innerHTML = `
     <section class="fii-a-bloco fii-a-fundo" aria-labelledby="fii-a-titulo">
-      <h3 id="fii-a-titulo">${e(d.ticker)} — ${d.fundo ? "retorno da cota" : "retorno total reinvestido"}</h3>
+      <h3 id="fii-a-titulo">${e(d.ticker)} — ${d.fundo ? "retorno no período" : "retorno total reinvestido"}</h3>
       <p class="fii-a-periodo">${dataBR(p.inicio)} → ${dataBR(p.fim)} · comparável desde ${dataBR(p.total_desde)} · ${inteiro(p.pregoes_total)} pregões · fonte: ${e(d.fonte)}</p>
       <dl class="fii-a-kpis">
         ${kpi("Retorno acumulado", pct(t.retorno_acumulado_pct), "", t.retorno_acumulado_pct)}

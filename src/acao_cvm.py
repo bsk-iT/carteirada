@@ -443,7 +443,10 @@ def empresa(ticker: str) -> dict:
 
 
 # ------------------------------------------------------------------ quem tem na carteira
-POSSE = "POSS2"   # muda quando a leitura passa a guardar mais coisa: a tabela antiga é relida
+POSSE = "POSS3"   # muda quando a leitura passa a guardar mais coisa: a tabela antiga é relida
+
+
+DEBENTURE = "DEB:"
 
 
 def _mes_aberto() -> str | None:
@@ -457,7 +460,7 @@ def _mes_aberto() -> str | None:
 
 
 def _ler_posse(am: str) -> None:
-    """Posição de cada fundo em ações (pelo código) e em cotas de FII, Fiagro e FI-Infra (pelo CNPJ do fundo comprado)."""
+    """Posição de cada fundo em ações e debêntures (pelo código) e em cotas de FII, Fiagro e FI-Infra (pelo CNPJ do fundo comprado)."""
     for tipo in ("FIAGRO", "FI-INFRA"):   # a CVM não marca estes dois no tipo do ativo: quem diz é a lista da B3
         etf_cvm.completar_cnpjs(tipo)
     listados = {x["cnpj"] for x in etf_cvm.fundos_b3().values() if x["tipo"] in ("FIAGRO", "FI-INFRA") and x.get("cnpj")}
@@ -468,9 +471,12 @@ def _ler_posse(am: str) -> None:
             for x in etf_cvm._linhas(zf.read(nome)):
                 if chave_em == "CD_ATIVO":
                     # obrigação, termo e opção não são posse; ação emprestada continua sendo do fundo
-                    if not x["TP_APLIC"].startswith(("Ações", "Certificado ou recibo", "Brazilian Depository")):
+                    debenture = x["TP_APLIC"].startswith("Debêntures")
+                    if not debenture and not x["TP_APLIC"].startswith(("Ações", "Certificado ou recibo", "Brazilian Depository")):
                         continue
                     chave = (x["CD_ATIVO"] or "").strip().upper()
+                    if debenture and chave:   # AAJR11 pode ser debênture ou papel da bolsa
+                        chave = DEBENTURE + chave
                 else:
                     chave = fii_cvm._digitos(x[chave_em])
                     if x.get("TP_ATIVO") != "FI Imobiliário" and chave not in listados:
@@ -498,6 +504,7 @@ def _ler_posse(am: str) -> None:
 def _etfs_com(codigo: str, cnpj: str | None) -> dict:
     """ETFs brasileiros que têm o papel, no mês mais novo já guardado da carteira da CVM."""
     por_cnpj = {x["cnpj"]: (s + "11", x["nome"]) for s, x in etf_cvm.fundos_b3().items() if x["tipo"].startswith("ETF") and x.get("cnpj")}
+    debenture, codigo = codigo.startswith(DEBENTURE), codigo.removeprefix(DEBENTURE)
     for am in reversed(etf_cvm._meses()):
         mes = etf_cvm._mes(am)
         if not mes:
@@ -507,7 +514,8 @@ def _etfs_com(codigo: str, cnpj: str | None) -> dict:
             if c not in por_cnpj or (codigo not in bruto and (not cnpj or cnpj not in bruto)):
                 continue
             f = json.loads(bruto)
-            v = sum(p["valor"] for p in etf_cvm._posicoes(f) if codigo == p["codigo"] or (cnpj and cnpj == p["chave"]))
+            v = sum(p["valor"] for p in etf_cvm._posicoes(f)
+                    if (p["tipo"] == "Debêntures" and codigo == p["nome"] if debenture else codigo == p["codigo"] or (cnpj and cnpj == p["chave"])))
             if v > 0 and f["pl"]:
                 out.append({"ticker": por_cnpj[c][0], "nome": por_cnpj[c][1], "valor": v, "pct": round(v / f["pl"] * 100, 2)})
         return {"mes": f"{am[:4]}-{am[4:]}", "itens": sorted(out, key=lambda x: -x["pct"])}
@@ -517,7 +525,7 @@ def _etfs_com(codigo: str, cnpj: str | None) -> dict:
 def quem_tem(ticker: str) -> dict:
     """Fundos e ETFs com posição direta no papel. Fundo que investe por meio de outro fundo não entra."""
     cnpj = None
-    isin = fii_cvm.isin_do_ticker(ticker)
+    isin = None if ticker.startswith(DEBENTURE) else fii_cvm.isin_do_ticker(ticker)
     regs = fii_cvm.registros(ticker, isin, baixar=False) if isin else []
     if regs:
         cnpj = fii_cvm._digitos(regs[-1].get("cnpj"))

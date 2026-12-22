@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
-        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|etf|fundos|graficos|rentabilidade)\.(css|js)", p):
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|debentures|etf|fundos|graficos|rentabilidade)\.(css|js)", p):
             mime = "text/css" if p.endswith(".css") else "application/javascript"
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
@@ -742,7 +742,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(benchmarks.serie(chave) if chave else {"ok": True, "itens": benchmarks.catalogo()})
         if p in ("/api/fii/analise", "/api/fii/composicao", "/api/fii/rendimentos", "/api/fii/pares"):
             tk = (qs.get("ticker") or [""])[0].strip().upper()
-            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?", tk)):
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?|DEB-[A-Z0-9]{5,8}", tk)):
                 return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
             if p == "/api/fii/analise":
                 from fii_analise import analise
@@ -778,6 +778,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(fundos.ficha(um("ticker").upper()))
             if p == "/api/fundos/carteira":
                 return self._send_json(fundos.carteira(um("ticker").upper(), um("mes")))
+        if p.startswith("/api/debentures/"):
+            import debentures
+            um = lambda k, padrao="": (qs.get(k) or [padrao])[0].strip()  # noqa: E731
+            cod = um("ticker").upper()
+            if p == "/api/debentures/lista":
+                pagina = um("pagina", "1")
+                return self._send_json(debentures.lista(um("q")[:120], um("indice"), um("isenta"), um("prazo"), um("todos") == "1", um("ordem", "volume30"),
+                                                        um("dir", "-1") != "1", int(pagina) if re.fullmatch(r"[0-9]{1,6}", pagina) else 1))
+            if p == "/api/debentures/ficha":
+                return self._send_json(debentures.ficha(cod))
+            if p == "/api/debentures/quem-tem" and debentures.CODIGO.fullmatch(cod):
+                import acao_cvm
+                return self._send_json({**acao_cvm.quem_tem(acao_cvm.DEBENTURE + cod), "ticker": cod})
         if p == "/api/bdr/ficha":
             import bdr
             return self._send_json(bdr.ficha((qs.get("ticker") or [""])[0]))

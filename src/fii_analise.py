@@ -19,7 +19,7 @@ import bolsa_ajuste
 import bolsa_historica as bh
 import quant
 
-_TICKER_RE = re.compile(r"^(?:[A-Z0-9]{1,12}|\d{14}(?:-[A-Z0-9]{1,20})?)$")
+_TICKER_RE = re.compile(r"^(?:[A-Z0-9]{1,12}|DEB-[A-Z0-9]{5,8}|\d{14}(?:-[A-Z0-9]{1,20})?)$")
 _INDICES = tuple(benchmarks.CATALOGO)
 _FIXOS = ("CDI", "IPCA", "IFIX", "IBOV")   # sempre no comparativo; o índice escolhido entra junto
 _ALIAS = {"IBOVESPA": "IBOV", "^BVSP": "IBOV"}
@@ -149,6 +149,9 @@ def _resumo(datas: list[str], vals: list[float], rf_anual: float | None) -> dict
 
 # ------------------------------------------------------------------ fontes (seams p/ teste)
 def _precos_pagina(ticker: str):
+    if ticker.startswith("DEB-"):
+        import debentures
+        return debentures.precos(ticker[4:])
     if ticker[:14].isdigit() and len(ticker) >= 14:   # fundo fora da bolsa: a chave é o CNPJ
         import fundos
         return fundos.precos(ticker)
@@ -320,7 +323,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
         p = _precos_pagina(tk)
     except Exception as e:  # memória local ilegível: falha explícita, sem fonte inventada
         return {"ok": False, "erro": f"Não consegui ler os preços locais de {tk} ({e.__class__.__name__})."}
-    if p and tk[:14].isdigit() and p.get("erro"):
+    if p and (tk[:14].isdigit() or tk.startswith("DEB-")) and p.get("erro"):
         return {"ok": False, "erro": p["erro"]}
     if not p or not p.get("ok") or not p.get("t"):
         return {"ok": False, "erro": f"A memória local da bolsa não tem preços comparáveis de {tk} "

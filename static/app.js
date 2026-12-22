@@ -1284,7 +1284,7 @@ function renderDiaCal(dia, resumoMes) {
   const linhas = lista.slice(0, dia ? 200 : 12).map((e) => `<tr>
       <td><strong>${esc(e.ticker)}</strong></td><td class="muted">${esc(TIPO_PT[e.tipo_evento] || e.tipo_evento)}</td>
       <td class="num">${fmtD(e.data_com)}</td><td class="num">${fmtD(e.data_pagamento)}</td>
-      <td class="num" title="Valor exato: R$ ${fmtNum(e.valor_por_ativo, 8)}">${fmtBRL(e.valor_por_ativo)}</td>
+      <td class="num" title="Valor exato: R$ ${fmtNum(e.valor_por_ativo, 8)}">R$ ${Number(e.valor_por_ativo || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</td>
       <td class="num">${e.quantidade_elegivel === 0 || e.valor_bruto == null ? "—" : fmtBRL(e.valor_bruto)}</td>
       <td class="num">${e.quantidade_elegivel === 0 || e.imposto_retido == null ? "—" : e.imposto_retido > 0 ? "− " + fmtBRL(e.imposto_retido) : '<span class="muted">sem imposto</span>'}</td>
       <td class="num">${e.quantidade_elegivel === 0 ? '<span class="muted" title="Pelo seu extrato, você não tinha o ativo na data-com">sem direito</span>' : e.valor_liquido != null ? `<strong>${fmtBRL(e.valor_liquido)}</strong>` : "—"}</td>

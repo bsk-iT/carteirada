@@ -112,8 +112,8 @@
     return `<div class="fr-kpi"><span class="fr-kpi-rotulo">${e(rotulo)}</span><strong class="num">${valor}</strong>${sub ? `<span class="fr-kpi-sub">${sub}</span>` : ""}</div>`;
   }
 
-  // o valor por cota pode ter mais casas que centavos: a tela mostra o real padrão e o valor exato fica na dica
-  const porCota = (v) => (v == null ? "—" : `<span title="Valor exato: R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 8 })}">${brl(v)}</span>`);
+  // o valor por cota pode ter mais casas que centavos: a tela mostra até 4 e o valor exato fica na dica
+  const porCota = (v) => (v == null ? "—" : `<span title="Valor exato: R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 8 })}">R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</span>`);
 
   function linhaEvento(p) {
     return `<tr><td>${e(tipo(p.tipo))}</td><td class="num">${dataBR(p.data_com)}</td><td class="num">${dataBR(p.data_ex)}</td>` +

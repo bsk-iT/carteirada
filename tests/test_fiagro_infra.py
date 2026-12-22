@@ -86,21 +86,21 @@ class TestProventosDaB3(Base):
 
     def test_so_a_cota_negociada_e_amortizacao_separada(self):
         com = HOJE - timedelta(days=30)
-        evs = be.interpretar_fundo_b3(self.pagina((ISIN, "RENDIMENTO", com, "2,20000000000"), (ISIN, "AMORTIZACAO RF", com, "9,50"),
+        evs = be.interpretar_proventos_b3(self.pagina((ISIN, "RENDIMENTO", com, "2,20000000000"), (ISIN, "AMORTIZACAO RF", com, "9,50"),
                                                   ("BRAGROR05M16", "RENDIMENTO", com, "0,70"), (ISIN, "RENDIMENTO", com, "0,00")), ISIN)
         self.assertEqual([(e["tipo"], e["valor"]) for e in evs], [("rendimento", 2.2), ("amortizacao", 9.5)])
         self.assertEqual(evs[0]["data_pagamento"], num(com + timedelta(days=10)))
-        self.assertEqual(be.interpretar_fundo_b3(b"", ISIN), [])
+        self.assertEqual(be.interpretar_proventos_b3(b"", ISIN), [])
 
     def test_o_que_saiu_da_janela_de_12_meses_continua_guardado(self):
         self.papel("AGRO11", ISIN)
         velho, novo = HOJE - timedelta(days=380), HOJE - timedelta(days=20)
         for com, valor in ((velho, "1,00"), (novo, "1,10")):
             with mock.patch.object(be, "_get", return_value=self.pagina((ISIN, "RENDIMENTO", com, valor))):
-                be.coletar_fundo_b3(self.conn, "AGRO11")
+                be.coletar_b3(self.conn, "AGRO11")
         self.assertEqual([r[0] for r in self.conn.execute("SELECT valor FROM evento WHERE fonte = 'b3' ORDER BY data_ex")], [1.0, 1.1])
         with mock.patch.object(be, "_get", return_value=b""):   # B3 em pane responde vazio: nada se perde
-            be.coletar_fundo_b3(self.conn, "AGRO11")
+            be.coletar_b3(self.conn, "AGRO11")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM evento WHERE fonte = 'b3'").fetchone()[0], 2)
 
     def test_valor_errado_do_yahoo_cede_e_o_mes_que_faltava_entra(self):
@@ -125,7 +125,7 @@ class TestProventosDaB3(Base):
                {"fonte": "yahoo_div", "tipo": "rendimento", "data_ex": 20260501}]
         evs = [{**e, "valor": 1.0} for e in evs]
         self.assertEqual([(e["fonte"], e["tipo"]) for e in be.sem_repetidos(evs)],
-                         [("fundamentus", "rendimento"), ("b3", "amortizacao"), ("yahoo_div", "rendimento")])
+                         [("b3", "rendimento"), ("b3", "amortizacao"), ("yahoo_div", "rendimento")])
 
     def test_dois_rendimentos_no_mesmo_mes_ficam_os_dois(self):
         evs = [{"fonte": "fundamentus", "tipo": "rendimento", "data_ex": 20260601, "valor": 1.0}, {"fonte": "b3", "tipo": "rendimento", "data_ex": 20260601, "valor": 1.0},
@@ -145,7 +145,7 @@ class TestProventosDaB3(Base):
         be.gravar_eventos(self.conn, "AGRO11", [{"tipo": "rendimento", "data_com": dias[-31], "data_pagamento": dias[-20], "valor": 1.0}], "fundamentus")
         dividendos.sincronizar_proventos_de_eventos(p)
         with db.conectar(p) as c:
-            self.assertEqual([(r[0], r[1]) for r in c.execute("SELECT fonte, valor_por_ativo FROM proventos WHERE ticker = 'AGRO11'")], [("Fundamentus", 1.0)])
+            self.assertEqual([(r[0], r[1]) for r in c.execute("SELECT fonte, valor_por_ativo FROM proventos WHERE ticker = 'AGRO11'")], [("B3", 1.0)])
 
     def test_carteira_acerta_quando_so_uma_das_duas_parcelas_chega_pelo_fundamentus(self):
         import db
@@ -192,7 +192,7 @@ class TestProventosDaB3(Base):
             achou = [{"acronym": "AGRO", "id": 1, "fundName": "FIAGRO DE TESTE"}] if pedido["typeFund"] == "FIAGRO" else []
             return {"page": {"totalPages": 1}, "results": achou}
         with mock.patch.object(fii_cvm, "_pedir_b3", side_effect=b3), mock.patch.object(be, "_get", return_value=self.pagina((ISIN, "RENDIMENTO", HOJE - timedelta(days=20), "1,00"))):
-            be.garantir_fundo_b3("AGRO11")
+            be.garantir_b3("AGRO11")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM evento WHERE fonte = 'b3'").fetchone()[0], 1)
 
 

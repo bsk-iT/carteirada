@@ -178,7 +178,7 @@ def _eventos(conn: sqlite3.Connection, linha: list[dict], ate: int | None = None
 
     - Vale o histórico da empresa inteira: o Fundamentus guarda os proventos de antes da troca de ticker no
       ticker novo (ITUB4 tem os do Itaú desde 1996).
-    - Proventos: o Fundamentus manda e a B3 completa (Fiagro e FI-Infra). O Yahoo ('yahoo_div') entra para quem as duas
+    - Proventos: a B3 manda e o Fundamentus completa (`sem_repetidos`). O Yahoo ('yahoo_div') entra para quem as duas
       não cobrem, antes do primeiro registro do Fundamentus e depois do último.
     - O mesmo provento vindo de dois tickers da linha conta uma vez.
     - Troca de ticker com proporção diferente de 1:1 vira desdobramento no primeiro pregão do ticker novo
@@ -194,8 +194,8 @@ def _eventos(conn: sqlite3.Connection, linha: list[dict], ate: int | None = None
             e["ticker"] = tk
             brutos.append(e)
     from bolsa_eventos import sem_repetidos
-    brutos = sem_repetidos(brutos)
     fund = sorted(e["data_ex"] for e in brutos if e["fonte"] == "fundamentus" and e["tipo"] in TIPOS_DINHEIRO)
+    brutos = sem_repetidos(brutos)
     import bisect
 
     def reserva_vale(dex: int, mensal: bool) -> bool:
@@ -306,7 +306,7 @@ def _conferir_herdados(linha: list[dict], datas: list[int], fech: list[float], e
 
 
 def tem_proventos(cobertura: dict) -> bool:
-    """Alguma fonte de proventos respondeu para o papel (Fundamentus, ou o Yahoo como reserva)."""
+    """Alguma fonte de proventos respondeu para o papel (B3, Fundamentus, ou o Yahoo como reserva)."""
     def ok(f):
         c = cobertura.get(f)
         return bool(c) and (c.get("status") if isinstance(c, dict) else "ok") == "ok"
@@ -852,6 +852,21 @@ def bruto_do_credito(valor: float, quantidade: float, valor_unitario: float, tip
     return valor
 
 
+def credito_das_parcelas(bruto: float, quantidade: float, unitarios: list[float], brutos: list[float], i: int) -> tuple[bool, float]:
+    """O crédito do extrato cobre todas as parcelas daquele dia ou só a `i`? Devolve (todas, cotas por parcela; 0 = sem saber).
+    O extrato traz as parcelas somadas em uma linha ou uma linha para cada, e a quantidade dele manda sobre a da carteira."""
+    if len(brutos) < 2 or sum(brutos) <= 0:
+        return False, 0.0
+    if quantidade:   # vale a leitura que mais se aproxima do crédito; no empate, uma parcela só
+        n = len(brutos)
+        erro, todas, cotas = min(((round(max(abs(bruto - brutos[i]), abs(bruto - quantidade * unitarios[i])), 6), False, 0.0),
+                                  (round(abs(bruto - quantidade * sum(unitarios)), 6), True, quantidade),
+                                  (round(abs(bruto - quantidade / n * sum(unitarios)), 6), True, quantidade / n)), key=lambda x: x[:2])
+        if erro <= 0.02 + 0.001 * bruto:   # centavos de arredondamento
+            return todas, cotas
+    return abs(bruto - sum(brutos)) < abs(bruto - brutos[i]), 0.0
+
+
 LIMITE_DIVIDENDO_MES = 50000.0  # Lei 15.270/2025: acima disso no mês, a mesma empresa retém 10% sobre o total pago
 IR_DIVIDENDO_ACIMA = 0.10
 
@@ -1009,7 +1024,7 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
                 troca = "1:1" if abs(t["fator"] - 1) < 1e-9 else f"1 {t['antigo']} = {t['fator']:g} {sg['ticker']}"
                 avisos.append(f"Inclui o histórico de {t['antigo']}, que virou {sg['ticker']} em {_br(t['data'])} (troca {troca}).")
         if bdr.eh_bdr(tk) and cash_evs:
-            avisos.append("Os proventos vêm do Yahoo, em reais e já sem o imposto retido no país de origem. A fonte não traz a data de pagamento, então entram no dia ex. "
+            avisos.append("Os proventos dos últimos 12 meses vêm da B3; os anteriores, do Yahoo, que não traz a data de pagamento (entram no dia ex). Os valores estão em reais e já sem o imposto retido no país de origem. "
                           "O imposto devido no Brasil sobre dividendo do exterior não está na conta.")
         elif any(e.get("fonte") == "yahoo_div" for e in cash_evs):
             ys = [e for e in cash_evs if e.get("fonte") == "yahoo_div"]

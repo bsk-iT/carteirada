@@ -22,7 +22,7 @@ from lobos import consolidar_carteira
 from demonstracoes import carregar_demonstracao
 from lobos_v2 import avaliar_graham, avaliar_piotroski
 
-TIPOS_RENDA_ORDINARIA = {"dividendo", "jcp", "rendimento_fii", "rendimento_fiagro", "dividendo_internacional"}
+TIPOS_RENDA_ORDINARIA = {"dividendo", "jcp", "rendimento", "rendimento_fii", "rendimento_fiagro", "dividendo_internacional"}
 TIPOS_NAO_ORDINARIA = {"amortizacao", "distribuicao_extraordinaria", "restituicao_capital", "bonificacao"}
 TODOS_TIPOS_PROVENTO = TIPOS_RENDA_ORDINARIA | TIPOS_NAO_ORDINARIA
 
@@ -158,6 +158,10 @@ def calcular_tributacao_provento(
             return {"aliquota": 0.175, "aliquota_pct": 17.5, "regra": "BR_JCP_LC_224_17_5",
                     "observacao": "JCP pago ou creditado a partir de 2026 tem IRRF de 17,5% (Lei Complementar 224/2025)."}
         return {"aliquota": 0.15, "aliquota_pct": 15.0, "regra": "BR_JCP_LEI_9249_15", "observacao": "JCP sujeito a IRRF de 15% (Lei 9.249/1995)."}
+
+    if tp == "rendimento":
+        return {"aliquota": None, "aliquota_pct": None, "regra": "BR_CORRECAO_DE_DIVIDENDO_CONFERIR",
+                "observacao": "Correção (Selic) de dividendo de ação pago depois: não é lucro distribuído. Confira o imposto no informe da empresa."}
 
     if tp in ("rendimento_fii", "rendimento_fiagro"):
         if inv == "PF" and jur == "BR":
@@ -581,32 +585,43 @@ def aplicar_extrato_nos_proventos(db_path: str | None = None) -> int:
     import bolsa_ajuste as ba
     try:
         with conectar(db_path) as conn:
-            grupos = conn.execute("SELECT ticker, data, tipo, SUM(quantidade), MAX(valor_unitario), SUM(valor) FROM proventos_extrato "
-                                  "GROUP BY ticker, data, tipo").fetchall()
+            # valor por cota do grupo é a média: duas parcelas do mesmo dia têm valores diferentes
+            grupos = conn.execute("SELECT ticker, data, tipo, SUM(quantidade), CASE WHEN MIN(quantidade * valor_unitario) > 0 THEN SUM(quantidade * valor_unitario) / SUM(quantidade) ELSE MAX(valor_unitario) END, "
+                                  "SUM(valor) FROM proventos_extrato GROUP BY ticker, data, tipo").fetchall()
     except Exception:
         return 0
-    compat = {"jcp": ("jcp",), "dividendo": ("dividendo", "rendimento"), "rendimento": ("rendimento", "dividendo")}
+    compat = {"jcp": ("jcp",), "dividendo": ("dividendo", "rendimento"), "rendimento": ("rendimento", "rendimento_fii", "rendimento_fiagro", "dividendo")}
     feitos = 0
     with conectar(db_path) as conn:
         usados: set[int] = set()
         for tk, d, tp, q, vu, v in grupos:
             q, vu, v = float(q or 0), float(vu or 0), float(v or 0)
-            linhas = conn.execute("SELECT id, tipo_evento, data_pagamento, data_com, aliquota_ir_pct FROM proventos WHERE UPPER(ticker) = ? "
+            linhas = conn.execute("SELECT id, tipo_evento, data_pagamento, data_com, aliquota_ir_pct, valor_bruto, valor_por_ativo FROM proventos WHERE UPPER(ticker) = ? "
                                   "AND status != 'CANCELADO' AND data_pagamento IS NOT NULL", (tk.upper(),)).fetchall()
             cands = [r for r in linhas if r["id"] not in usados and (r["tipo_evento"] or "").lower() in compat.get(tp, (tp,))
                      and abs((date.fromisoformat(r["data_pagamento"][:10]) - date.fromisoformat(d)).days) <= 7]
             if not cands:
                 continue
-            r = min(cands, key=lambda x: abs((date.fromisoformat(x["data_pagamento"][:10]) - date.fromisoformat(d)).days))
-            usados.add(r["id"])
+            # dividendo e a correção dele caem no mesmo dia: o tipo igual vem antes da data
+            r = min(cands, key=lambda x: (not str(x["tipo_evento"]).lower().startswith(tp), abs((date.fromisoformat(x["data_pagamento"][:10]) - date.fromisoformat(d)).days)))
             bruto = ba.bruto_do_credito(v, q, vu, tp, d, r["data_com"])
             aliq = float(r["aliquota_ir_pct"] or 0) / 100.0
             liquido = v if bruto - v > 0.005 else bruto * (1 - aliq)
-            conn.execute("UPDATE proventos SET valor_bruto = ?, valor_liquido = ?, imposto_retido = ?, quantidade_elegivel = COALESCE(NULLIF(?, 0), quantidade_elegivel), "
-                         "valor_por_ativo = COALESCE(NULLIF(?, 0), valor_por_ativo), data_pagamento = ?, status_pagamento = 'PAGAMENTO_CONFIRMADO', "
-                         "status = 'PAGO', evidencia_pagamento = 'Extrato de Movimentação da B3', fonte_data_pagamento = 'extrato B3' WHERE id = ?",
-                         (round(bruto, 4), round(liquido, 4), round(bruto - liquido, 4), q, vu, d, r["id"]))
-            feitos += 1
+            # parcelas pagas no mesmo dia vêm somadas no grupo do extrato: o crédito se divide entre elas
+            partes = [x for x in cands if x["tipo_evento"] == r["tipo_evento"] and x["data_pagamento"] == r["data_pagamento"]]
+            brutos = [float(x["valor_bruto"] or 0) for x in partes]
+            todas, cotas = ba.credito_das_parcelas(bruto, q, [float(x["valor_por_ativo"] or 0) for x in partes], brutos, [x["id"] for x in partes].index(r["id"]))
+            esperado = sum(brutos) if todas else 0
+            if not todas:
+                partes = [r]
+            for x in partes:
+                usados.add(x["id"])
+                p = float(x["valor_bruto"] or 0) / esperado if esperado else 1
+                conn.execute("UPDATE proventos SET valor_bruto = ?, valor_liquido = ?, imposto_retido = ?, quantidade_elegivel = COALESCE(NULLIF(?, 0), quantidade_elegivel), "
+                             "valor_por_ativo = COALESCE(NULLIF(?, 0), valor_por_ativo), data_pagamento = ?, status_pagamento = 'PAGAMENTO_CONFIRMADO', "
+                             "status = 'PAGO', evidencia_pagamento = 'Extrato de Movimentação da B3', fonte_data_pagamento = 'extrato B3' WHERE id = ?",
+                             (round(bruto * p, 4), round(liquido * p, 4), round((bruto - liquido) * p, 4), cotas if esperado else q, 0 if esperado else vu, d, x["id"]))
+                feitos += 1
     return feitos
 
 
@@ -780,7 +795,7 @@ def _eventos_fundamentus_carteira(conn) -> tuple[list[dict], dict[str, str]]:
             marcas = ",".join("?" * len(inicio))
             linhas = bc.execute(
                 f"SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor, fonte FROM evento "
-                f"WHERE fonte IN ('fundamentus', 'b3') AND valor > 0 AND tipo IN ('dividendo','jcp','rendimento') AND ticker IN ({marcas})",
+                f"WHERE fonte IN ('fundamentus', 'b3', 'yahoo_div') AND valor > 0 AND tipo IN ('dividendo','jcp','rendimento') AND ticker IN ({marcas})",
                 list(inicio),
             ).fetchall()
             linhas = _um_por_provento(linhas)
@@ -801,16 +816,24 @@ def _eventos_fundamentus_carteira(conn) -> tuple[list[dict], dict[str, str]]:
 
 
 def _um_por_provento(linhas) -> list:
-    """Fundamentus e B3 publicam o mesmo rendimento de Fiagro: conta uma vez por papel."""
+    """B3 e Fundamentus publicam o mesmo provento: conta uma vez. O Yahoo só empresta as casas decimais aqui."""
     from bolsa_eventos import sem_repetidos
     por_papel: dict[str, list] = {}
     for e in linhas:
         por_papel.setdefault(e["ticker"], []).append(e)
-    return [e for evs in por_papel.values() for e in sem_repetidos(evs)]
+    return [e for evs in por_papel.values() for e in sem_repetidos(evs) if e["fonte"] != "yahoo_div"]
+
+
+def _tipo_na_carteira(tk: str, tipo: str, classe: str = "") -> str:
+    """Rendimento de fundo é isento; o "RENDIMENTO" de ação é a correção de um dividendo e fica sem alíquota definida."""
+    import bolsa_ajuste as ba
+    if tipo == "rendimento" and classe != "fii" and not ba.nao_e_empresa(tk):
+        return "rendimento"
+    return "rendimento_fii" if classe == "fii" or tipo == "rendimento" else tipo
 
 
 FONTE_RESERVA = "Memória da bolsa (Yahoo)"
-FONTE_B3 = "B3 (proventos do fundo)"
+FONTE_B3 = "B3"
 
 
 def _eventos_reserva_carteira(inicio: dict[str, str]) -> tuple[list[dict], set[str]]:
@@ -853,7 +876,7 @@ def _eventos_reserva_carteira(inicio: dict[str, str]) -> tuple[list[dict], set[s
 
 def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     """Importa proventos preservando a semântica de cada fonte.
-    1) Fundamentus (memória da bolsa): data-com, data-ex e pagamento publicados. Pagamento com data já
+    1) B3 e Fundamentus (memória da bolsa): data-com, data-ex e pagamento publicados. Pagamento com data já
        passada entra como pago, com a data publicada como evidência.
     2) Yahoo: só data-ex, sem data-com nem pagamento; nunca é declarado pago. Usado apenas onde o
        Fundamentus não tem o evento (Fiagro, exterior, lacunas)."""
@@ -872,7 +895,7 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     # Dois pagamentos do mesmo tipo nas mesmas datas (a empresa paga dois JCP no mesmo dia, de valores diferentes) são
     # dois proventos: cada um entra como uma parcela. Sem isso o segundo regravava o primeiro e a aba perdia um deles.
     parcelas: dict[tuple, int] = {}
-    ids_b3: set[int] = set()
+    ids: set[int] = set()
 
     def _parcela(tk: str, tp: str, e: dict) -> int:
         k = (tk, tp, e.get("data_com") or "", e.get("data_ex") or "", e.get("data_pagamento") or "")
@@ -882,7 +905,7 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     for e in sorted(fund, key=lambda x: (x["ticker"], x["data_ex"] or "", x["tipo"], x["valor"])):
         tk = e["ticker"].upper()
         cls = classes.get(tk, "fii" if tk.endswith("11") and e["tipo"] == "rendimento" else "acao_br")
-        tp = "rendimento_fii" if (cls == "fii" or e["tipo"] == "rendimento") else e["tipo"]
+        tp = _tipo_na_carteira(tk, e["tipo"], cls)
         pago = bool(e["data_pagamento"] and e["data_pagamento"] <= hoje)
         r = registrar_provento(
             parcela=_parcela(tk, tp, e),
@@ -894,15 +917,15 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
         )
         if r.get("ok"):
             salvos += 1
-            if e["fonte"] == FONTE_B3:
-                ids_b3.add(r["id"])
+            ids.add(r["id"])
         if e["data_ex"]:
             ex_fund.setdefault(tk, []).append(date.fromisoformat(e["data_ex"]))
     if fund:
-        # o que veio da B3 e depois chegou pelo Fundamentus, com data ou pagamento diferente, sai: senão conta duas vezes
+        # provento que agora vem de outra fonte, com data ou pagamento diferente, sai pela versão antiga: senão conta duas vezes
         with conectar(db_path) as conn:
-            for r in conn.execute("SELECT id, ticker FROM proventos WHERE fonte = ?", (FONTE_B3,)).fetchall():
-                if r["ticker"].upper() in inicio and r["id"] not in ids_b3:
+            for r in conn.execute("SELECT id, ticker FROM proventos WHERE fonte IN ('Fundamentus', 'B3', 'B3 (proventos do fundo)') "
+                                  "AND tipo_evento != 'amortizacao'").fetchall():
+                if r["ticker"].upper() in ex_fund and r["id"] not in ids:
                     conn.execute("DELETE FROM proventos WHERE id = ?", (r["id"],))
 
     # Reserva do Yahoo pela memória da bolsa: cobre o que vem depois do último registro do Fundamentus. Antes, bastava
@@ -913,7 +936,7 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     for e in sorted(reserva, key=lambda x: (x["ticker"], x["data_ex"], x["tipo"], x["valor"])):
         tk = e["ticker"]
         cls = classes.get(tk, "fii" if tk.endswith("11") and e["tipo"] == "rendimento" else "acao_br")
-        tp = "rendimento_fii" if (cls == "fii" or e["tipo"] == "rendimento") else e["tipo"]
+        tp = _tipo_na_carteira(tk, e["tipo"], cls)
         pago = bool(e["data_pagamento"] and e["data_pagamento"] <= hoje)
         r = registrar_provento(
             parcela=_parcela(tk, tp, {"data_ex": e["data_ex"], "data_pagamento": e["data_pagamento"]}),
@@ -1403,7 +1426,7 @@ def _calendario_mes(mes: str, escopo: str, db_path: str | None = None) -> dict:
             bc.row_factory = sqlite3.Row
             a, b = int(ini.replace("-", "")), int(fim.replace("-", ""))
             linhas = bc.execute(
-                "SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE fonte IN ('fundamentus', 'b3') AND valor > 0 "
+                "SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE fonte IN ('fundamentus', 'b3', 'yahoo_div') AND valor > 0 "
                 "AND tipo IN ('dividendo','jcp','rendimento') AND ((data_com BETWEEN ? AND ?) OR (data_pagamento BETWEEN ? AND ?))",
                 (a, b, a, b),
             ).fetchall()
@@ -1414,11 +1437,11 @@ def _calendario_mes(mes: str, escopo: str, db_path: str | None = None) -> dict:
         for e in linhas:
             d_pag = _iso_int(e["data_pagamento"])
             eventos.append({
-                "ticker": e["ticker"], "tipo_evento": "rendimento_fii" if e["tipo"] == "rendimento" else e["tipo"],
+                "ticker": e["ticker"], "tipo_evento": _tipo_na_carteira(e["ticker"], e["tipo"]),
                 "data_com": _iso_int(e["data_com"]), "data_ex": _iso_int(e["data_ex"]), "data_pagamento": d_pag,
                 "valor_por_ativo": float(e["valor"]), "valor_liquido": None, "quantidade_elegivel": None,
                 "status_pagamento": "PAGAMENTO_CONFIRMADO" if d_pag and d_pag <= hoje_s else "PAGAMENTO_ANUNCIADO",
-                "fonte": "Fundamentus",
+                "fonte": FONTE_B3 if e["fonte"] == "b3" else "Fundamentus",
             })
     else:
         with conectar(db_path) as conn:

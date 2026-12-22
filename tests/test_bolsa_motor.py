@@ -531,6 +531,8 @@ class TestMotor(Base):
         fila = be.fila_de_coleta(self.conn, "fundamentus")
         self.assertEqual(fila, [("TAEE11", False), ("PETR4", False), ("MXRF11", True)])
         be.marcar_cobertura(self.conn, "PETR4", "fundamentus", "ok", 3)
+        self.assertIn(("PETR4", False), be.fila_de_coleta(self.conn, "fundamentus"))   # ainda sem os proventos da B3
+        be.marcar_cobertura(self.conn, "PETR4", "b3", "sem_dados", 0)
         self.assertNotIn(("PETR4", False), be.fila_de_coleta(self.conn, "fundamentus"))
 
     def test_pagina_usa_memoria_so_com_cobertura(self):

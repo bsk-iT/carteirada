@@ -2,15 +2,18 @@
 e mudanças na quantidade de ações (desdobramento, grupamento, bonificação).
 
 Fontes, cada uma no que ela faz melhor:
-  - Fundamentus: proventos com data com, tipo, pagamento e valor nominal da época.
-  - Yahoo Finance: desdobramentos e grupamentos (data ex e proporção).
-  - B3: proventos dos últimos 12 meses de Fiagro e FI-Infra, com data com, pagamento e amortização separada.
+  - B3: proventos dos últimos 12 meses de qualquer papel, com data com, tipo e pagamento; das ações, também o histórico
+    inteiro (sem pagamento). É o que a empresa ou o fundo informou, por isso manda sobre as outras.
+  - Fundamentus: histórico dos fundos, datas de pagamento antigas e o que falta no histórico da B3.
+  - Yahoo Finance: desdobramentos e grupamentos (data ex e proporção; a lista da B3 tem buracos) e proventos de reserva.
 
 Tudo vai para a tabela `evento` do banco da bolsa (data/bolsa.db), com chave de deduplicação,
 e a tabela `cobertura_evento` diz o que já foi coletado de cada ativo e quando.
 """
 from __future__ import annotations
 
+import base64
+import bisect
 import html
 import json
 import os
@@ -30,7 +33,8 @@ URL_YAHOO = "https://{host}/v8/finance/chart/{tk}.SA?period1=0&period2={p2}&inte
 URL_B3_EMPRESA = "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/{p}"
 PAUSA_B3_S = 1.0
 URL_B3_FUNDO = "https://sistemaswebb3-listados.b3.com.br/fundsProxy/fundsCall/GetListedSupplementFunds/{p}"
-CLASSES_B3 = {"fiagro": 11, "fi_infra": 27}   # classe no app -> número do tipo de fundo na B3
+URL_B3_HISTORICO = "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedCashDividends/{p}"
+CLASSE_B3 = {"3": "ON", "4": "PN", "5": "PNA", "6": "PNB", "7": "PNC", "8": "PND", "11": "UNT"}   # final do código -> classe no histórico
 
 PAUSA_FUNDAMENTUS_S = 0.8  # educado com o site: no máximo ~1 pedido por segundo
 PAUSA_YAHOO_S = 0.4
@@ -94,7 +98,7 @@ def tipo_normalizado(bruto: str) -> str:
         return "rendimento"
     if "AMORTIZA" in t:
         return "amortizacao"
-    if "RESTITUI" in t:
+    if "RESTITUI" in t or "REST CAP DIN" in t:   # restituição de capital em dinheiro
         return "amortizacao"
     return "outro"
 
@@ -197,6 +201,8 @@ def gravar_eventos(conn: sqlite3.Connection, ticker: str, eventos: list[dict], f
         if not data_ex:
             continue
         base = f"{ticker}|{e['tipo']}|{e.get('data_com') or data_ex}|{round(float(e.get('valor') or e.get('fator') or 0), 8)}"
+        if fonte == "b3":   # chave própria: o mesmo provento gravado depois pelo Fundamentus não substitui o da B3
+            base = f"b3|{base}"
         # dois pagamentos idênticos na mesma data (acontece) não podem colidir
         n = vistos.get(base, 0)
         vistos[base] = n + 1
@@ -223,19 +229,14 @@ def marcar_cobertura(conn: sqlite3.Connection, ticker: str, fonte: str, status: 
 
 
 # ------------------------------------------------------------------ data de aprovação (B3)
-# a coleta é só de ações: nelas a B3 chama de RENDIMENTO parte dos dividendos (o Banco do Brasil paga assim)
-_TIPO_B3 = {"DIVIDENDO": "dividendo", "JRS CAP PROPRIO": "jcp", "RENDIMENTO": "dividendo"}
+_TIPO_B3 = {"DIVIDENDO": "dividendo", "JRS CAP PROPRIO": "jcp"}
 
 
 def interpretar_aprovacoes_b3(bruto: bytes) -> list[dict]:
     """Proventos em dinheiro da página da empresa na B3: ISIN, tipo, data com, pagamento e data de aprovação. É a data
     de aprovação que decide a regra de transição dos dividendos (Lei 15.270/2025), e só a B3 publica ela."""
-    d = json.loads(bruto.decode("utf-8", errors="replace"))
-    if isinstance(d, str):          # a B3 devolve o JSON dentro de uma string
-        d = json.loads(d)
-    d = d[0] if isinstance(d, list) and d else d
     out = []
-    for x in (d or {}).get("cashDividends") or []:
+    for x in _abrir_b3(bruto).get("cashDividends") or []:
         tipo = _TIPO_B3.get(str(x.get("label") or "").strip().upper())
         aprov, dcom = _data_br(str(x.get("approvedOn") or "")), _data_br(str(x.get("lastDatePrior") or ""))
         if not (tipo and aprov and dcom and x.get("isinCode")):
@@ -247,7 +248,6 @@ def interpretar_aprovacoes_b3(bruto: bytes) -> list[dict]:
 
 def coletar_aprovacoes_b3(conn: sqlite3.Connection, ticker: str, fii: bool = False) -> int:
     """Uma consulta por empresa (raiz do código): grava as datas de aprovação de todos os papéis dela."""
-    import base64
     raiz = ticker.strip().upper()[:4]
     p = base64.b64encode(json.dumps({"issuingCompany": raiz, "language": "pt-br"}).encode()).decode()
     try:
@@ -284,47 +284,101 @@ def fila_de_aprovacoes(conn: sqlite3.Connection, hoje: date | None = None) -> li
     return fila
 
 
-# ------------------------------------------------------------------ proventos de fundo (B3)
-def interpretar_fundo_b3(bruto: bytes, isin: str) -> list[dict]:
-    """Proventos do fundo na B3, só os da cota negociada: a página mistura recibos de emissão e outras séries, com outro ISIN."""
+# ------------------------------------------------------------------ proventos (B3)
+_B3 = {"falhas": 0, "pausa_ate": 0.0}
+
+
+def _pedir_b3(url: str, pedido: dict, timeout: int) -> bytes:
+    """A B3 às vezes para de responder por minutos: depois de 5 falhas seguidas a coleta deixa ela quieta por 10 minutos."""
+    if time.time() < _B3["pausa_ate"]:
+        raise ConnectionError("B3 sem resposta há pouco")
+    try:
+        bruto = _get(url.format(p=base64.b64encode(json.dumps(pedido).encode()).decode()), timeout=timeout)
+    except Exception:
+        _B3["falhas"] += 1
+        if _B3["falhas"] >= 5:
+            _B3.update(falhas=0, pausa_ate=time.time() + 600)
+        raise
+    _B3["falhas"] = 0
+    return bruto or b""
+
+
+def _abrir_b3(bruto: bytes) -> dict:
     d = json.loads(bruto.decode("utf-8", errors="replace") or "null")
-    if isinstance(d, str):
+    if isinstance(d, str):          # a B3 devolve o JSON dentro de uma string
         d = json.loads(d or "null")
-    d = d[0] if isinstance(d, list) and d else d
+    return (d[0] if isinstance(d, list) and d else d) or {}
+
+
+def interpretar_proventos_b3(bruto: bytes, isin: str) -> list[dict]:
+    """Proventos do papel na página da B3, só os do ISIN negociado: ela mistura outras classes, recibos de emissão e séries."""
     out = []
-    for x in (d or {}).get("cashDividends") or []:
+    for x in _abrir_b3(bruto).get("cashDividends") or []:
         dcom, valor = _data_br(str(x.get("lastDatePrior") or "")), _num_br(str(x.get("rate") or ""))
         tipo = tipo_normalizado(str(x.get("label") or ""))
         if str(x.get("isinCode") or "").strip().upper() != isin or not dcom or not valor or valor <= 0 or tipo not in TIPOS_DINHEIRO:
             continue
+        pag = _data_br(str(x.get("paymentDate") or ""))
         out.append({"tipo": tipo, "tipo_original": str(x["label"]).strip(), "data_com": dcom, "valor": valor,
-                    "data_pagamento": _data_br(str(x.get("paymentDate") or ""))})
+                    "data_pagamento": pag if pag and pag < 21000101 else None})   # 31/12/9999 = a definir
     return out
 
 
-def coletar_fundo_b3(conn: sqlite3.Connection, ticker: str) -> int:
-    """A B3 publica só os últimos 12 meses: os proventos que já estavam guardados e saíram da janela continuam."""
-    import base64
+def interpretar_historico_b3(d: dict, classe: str) -> list[dict]:
+    """Histórico de proventos da empresa na B3, por ação e sem data de pagamento (antes de 1995 a moeda era outra)."""
+    out = []
+    for x in d.get("results") or []:
+        dcom, valor = _data_br(str(x.get("lastDatePriorEx") or "")), _num_br(str(x.get("valueCash") or ""))
+        tipo = tipo_normalizado(str(x.get("corporateAction") or ""))
+        if str(x.get("typeStock") or "").strip() != classe or not dcom or dcom < 19950101 or not valor or valor <= 0 or tipo not in TIPOS_DINHEIRO:
+            continue
+        out.append({"tipo": tipo, "tipo_original": str(x["corporateAction"]).strip(), "data_com": dcom, "data_pagamento": None,
+                    "valor": valor / (_num_br(str(x.get("ratio") or "")) or 1.0)})
+    return out
 
-    import etf_cvm
-    fundo = etf_cvm.fundo_b3(ticker)
-    tipo = CLASSES_B3.get((fundo or {}).get("classe"))
-    if not tipo:
+
+def _historico_b3(nome: str, classe: str, timeout: int) -> list[dict]:
+    out, pagina, paginas = [], 1, 1
+    while pagina <= paginas:
+        d = _abrir_b3(_pedir_b3(URL_B3_HISTORICO, {"language": "pt-br", "pageNumber": pagina, "pageSize": 100, "tradingName": nome}, timeout))
+        paginas = int((d.get("page") or {}).get("totalPages") or 0)
+        out += interpretar_historico_b3(d, classe)
+        pagina += 1
+    return out
+
+
+def coletar_b3(conn: sqlite3.Connection, ticker: str, timeout: int = 25) -> int:
+    """Proventos oficiais do papel. A B3 detalha só os últimos 12 meses: o que já estava guardado e saiu da janela continua.
+    Para ação ela também publica o histórico inteiro, relido a cada `VALIDADE_ANTIGOS_DIAS`."""
+    r = conn.execute("SELECT isin, codbdi FROM ativo_b3 WHERE ticker = ?", (ticker,)).fetchone()
+    if not r or not r[0]:
+        marcar_cobertura(conn, ticker, "b3", "sem_dados", 0)
         return 0
     try:
-        cnpj = etf_cvm.cnpj(ticker)
-        isin = conn.execute("SELECT isin FROM ativo_b3 WHERE ticker = ?", (ticker,)).fetchone()
-        if not cnpj or not isin or not isin[0]:
-            raise ValueError("sem CNPJ ou ISIN")
-        p = base64.b64encode(json.dumps({"cnpj": cnpj, "identifierFund": ticker[:4], "typeFund": tipo}).encode()).decode()
-        novos = interpretar_fundo_b3(_get(URL_B3_FUNDO.format(p=p), timeout=25) or b"", isin[0])
-        n = 0
-        if novos:
-            inicio = min(e["data_com"] for e in novos)
-            campos = ("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor")
-            velhos = [dict(zip(campos, r)) for r in conn.execute(
-                f"SELECT {', '.join(campos)} FROM evento WHERE ticker = ? AND fonte = 'b3' AND data_com < ?", (ticker, inicio))]
-            n = gravar_eventos(conn, ticker, velhos + novos, "b3")
+        if r[1] in CODBDI_FII:   # o número do tipo é obrigatório no pedido, mas a B3 responde qualquer fundo com ele
+            bruto = _pedir_b3(URL_B3_FUNDO, {"cnpj": "", "identifierFund": ticker[:4], "typeFund": 7}, timeout)
+        else:
+            bruto = _pedir_b3(URL_B3_EMPRESA, {"issuingCompany": ticker[:4], "language": "pt-br"}, timeout)
+        novos = interpretar_proventos_b3(bruto, r[0])
+        inicio = min((e["data_com"] for e in novos), default=99999999)
+        campos = ("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor")
+        velhos = [dict(zip(campos, x)) for x in conn.execute(
+            f"SELECT {', '.join(campos)} FROM evento WHERE ticker = ? AND fonte = 'b3' AND data_com < ?", (ticker, inicio))]
+        classe = CLASSE_B3.get(ticker[4:]) if r[1] in CODBDI_ACAO else None
+        lido = conn.execute("SELECT atualizado_em FROM cobertura_evento WHERE ticker = ? AND fonte = 'b3_historico'", (ticker,)).fetchone()
+        if classe and (not lido or lido[0][:10] <= (date.today() - timedelta(days=VALIDADE_ANTIGOS_DIAS)).isoformat()):
+            nome = str(_abrir_b3(bruto).get("tradingName") or "").strip()
+            historico = [e for e in _historico_b3(nome, classe, timeout) if e["data_com"] < inicio] if nome else []
+            if historico:   # o pagamento conhecido enquanto o provento estava na janela não se perde
+                guardados: dict[tuple, list] = {}
+                for e in sorted(velhos, key=lambda e: not e["data_pagamento"]):
+                    guardados.setdefault((e["tipo"], e["data_com"], round(e["valor"], 6)), []).append(e)
+                # datas em que a B3 trouxe valor novo: ali o guardado sem pagamento foi corrigido e sai; o resto que falta no histórico fica
+                corrigidas = {(e["tipo"], e["data_com"]) for e in historico if (e["tipo"], e["data_com"], round(e["valor"], 6)) not in guardados}
+                velhos = [achou.pop(0) if (achou := guardados.get((e["tipo"], e["data_com"], round(e["valor"], 6)))) else e for e in historico]
+                velhos += [e for k, resto in guardados.items() for e in resto if e["data_pagamento"] or k[:2] not in corrigidas]
+            marcar_cobertura(conn, ticker, "b3_historico", "ok" if historico else "sem_dados", len(historico))
+        n = gravar_eventos(conn, ticker, velhos + novos, "b3")
         marcar_cobertura(conn, ticker, "b3", "ok" if n else "sem_dados", n)
         return n
     except Exception as e:
@@ -332,16 +386,21 @@ def coletar_fundo_b3(conn: sqlite3.Connection, ticker: str) -> int:
         return 0
 
 
-def garantir_fundo_b3(ticker: str) -> None:
-    """Ficha aberta antes da coleta da semana: busca os proventos oficiais do fundo uma vez por dia."""
+def garantir_b3(ticker: str) -> None:
+    """Ficha aberta antes da coleta da semana: busca os proventos oficiais do papel uma vez por dia."""
     import bolsa_historica as bh
     import etf_cvm
-    etf_cvm.fundos_b3(baixar=True)   # lista guardada antes de o app conhecer Fiagro não traz o CNPJ deles
+    tk = (ticker or "").strip().upper()
     conn = bh.conectar()
     try:
-        r = conn.execute("SELECT atualizado_em FROM cobertura_evento WHERE ticker = ? AND fonte = 'b3'", (ticker,)).fetchone()
+        papel = conn.execute("SELECT codbdi FROM ativo_b3 WHERE ticker = ?", (tk,)).fetchone()
+        if not papel:
+            return
+        if papel[0] in ("13", "14"):
+            etf_cvm.fundos_b3(baixar=True)   # lista guardada antes de o app conhecer Fiagro não traz a classe deles
+        r = conn.execute("SELECT atualizado_em FROM cobertura_evento WHERE ticker = ? AND fonte = 'b3'", (tk,)).fetchone()
         if not r or r[0][:10] < date.today().isoformat():
-            coletar_fundo_b3(conn, ticker)
+            coletar_b3(conn, tk, timeout=8)
     except sqlite3.Error:
         pass
     finally:
@@ -349,31 +408,55 @@ def garantir_fundo_b3(ticker: str) -> None:
 
 
 def sem_repetidos(eventos: list) -> list:
-    """O mesmo provento em mais de uma fonte fica uma vez: Fundamentus, depois B3, depois Yahoo.
+    """O mesmo provento em mais de uma fonte fica uma vez: B3, depois Fundamentus, depois Yahoo.
 
-    O Yahoo já errou valor por 10 vezes (AAZQ11) e pula meses, por isso cede a qualquer provento da B3 perto dele."""
-    dia = lambda e: datetime.strptime(str(e["data_ex"]), "%Y%m%d")  # noqa: E731
-    b3 = [i for i, e in enumerate(eventos) if e["fonte"] == "b3"]
-    if not b3:
-        return list(eventos)
-    # cada provento do Fundamentus cobre um só da B3, o mais próximo: dois pagamentos no mesmo mês são dois proventos
-    pares = sorted((abs((dia(eventos[i]) - dia(f)).days), abs((eventos[i]["valor"] or 0) - (f["valor"] or 0)), i, j)
-                   for j, f in enumerate(eventos) if f["fonte"] == "fundamentus" and f["tipo"] in TIPOS_DINHEIRO
-                   for i in b3 if eventos[i]["tipo"] == f["tipo"] and abs((dia(eventos[i]) - dia(f)).days) <= 10)
+    A B3 publica o que a empresa ou o fundo informou. O Fundamentus arredonda rendimento de fundo para 2 casas (MXRF11
+    paga R$ 0,095 e lá sai R$ 0,10), repete alguns e não atualiza todos. O Yahoo pula meses e já errou valor por 10
+    vezes (AAZQ11). O histórico da B3 também tem buracos (FRAS3): onde ela não tem nada, vale o Fundamentus."""
+    eventos = [dict(e) for e in eventos]
+    dia = [date(e["data_ex"] // 10000, e["data_ex"] // 100 % 100, e["data_ex"] % 100).toordinal() for e in eventos]
+
+    def da(fonte: str) -> list[tuple[int, int]]:
+        return sorted((dia[i], i) for i, e in enumerate(eventos) if e["fonte"] == fonte and e["tipo"] in TIPOS_DINHEIRO and e["valor"])
+
+    def perto(lista: list[tuple[int, int]], d: int, folga: int) -> list[int]:
+        return [i for _, i in lista[bisect.bisect_left(lista, (d - folga, -1)):bisect.bisect_right(lista, (d + folga, len(eventos)))]]
+    b3, fund, yahoo = da("b3"), da("fundamentus"), da("yahoo_div")
+    # cada provento da B3 cobre um só do Fundamentus, o mais parecido: dois pagamentos no mesmo mês são dois proventos
+    pares = []
+    for d, i in b3:
+        for j in perto(fund, d, 10):
+            a, b = eventos[i], eventos[j]
+            dif, dias = abs(a["valor"] - b["valor"]) / max(a["valor"], b["valor"]), abs(dia[j] - d)
+            # valor bem diferente só é o mesmo provento na mesma data (erro do Fundamentus); nome diferente, também
+            if dif <= 0.01 and dias == 0 or a["tipo"] == b["tipo"] and (dias == 0 or dif <= 0.10):
+                pares.append((a["tipo"] != b["tipo"], dias, dif, i, j))
     fora, usados = set(), set()
-    for _, _, i, j in pares:
-        if i not in fora and j not in usados:
-            fora.add(i)
-            usados.add(j)
-    datas = [dia(eventos[i]) for i in b3]
-    return [e for i, e in enumerate(eventos)
-            if i not in fora and not (e["fonte"] == "yahoo_div" and any(abs((dia(e) - d).days) <= 20 for d in datas))]
+    for _, _, _, i, j in sorted(pares):
+        if i in usados or j in fora:
+            continue
+        usados.add(i)
+        fora.add(j)
+        if not eventos[i].get("data_pagamento"):   # o histórico da B3 não traz o pagamento
+            eventos[i]["data_pagamento"] = eventos[j].get("data_pagamento")
+    for d, j in fund:
+        if j in fora:
+            continue
+        e = eventos[j]
+        if any(eventos[i]["tipo"] == e["tipo"] for i in perto(b3, d, 0)):
+            fora.add(j)   # o Fundamentus repetiu o provento (AFHF11, EMET11)
+        elif e["tipo"] == "rendimento" and abs(e["valor"] - round(e["valor"], 2)) < 1e-9:
+            # casas que o Fundamentus cortou: só valem do Yahoo quando ele não ajustou o valor (até 4 casas)
+            certo = next((eventos[i]["valor"] for i in perto(yahoo, d, 3) if abs(eventos[i]["valor"] - round(eventos[i]["valor"], 4)) < 1e-9
+                          and abs(eventos[i]["valor"] - e["valor"]) <= 0.00501), None)
+            e["valor"] = certo or e["valor"]
+    fora |= {i for d, i in yahoo if perto(b3, d, 20)}
+    return [e for i, e in enumerate(eventos) if i not in fora]
 
 
 # ------------------------------------------------------------------ coleta por ativo
 def coletar_fundamentus(conn: sqlite3.Connection, ticker: str, fii: bool) -> int:
-    if fii:
-        coletar_fundo_b3(conn, ticker)
+    coletar_b3(conn, ticker)
     url = (URL_FUND_FII if fii else URL_FUND_ACAO).format(tk=ticker)
     try:
         bruto = _get(url)
@@ -458,10 +541,9 @@ def fila_de_coleta(conn: sqlite3.Connection, fonte: str, hoje: date | None = Non
         com_div = {r[0] for r in conn.execute("SELECT ticker FROM cobertura_evento WHERE fonte = 'yahoo_div' AND status != 'erro'")}
         cob = {tk: q for tk, q in cob.items() if tk in com_div}
     else:
-        # os proventos da B3 vêm junto com os do Fundamentus: Fiagro e FI-Infra sem eles voltam para a fila
-        from etf_cvm import fundo_b3
+        # os proventos da B3 vêm junto com os do Fundamentus: papel sem eles volta para a fila
         com_b3 = {r[0] for r in conn.execute("SELECT ticker FROM cobertura_evento WHERE fonte = 'b3' AND status != 'erro'")}
-        cob = {tk: q for tk, q in cob.items() if tk in com_b3 or (fundo_b3(tk) or {}).get("classe") not in CLASSES_B3}
+        cob = {tk: q for tk, q in cob.items() if tk in com_b3}
     carteira = [t for t in tickers_da_carteira() if t in info or conn.execute("SELECT 1 FROM ativo_b3 WHERE ticker=?", (t,)).fetchone()]
 
     def vencido(tk: str, dias: int) -> bool:

@@ -220,12 +220,12 @@ def variacao_oficial(ticker: str, preco: float | None, variacao: float | None) -
             conn = conectar()
             try:
                 linhas = conn.execute("""SELECT ticker, fonte, SUM(CASE WHEN tipo = 'jcp' THEN valor * 0.825 ELSE valor END) FROM evento WHERE data_ex = ? AND valor > 0
-                    AND tipo IN ('dividendo', 'jcp', 'rendimento', 'amortizacao') GROUP BY ticker, fonte ORDER BY fonte = 'fundamentus'""", (dia,)).fetchall()
+                    AND tipo IN ('dividendo', 'jcp', 'rendimento', 'amortizacao') GROUP BY ticker, fonte ORDER BY fonte = 'b3', fonte = 'fundamentus'""", (dia,)).fetchall()
             finally:
                 conn.close()
         except sqlite3.Error:
             linhas = []
-        _EX_HOJE.update(em=time.time(), dia=dia, mapa={r[0]: r[2] for r in linhas})   # o mesmo provento vem de duas fontes: vale o Fundamentus
+        _EX_HOJE.update(em=time.time(), dia=dia, mapa={r[0]: r[2] for r in linhas})   # o mesmo provento vem de mais de uma fonte: vale a B3, depois o Fundamentus
     provento = _EX_HOJE["mapa"].get(ticker.strip().upper())
     base = preco / (1 + variacao / 100) - provento if provento and variacao > -100 else 0
     return round((preco / base - 1) * 100, 2) if base > 0 else variacao

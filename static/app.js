@@ -1231,7 +1231,7 @@ async function carregarEstrategias() {
 const hojeLocalIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const CAL = { mes: hojeLocalIso().slice(0, 7), escopo: "carteira", eventos: [], dia: null };
 const MESES_PT = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-const TIPO_PT = { dividendo: "Dividendo", jcp: "JCP", rendimento_fii: "Rendimento", rendimento_fiagro: "Rendimento", dividendo_internacional: "Dividendo exterior", amortizacao: "Amortização" };
+const TIPO_PT = { dividendo: "Dividendo", jcp: "JCP", rendimento: "Rendimento", rendimento_fii: "Rendimento", rendimento_fiagro: "Rendimento", dividendo_internacional: "Dividendo exterior", amortizacao: "Amortização" };
 function moverMesCal(delta) {
   const [a, m] = CAL.mes.split("-").map(Number);
   const d = new Date(a, m - 1 + delta, 1);

@@ -830,10 +830,11 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                             "SELECT tipo, tipo_original, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE ticker=? AND tipo IN "
                             "('dividendo','jcp','rendimento') AND valor > 0", (tk,))]
                         from bolsa_eventos import sem_repetidos
+                        tem_fundamentus = any(e["fonte"] == "fundamentus" for e in evs)
                         evs = sem_repetidos(evs)
                     except Exception:
-                        evs = []
-                    if any(e["fonte"] == "fundamentus" for e in evs):
+                        evs, tem_fundamentus = [], False
+                    if tem_fundamentus:
                         evs = [e for e in evs if e["fonte"] != "yahoo_div"]  # o Yahoo junta tipos e repete o que já está aqui
             if not evs:   # a memória da bolsa ainda não tem os proventos deste papel: usa os que o app já buscou para a carteira
                 evs = _eventos_da_carteira(tk)
@@ -887,8 +888,8 @@ def _proventos_do_extrato(tickers: set) -> dict[str, list[dict]]:
     try:
         from db import conectar
         with conectar() as c:
-            linhas = c.execute("SELECT ticker, data, tipo, SUM(quantidade), MAX(valor_unitario), SUM(valor) FROM proventos_extrato "
-                               "GROUP BY ticker, data, tipo").fetchall()
+            linhas = c.execute("SELECT ticker, data, tipo, SUM(quantidade), CASE WHEN MIN(quantidade * valor_unitario) > 0 THEN SUM(quantidade * valor_unitario) / SUM(quantidade) ELSE MAX(valor_unitario) END, "
+                               "SUM(valor) FROM proventos_extrato GROUP BY ticker, data, tipo").fetchall()
     except Exception:
         return {}
     out: dict[str, list[dict]] = {}
@@ -910,15 +911,28 @@ def _conferir_com_extrato(out: list[dict], ano: int, tickers: set, de_outro_ano:
     usados: set[tuple] = set()
     compat = {"jcp": ("jcp",), "dividendo": ("dividendo", "rendimento"), "rendimento": ("rendimento", "dividendo")}
     for p in out:
+        if p.get("conferido_extrato"):   # parcela já acertada junto com outra do mesmo dia
+            continue
         cands = [(i, e) for i, e in enumerate(ext.get(p["ticker"], [])) if (p["ticker"], i) not in usados
                  and e["tipo"] in compat.get(p["tipo"], (p["tipo"],)) and abs((_d.fromisoformat(e["data"]) - _d.fromisoformat(p["pagamento"])).days) <= 7]
         if not cands:
             datas = [e["data"] for e in ext.get(p["ticker"], [])]
             p["fora_do_extrato"] = bool(datas) and min(datas) <= p["pagamento"] <= max(datas)
             continue
-        i, e = min(cands, key=lambda x: abs((_d.fromisoformat(x[1]["data"]) - _d.fromisoformat(p["pagamento"])).days))
+        i, e = min(cands, key=lambda x: (x[1]["tipo"] != p["tipo"], abs((_d.fromisoformat(x[1]["data"]) - _d.fromisoformat(p["pagamento"])).days)))
         usados.add((p["ticker"], i))
         bruto = _bruto_do_extrato(e, p["ticker"], p["data_com"])
+        partes = [x for x in out if (x["ticker"], x["tipo"], x["pagamento"]) == (p["ticker"], p["tipo"], p["pagamento"]) and not x.get("conferido_extrato")]
+        todas, cotas = ba.credito_das_parcelas(bruto, e["quantidade"], [x["valor_por_papel"] for x in partes], [x["_bruto"] for x in partes],
+                                               next(k for k, x in enumerate(partes) if x is p))
+        if todas:   # o extrato soma as parcelas do dia
+            esperado = sum(x["_bruto"] for x in partes)
+            for x in partes:
+                x["quantidade"] = cotas or x["quantidade"]
+                x["memoria_bruto"], x["conferido_extrato"] = x["bruto"], True
+                x["_bruto"] *= bruto / esperado
+                x["bruto"] = round(x["_bruto"], 2)
+            continue
         p["memoria_bruto"], p["conferido_extrato"] = p["bruto"], True
         p["bruto"], p["_bruto"] = round(bruto, 2), bruto
         if e["quantidade"]:
@@ -1011,8 +1025,10 @@ def _ficha_do_provento(ticker: str, tipo: str) -> str:
         return "exclusiva_fonte"
     if tipo == "jcp":
         return "jcp"
-    if tipo == "rendimento" or prov == "rendimento_isento":
+    if prov == "rendimento_isento":
         return "rendimento_isento"
+    if tipo == "rendimento":   # em ação é a correção (Selic) de um dividendo pago depois: não é lucro distribuído
+        return "conferir"
     return "dividendo_isento"
 
 
@@ -1116,8 +1132,9 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
                       "médio da carteira), por isso não gera DARF. O ganho vai em Rendimentos Sujeitos à Tributação Exclusiva; o valor "
                       "líquido e o IR retido estão no informe de rendimentos da corretora.")
     if any(p["ficha"] == "conferir" for p in provs):
-        avisos.append("Proventos de " + ", ".join(sorted({p["ticker"] for p in provs if p["ficha"] == "conferir"})) + " (ETF ou papel sem regra "
-                      "conhecida) ficaram em \"a conferir\": o tratamento depende do tipo de fundo; veja no informe da administradora.")
+        avisos.append("Proventos de " + ", ".join(sorted({p["ticker"] for p in provs if p["ficha"] == "conferir"})) + " (ETF, papel sem regra "
+                      "conhecida ou correção de dividendo de ação, que a B3 chama de RENDIMENTO) ficaram em \"a conferir\": veja o tratamento "
+                      "no informe da administradora ou da empresa.")
     if any(b["tipo"] == "renda_fixa" for b in bens):
         avisos.append("Renda fixa em Bens e Direitos pelo valor aplicado (custo). Os rendimentos (resgates e vencimentos: CDB e Tesouro em "
                       "Tributação Exclusiva, código 06; LCI e LCA em Isentos, código 12) e o CNPJ do emissor estão no informe do banco ou da corretora."

@@ -88,18 +88,23 @@ def amortizacoes_da_bolsa(tickers: list[str], conn=None) -> list[dict]:
     try:
         marcas = ",".join("?" * len(tickers))
         linhas = conn.execute(
-            f"SELECT ticker, data_ex, valor, fonte FROM evento WHERE ticker IN ({marcas}) AND tipo = 'amortizacao' "
+            f"SELECT ticker, tipo, data_ex, data_com, valor, fonte FROM evento WHERE ticker IN ({marcas}) AND tipo = 'amortizacao' "
             f"AND valor > 0 AND COALESCE(fonte, '') != 'inferido' ORDER BY ticker, data_ex, fonte", tickers).fetchall()
     finally:
         if fechar:
             conn.close()
-    saida, vistos = [], set()
-    for tk, dex, valor, fonte in linhas:
-        if not dex or (tk, dex) in vistos:
-            continue
-        vistos.add((tk, dex))
-        saida.append({"ticker": tk, "data": _iso(dex), "valor": float(valor), "fonte": fonte or ""})
-    return saida
+    from bolsa_eventos import sem_repetidos
+    por_papel: dict[str, list] = {}
+    for r in linhas:
+        e = dict(zip(("ticker", "tipo", "data_ex", "data_com", "valor", "fonte"), r))
+        if e["data_ex"]:
+            por_papel.setdefault(e["ticker"], []).append(e)
+    por_data: dict[tuple, dict] = {}
+    for tk, evs in por_papel.items():
+        for e in sem_repetidos(evs):   # parcelas do mesmo dia (FIEI3 em 2015) se somam
+            a = por_data.setdefault((tk, e["data_ex"]), {"ticker": tk, "data": _iso(e["data_ex"]), "valor": 0.0, "fonte": e["fonte"] or ""})
+            a["valor"] += float(e["valor"])
+    return list(por_data.values())
 
 
 def _custos_de_bonificacao() -> dict[str, list[tuple[str, float]]]:

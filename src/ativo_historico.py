@@ -400,9 +400,8 @@ def historico_ativo(ticker: str) -> dict:
     from lobos_v2 import classe_do_papel
     classe = classe_do_papel(tk)
     cota = classe in ("fii", "fiagro", "fi_infra", "etf", "fip", "pendente") or bdr.de_etf(tk)
-    if classe in ("fiagro", "fi_infra"):
-        from bolsa_eventos import garantir_fundo_b3
-        garantir_fundo_b3(tk)
+    from bolsa_eventos import garantir_b3
+    garantir_b3(tk)
     if bdr.eh_bdr(tk):
         bdr.garantir_proventos(tk)
     f = {} if cota else fundamentos(tk)
@@ -513,7 +512,7 @@ def historico_ativo(ticker: str) -> dict:
         "dy_anos": dy_anos,
         "meses_pagamento": meses,
         "proventos": lista_prov,
-        "proventos_fonte": ("Yahoo, na base de BDRs de hoje" if bdr.eh_bdr(tk) else "Memória da bolsa: Fundamentus + desdobramentos conferidos, na base de ações de hoje" if memoria
+        "proventos_fonte": ("B3 e Yahoo, na base de BDRs de hoje" if bdr.eh_bdr(tk) else "Memória da bolsa: B3 e Fundamentus + desdobramentos conferidos, na base de ações de hoje" if memoria
                             else "B3 (base local)" if tabela else "Yahoo Finance (data-ex, ajustado por desdobramento)"),
         "oficial": None if cota or bdr.eh_bdr(tk) else _oficial_cvm(tk, [] if so_cvm else f.get("trimestres") or []),
         "financeiro": cvm["financeiro"],

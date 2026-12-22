@@ -37,7 +37,7 @@
           <button class="sync-usar" id="sync-usar" type="button">Continuar em segundo plano</button>
           <p class="sync-entrar-dica" id="sync-entrar-dica" hidden>Não precisa esperar: o download continua sozinho em segundo plano e o progresso fica no aviso do canto da tela.</p>
         </div>
-        <p class="sync-nota">Pregões oficiais da B3, proventos do Fundamentus, desdobramentos do Yahoo, inflação e CDI do Banco Central. Cada evento é conferido contra o preço. Tudo fica no seu computador e funciona sem internet.</p>
+        <p class="sync-nota">Pregões oficiais da B3, proventos da B3 e do Fundamentus, desdobramentos do Yahoo, inflação e CDI do Banco Central. Cada evento é conferido contra o preço. Tudo fica no seu computador e funciona sem internet.</p>
       </div>`;
     document.body.appendChild(ov);
 

@@ -969,9 +969,8 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
             f_atual = indicadores_da_b3(tk, "bdr", float(c_dict["preco"]), f_atual, db_path=db_path)
         if bdr.financeiro(tk):
             sem_sentido = list(acao_cvm.SEM_SENTIDO_FINANCEIRO)
-    if a_dict["classe"] in ("fiagro", "fi_infra"):
-        from bolsa_eventos import garantir_fundo_b3
-        garantir_fundo_b3(tk)
+    from bolsa_eventos import garantir_b3
+    garantir_b3(tk)
     lentes = cruzar_lentes_empresa(tk, classe=(a_dict.get("classe") or "acao_br"), db_path=db_path)
     if a_dict["classe"] == "etf":
         from etf_cvm import fundo_b3

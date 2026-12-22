@@ -707,6 +707,10 @@ def avaliar_fundo(ticker: str, b3: dict | None, fundo: dict | None) -> dict:
         "cotistas": int(fundo["cotistas"]) if fundo.get("cotistas") else None,
         "segmento_declarado": fundo.get("segmento"),
         "nome_cvm": fundo.get("nome"),
+        "informe": {k: fundo.get(k) for k in ("data", "cnpj", "isin", "administrador", "administrador_cnpj", "administrador_site",
+                                                   "administrador_email", "inicio", "publico_alvo", "prazo", "exercicio",
+                                                   "gestao", "mandato", "patrimonio", "cotas")},
+        "rendimentos_12m": (b3 or {}).get("dpa_12m"),
         "tipo_fundo": fundo.get("tipo"),
         "sinais": sinais,
         "fonte": " + ".join(x for x in [fundo.get("fonte"), (b3 or {}).get("fonte")] if x),
@@ -751,30 +755,60 @@ def _lentes_de_fundo(tk: str, ident: dict, b3: dict | None) -> dict:
             "metodologias": metodologias, "divergencias": divergencias}
 
 
-def classe_do_papel(ticker: str) -> str:
-    """Classe pelo cadastro da carteira; fora dela, pelo ISIN da B3 (CTF = cota de fundo)."""
+def classe_do_papel(ticker: str, db_path: str | None = None, classe_mercado: str = "") -> str:
+    """Classe coerente do papel, só com evidência local (sem rede, sem chutar pelo final 11 ou pelo CTF).
+
+    Ordem: evidência forte da B3/CVM local (fii/fiagro/etf/fi_infra/bdr) > classe da memória de mercado
+    específica > cadastro da carteira específico > cota confirmada sem tipo ("pendente") > cadastro genérico
+    > ação/unit com evidência > "acao_br" (padrão histórico dos chamadores).
+    """
     tk = ticker.strip().upper()
+    ev: dict = {}
+    try:
+        from fii_cvm import classe_pelo_local
+        ev = classe_pelo_local(tk) or {}
+    except Exception:
+        ev = {}
+    ev_classe = (ev.get("classe") or "").lower()
+    if ev_classe in ("fii", "fiagro", "etf", "fi_infra", "bdr"):
+        return ev_classe
+    mkt = (classe_mercado or "").strip().lower()
+    if mkt and mkt not in ("acao_br", "outros", "fundo", "pendente"):
+        return mkt
+    cad = ""
     try:
         from db import conectar
-        with conectar() as c:
+        with conectar(db_path) as c:
             r = c.execute("SELECT classe FROM ativos WHERE UPPER(ticker) = ? LIMIT 1", (tk,)).fetchone()
         if r and r["classe"]:
-            return r["classe"]
+            cad = str(r["classe"]).strip().lower()
     except Exception:
         pass
-    try:
-        from fii_cvm import isin_do_ticker
-        isin = isin_do_ticker(tk) or ""
-        if isin[6:9] == "CTF":
-            return "fii"
-    except Exception:
-        pass
+    if cad and cad not in ("acao_br", "outros", "fundo", "pendente"):
+        return cad
+    if ev_classe == "pendente" or ev.get("confirmado_cota"):
+        return "pendente"
+    if mkt:
+        return mkt
+    if cad:
+        return cad
+    if ev_classe:
+        return ev_classe
     return "acao_br"
 
 
 def cruzar_lentes_empresa(ticker: str, classe: str = "acao_br", setor: str = "", db_path: str | None = None) -> dict:
     """Executa simultaneamente todas as metodologias aplicáveis e explica divergências reais."""
     tk = ticker.strip().upper()
+    pedida = (classe or "").strip().lower()
+    if pedida in ("", "acao_br"):
+        # chamador sem classe (padrão) ou com o genérico: resolve pela evidência local antes de analisar como ação
+        try:
+            classe = classe_do_papel(tk, db_path=db_path)
+        except Exception:
+            classe = pedida or "acao_br"
+    else:
+        classe = pedida
     ident = identificar_ativo(tk, classe=classe, setor_informado=setor)
     if classe == "acao_br":
         try:
@@ -783,7 +817,7 @@ def cruzar_lentes_empresa(ticker: str, classe: str = "acao_br", setor: str = "",
         except Exception:
             pass
     b3 = memoria_b3(tk)
-    if classe == "fii":
+    if classe in ("fii", "fiagro", "pendente"):
         return _lentes_de_fundo(tk, ident, b3)
     demo = carregar_demonstracao(tk, db_path=db_path, preco_ref=(b3 or {}).get("preco"))
 

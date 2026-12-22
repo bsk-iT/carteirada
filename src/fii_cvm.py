@@ -25,6 +25,12 @@ IDADE_MAX_DIAS = 7
 _CACHE: dict = {}
 
 
+def _sem_acento(txt: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(txt or ""))
+    return "".join(c for c in s if not unicodedata.combining(c)).upper()
+
+
 def _baixar(url: str, destino: str, idade_max_dias: float | None) -> bool:
     if os.path.isfile(destino) and os.path.getsize(destino) > 1000:
         if idade_max_dias is None or time.time() - os.path.getmtime(destino) < idade_max_dias * 86400:
@@ -87,6 +93,13 @@ def _ler_fii(zp: str, ano: int, por_isin: dict) -> None:
             "mandato": g.get("Mandato"),
             "gestao": g.get("Tipo_Gestao"),
             "administrador": g.get("Nome_Administrador"),
+            "administrador_cnpj": g.get("CNPJ_Administrador"),
+            "administrador_site": g.get("Site"),
+            "administrador_email": g.get("Email"),
+            "inicio": g.get("Data_Funcionamento"),
+            "publico_alvo": g.get("Publico_Alvo"),
+            "prazo": g.get("Prazo_Duracao"),
+            "exercicio": g.get("Encerramento_Exercicio_Social"),
             "vp_cota": _n(c.get("Valor_Patrimonial_Cotas")),
             "patrimonio": _n(c.get("Patrimonio_Liquido")),
             "cotas": _n(c.get("Cotas_Emitidas")),
@@ -116,14 +129,21 @@ def _ler_fiagro(zp: str, am: str, por_isin: dict) -> None:
         })
 
 
-def indice() -> dict[str, list[dict]]:
-    """ISIN -> registros mensais (do mais velho ao mais novo) dos últimos ~2 anos de informes."""
+def indice(baixar: bool = True) -> dict[str, list[dict]]:
+    """ISIN -> registros mensais (do mais velho ao mais novo) dos últimos ~2 anos de informes.
+
+    baixar=False lê só os zips já em cache (busca/ficha sem rede).
+    """
     os.makedirs(CACHE, exist_ok=True)
     hoje = date.today()
     arquivos = []
+
+    def _tem(zp: str, url: str, idade) -> bool:
+        return _baixar(url, zp, idade) if baixar else (os.path.isfile(zp) and os.path.getsize(zp) > 1000)
+
     for ano in (hoje.year - 1, hoje.year):
         zp = os.path.join(CACHE, f"inf_mensal_fii_{ano}.zip")
-        if _baixar(URL_FII.format(ano=ano), zp, None if ano < hoje.year else IDADE_MAX_DIAS):
+        if _tem(zp, URL_FII.format(ano=ano), None if ano < hoje.year else IDADE_MAX_DIAS):
             arquivos.append(("fii", str(ano), zp))
     for i in range(1, 14):  # Fiagro sai um arquivo por mês; o do mês corrente ainda não existe
         a, m = hoje.year, hoje.month - i
@@ -131,7 +151,7 @@ def indice() -> dict[str, list[dict]]:
             a, m = a - 1, m + 12
         am = f"{a}{m:02d}"
         zp = os.path.join(CACHE, f"inf_mensal_fiagro_{am}.zip")
-        if _baixar(URL_FIAGRO.format(am=am), zp, None if i > 2 else IDADE_MAX_DIAS):
+        if _tem(zp, URL_FIAGRO.format(am=am), None if i > 2 else IDADE_MAX_DIAS):
             arquivos.append(("fiagro", am, zp))
     chave = [(z, os.path.getmtime(z)) for _, _, z in arquivos]
     if _CACHE.get("chave") == chave:
@@ -151,6 +171,144 @@ def indice() -> dict[str, list[dict]]:
     return por_isin
 
 
+def registro_b3(ticker: str) -> dict | None:
+    """Consulta local sem cache negativo: a sincronização pode cadastrar o papel durante a sessão."""
+    import sqlite3
+    import bolsa_historica as bh
+    tk = (ticker or "").strip().upper()
+    if not tk:
+        return None
+    if not os.path.isfile(bh.caminho_banco()):
+        return None
+    reg = None
+    try:
+        conn = bh.conectar()
+        try:
+            r = conn.execute(
+                "SELECT nome, especificacao, codbdi, isin FROM ativo_b3 WHERE ticker = ?", (tk,)
+            ).fetchone()
+            risin = conn.execute(
+                "SELECT isin FROM ticker_isin WHERE ticker = ? ORDER BY ultimo DESC LIMIT 1", (tk,)
+            ).fetchone()
+        finally:
+            conn.close()
+        if r or risin:
+            reg = {
+                "nome": (r["nome"] or "").strip() if r else None,
+                "especificacao": (r["especificacao"] or "").strip().upper() if r else None,
+                "codbdi": str(r["codbdi"] or "").strip() if r and r["codbdi"] else None,
+                "isin": ((risin[0] if risin else None) or (r["isin"] if r else None) or "").strip().upper() or None,
+            }
+    except sqlite3.OperationalError:
+        return None
+    return reg
+
+
+def classe_pelo_local(ticker: str) -> dict:
+    """Classe do papel só com evidência local (sem rede), sem chutar pelo final 11 nem pelo CTF isolado.
+
+    Retorna {ticker, classe, subtipo, nome, isin, codbdi, confirmado_cota, fonte}.
+    classe: fii/fiagro/etf/fi_infra/bdr/acao_br quando a evidência decide; "pendente" quando o papel está
+    confirmado como cota de fundo (ISIN CTF ou codbdi 14 da B3) mas nada confiável diz qual fundo é;
+    None quando não há evidência local nenhuma.
+    """
+    tk = (ticker or "").strip().upper()
+    out = {"ticker": tk, "classe": None, "subtipo": None, "nome": None, "isin": None,
+           "codbdi": None, "confirmado_cota": False, "fonte": None}
+    if not tk:
+        return out
+    reg = registro_b3(tk) or {}
+    out.update(isin=reg.get("isin"), codbdi=reg.get("codbdi"), nome=reg.get("nome") or None)
+    isin = out["isin"]
+    nome_b3 = _sem_acento(out["nome"])
+    espec = (reg.get("especificacao") or "").upper()
+    codbdi = out["codbdi"] or ""
+
+    def _decide(classe: str, subtipo: str, fonte: str, nome: str | None = None) -> dict:
+        out.update(classe=classe, subtipo=subtipo, fonte=fonte, confirmado_cota=True)
+        if nome:
+            out["nome"] = nome
+        return out
+
+    # 1) Informe mensal da CVM já em cache: ISIN presente = FII ou Fiagro, sem margem para chute.
+    if isin and (isin[6:9] == "CTF" or codbdi in ("12", "13", "14")):
+        try:
+            regs = indice(baixar=False).get(isin) or []
+        except Exception:
+            regs = []
+        if regs:
+            ult = regs[-1]
+            if (ult.get("tipo") or "").lower() == "fiagro":
+                return _decide("fiagro", "FIAGRO", "Informe mensal Fiagro da CVM (cache local)", ult.get("nome"))
+            return _decide("fii", "FII", f"Informe mensal {ult.get('tipo') or 'FII'} da CVM (cache local)", ult.get("nome"))
+
+    # 2) Código de distribuição da B3 no COTAHIST: é a bolsa que separa o que negocia.
+    if codbdi == "12":
+        return _decide("fii", "FII", "B3 (codbdi 12)")
+    if codbdi == "13":
+        return _decide("fiagro", "FIAGRO", "B3 (codbdi 13)")
+    if codbdi == "14" and (espec.startswith("CI") or (isin and isin[6:9] == "CTF")):
+        eh_agro = "FIAGRO" in nome_b3 or "CADEIAS PRODUTIVAS" in nome_b3 or "AGROINDUSTRIAL" in nome_b3
+        if nome_b3.startswith("FII ") or ("IMOBILIARIO" in nome_b3 and not eh_agro):
+            return _decide("fii", "FII", "B3 (codbdi 14, nome do papel)")
+        if eh_agro:
+            return _decide("fiagro", "FIAGRO", "B3 (codbdi 14, nome do papel)")
+        if ("ETF" in nome_b3 or "FUNDO DE INDICE" in nome_b3 or nome_b3.startswith(("ISHARES", "IT NOW", "TREND", "TRD ", "INVESTO"))):
+            return _decide("etf", "ETF", "B3 (codbdi 14, nome do papel)")
+        if ("INFRA" in nome_b3 or "INCENTIVAD" in nome_b3) and "FIP" not in nome_b3 and "PARTICIPA" not in nome_b3:
+            return _decide("fi_infra", "FI-INFRA", "B3 (codbdi 14, nome do papel)")
+    if codbdi in ("34", "35", "36"):
+        out.update(classe="bdr", subtipo="BDR", fonte="B3 (codbdi 34/35/36)")
+        return out
+    if codbdi in ("02", "05", "06", "07", "08"):
+        if espec.startswith("UNT"):
+            out.update(classe="acao_br", subtipo="UNIT", fonte="B3 (especificação UNT)")
+            return out
+        if espec.startswith("DR"):
+            out.update(classe="bdr", subtipo="BDR", fonte="B3 (especificação DR)")
+            return out
+        if espec.startswith("ON"):
+            out.update(classe="acao_br", subtipo="ON", fonte="B3 (especificação ON)")
+            return out
+        if espec.startswith("PN"):
+            out.update(classe="acao_br", subtipo="PN", fonte="B3 (especificação PN)")
+            return out
+
+    # 3) Registro curado local por raiz (só tickers B3 de fundo, sufixo 11): setor de FII/ETF do cadastro decide.
+    # O sufixo só limita a consulta; quem decide é o registro curado da raiz, nunca o final do ticker.
+    if tk.endswith("11") and re.fullmatch(r"[A-Z]{4}\d{1,2}", tk):
+        try:
+            from identidade import identificar_ativo
+            ident = identificar_ativo(tk, classe="acao_br")
+            if ident.get("fonte_classificacao") == "registro_canonico_cvm_b3":
+                sid, companhia = ident.get("setor_id") or "", ident.get("companhia") or ""
+                if sid == "fii_tijolo":
+                    return _decide("fii", "FII", "Registro curado local", companhia)
+                if sid == "fii_papel_credito":
+                    if "FIAGRO" in companhia.upper():
+                        return _decide("fiagro", "FIAGRO", "Registro curado local", companhia)
+                    return _decide("fii", "FII", "Registro curado local", companhia)
+                if sid == "etf_indice":
+                    return _decide("etf", "ETF", "Registro curado local", companhia)
+        except Exception:
+            pass
+
+    # 4) CTF isolado (meio do ISIN) só confirma cota de fundo; sem o item 1/2/3, não diz qual fundo.
+    if (isin and isin[6:9] == "CTF") or (codbdi == "14" and espec.startswith("CI")):
+        return _decide("pendente", "PENDENTE", "B3: cota de fundo sem tipo confiável")
+
+    # 5) Unit pela composição oficial na CVM (ações por papel > 1).
+    if tk.endswith("11"):
+        try:
+            from demonstracoes import acoes_por_papel
+            if acoes_por_papel(tk) > 1:
+                out.update(classe="acao_br", subtipo="UNIT", fonte="Composição CVM da unit")
+                return out
+        except Exception:
+            pass
+    return out
+
+
 def isin_do_ticker(ticker: str) -> str | None:
     try:
         import bolsa_historica as bh
@@ -164,12 +322,15 @@ def isin_do_ticker(ticker: str) -> str | None:
         return None
 
 
-def dados_fundo(ticker: str) -> dict:
-    """Último informe do fundo + variação do valor patrimonial da cota em 12 meses."""
+def dados_fundo(ticker: str, baixar: bool = True) -> dict:
+    """Último informe do fundo + variação do valor patrimonial da cota em 12 meses.
+
+    baixar=False lê só os zips já em cache (quem decide classe na busca não pode ir à rede).
+    """
     isin = isin_do_ticker(ticker)
     if not isin:
         return {"ok": False, "motivo": "Papel sem ISIN na memória da B3."}
-    regs = [r for r in indice().get(isin, []) if r.get("vp_cota")]
+    regs = [r for r in indice(baixar=baixar).get(isin, []) if r.get("vp_cota")]
     if not regs:
         return {"ok": False, "isin": isin,
                 "motivo": "A CVM não publicou o ISIN deste fundo no informe mensal, então não dá para ligar o papel ao fundo com segurança."}

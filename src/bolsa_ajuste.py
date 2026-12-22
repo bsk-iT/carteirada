@@ -12,6 +12,7 @@ nada é copiado, então um evento novo corrige na hora todos os números que dep
 """
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import sqlite3
@@ -28,6 +29,7 @@ from bolsa_eventos import TIPOS_DINHEIRO
 TIPOS_RENDA = ("dividendo", "jcp", "rendimento")
 
 LIMITE_SALTO = 0.45          # variação diária acima disso, sem evento, vira aviso
+TOLERANCIA_MARCA_DIAS = 20   # marca até esse tanto depois de um ex com valor conta como sendo dele, não como provento sem valor
 PROPORCOES_LIMPAS = [2, 3, 4, 5, 8, 10, 20, 25, 50, 100, 200, 500, 1000]
 TOLERANCIA_INFERIDO = 0.03
 MERCADO_CALMO = 0.05  # só deduz desdobramento em dia em que a ação mediana andou menos que isso
@@ -477,8 +479,69 @@ def _serie(conn: sqlite3.Connection, tk: str, desde: int | None, inteira: bool =
     }
 
 
+def _grupos_marca_ex(conn: sqlite3.Connection, linha: list[dict]) -> list[tuple[int, int]]:
+    """Sequências de marca ex da B3 na linha: (primeiro, último pregão marcado) de cada provento marcado.
+
+    Mesma regra de `marcas_por_ano`: a marca fica alguns pregões seguidos e um provento novo
+    começa depois de mais de 5 dias corridos sem marca. Sem a tabela (base antiga), volta []."""
+    datas: set[int] = set()
+    for sg in linha:
+        try:
+            rows = conn.execute(
+                "SELECT data FROM marca_ex WHERE ticker = ? AND data BETWEEN ? AND ? ORDER BY data",
+                (sg["ticker"], sg["de"], sg["ate"]))
+        except sqlite3.OperationalError:
+            return []
+        datas.update(r[0] for r in rows)
+    grupos: list[tuple[int, int]] = []
+    for d in sorted(datas):
+        if grupos and (_dt(d) - _dt(grupos[-1][1])).days <= 5:
+            grupos[-1] = (grupos[-1][0], d)
+        else:
+            grupos.append((d, d))
+    return grupos
+
+
+def _base_total(datas: list[int], grupos: list[tuple[int, int]], valorizados: list[int]) -> int | None:
+    """Primeiro pregão de onde o retorno com reinvestimento (`a`) compara com o preço (`c`) até o fim da série.
+
+    A base segura existe quando, dali em diante, toda marca ex da B3 tem provento com valor aplicado no
+    ajuste. Com marca sem valor no meio, a base passa a ser o pregão anterior ao primeiro provento com
+    valor depois da última dessas marcas. Sem provento com valor depois da última marca sem valor, e sem
+    nenhum com valor na série, não há base segura: None.
+
+    A marca conta como coberta se o provento com valor caiu dentro dela ou até `TOLERANCIA_MARCA_DIAS`
+    antes do primeiro pregão marcado: a B3 nem sempre marca já na data ex (papel sem pregão naquele dia,
+    ou a marca que some e volta dias depois do mesmo ex, p.ex. PETR4/WEGE3/BBAS3), e isso não é provento
+    sem valor. Ex distinto com menos de 20 dias do anterior fica coberto por este critério (aceito:
+    provento em dinheiro a menos de 20 dias de outro é raro; o mensal mais curto dista 28)."""
+    if not datas:
+        return None
+    vals = sorted({v for v in valorizados if datas[0] <= v <= datas[-1]})
+    if not vals:
+        return None
+    sem_valor = []
+    for ini, fim in grupos:
+        if not (datas[0] <= ini <= datas[-1]):
+            continue
+        j = bisect.bisect_right(vals, fim) - 1
+        if j < 0 or (_dt(ini) - _dt(vals[j])).days > TOLERANCIA_MARCA_DIAS:
+            sem_valor.append(ini)
+    if not sem_valor:
+        return datas[0]
+    k = bisect.bisect_right(vals, max(sem_valor))
+    if k >= len(vals):
+        return None
+    j = bisect.bisect_left(datas, vals[k]) - 1
+    return datas[j] if j >= 0 else datas[0]
+
+
 def precos_para_pagina(ticker: str) -> dict | None:
-    """Mesmo formato que a página do ativo usava do Yahoo, agora da memória local. None se não cobre o ativo."""
+    """Mesmo formato que a página do ativo usava do Yahoo, agora da memória local. None se não cobre o ativo.
+
+    `total_desde` (ISO) marca onde o retorno total começa a ser comparável ao preço: a série de preço vai
+    inteira de `t[0]`, mas o `a` só vale daquela data. Chave presente com None quando a cobertura de valores
+    não basta; ausente quando o ativo não tem provento com valor nem marca na série (total = preço)."""
     try:
         s = serie(ticker)
     except sqlite3.Error:
@@ -502,7 +565,7 @@ def precos_para_pagina(ticker: str) -> dict | None:
         for e in s["eventos"] if not e.get("futuro") and e["tipo"] in TIPOS_DINHEIRO and e["valor"]
     )
     desd = sorted((_d(e["data_ex"]), e.get("proporcao") or f"{e['fator']:g}:1") for e in s["eventos"] if e["tipo"] in ("desdobramento", "grupamento", "bonificacao"))
-    return {
+    out = {
         "ok": True,
         "t": [_d(x) for x in s["datas"]],
         "c": [round(x, 4) for x in s["ajustado_desdobramento"]],
@@ -512,6 +575,28 @@ def precos_para_pagina(ticker: str) -> dict | None:
         "fonte": "B3 (série histórica oficial) + Fundamentus + Yahoo, guardados no seu computador",
         "avisos_memoria": s["avisos"],
     }
+    try:
+        conn = bh.conectar()
+        try:
+            grupos = _grupos_marca_ex(conn, s["linha"])
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        grupos = []
+    datas_s, nom_s = s["datas"], s["nominal"]
+
+    def aplicado(e: dict) -> bool:
+        # mesmo corte de `_ajustar`: provento a 90%+ do preço anterior não entra no `a`
+        # shortcut: ex na primeira data da fatia usa o preço anterior fora dela, quando houver
+        j = bisect.bisect_left(datas_s, e["data_ex"]) - 1
+        return j < 0 or not (nom_s[j] > 0 and float(e["valor"]) / nom_s[j] >= 0.9)
+
+    vals = [e["data_ex"] for e in s["eventos"]
+            if not e.get("futuro") and e["tipo"] in TIPOS_DINHEIRO and e["valor"] and aplicado(e)]
+    if any(datas_s[0] <= v <= datas_s[-1] for v in vals) or any(datas_s[0] <= ini <= datas_s[-1] for ini, _ in grupos):
+        base = _base_total(datas_s, grupos, vals)
+        out["total_desde"] = _d(base) if base else None
+    return out
 
 
 # ------------------------------------------------------------------ renda (a lente do investidor de dividendos)

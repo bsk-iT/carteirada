@@ -8,6 +8,10 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css" />
   <link rel="stylesheet" href="/temas.css" />
+  <link rel="stylesheet" href="/graficos.css" />
+  <link rel="stylesheet" href="/fii_analise.css" />
+  <link rel="stylesheet" href="/fii_composicao.css" />
+  <link rel="stylesheet" href="/fii_rendimentos.css" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
@@ -323,18 +327,18 @@
 
           <div class="table-wrap" data-paginar="25">
             <table>
-              <thead>
+              <thead id="thead-mercado">
                 <tr>
-                  <th>Ativo</th>
-                  <th>Tipo e setor</th>
-                  <th class="num">Preço</th>
-                  <th class="num">Hoje</th>
-                  <th class="num">P/L</th>
-                  <th class="num">P/VP</th>
-                  <th class="num">DY</th>
-                  <th class="num">ROIC</th>
-                  <th class="num">ROE</th>
-                  <th class="num" title="Quanto o preço está abaixo (+) ou acima (−) do valor justo de Graham">Margem Graham</th>
+                  <th scope="col" data-ord="ticker" aria-sort="none"><button type="button" class="ord-btn">Ativo</button></th>
+                  <th scope="col" data-ord="tipo" aria-sort="none"><button type="button" class="ord-btn">Tipo e setor</button></th>
+                  <th scope="col" data-ord="preco" aria-sort="none" class="num"><button type="button" class="ord-btn">Preço</button></th>
+                  <th scope="col" data-ord="variacao_pct" aria-sort="none" class="num"><button type="button" class="ord-btn">Hoje</button></th>
+                  <th scope="col" data-ord="pl" aria-sort="none" class="num"><button type="button" class="ord-btn">P/L</button></th>
+                  <th scope="col" data-ord="pvp" aria-sort="none" class="num"><button type="button" class="ord-btn">P/VP</button></th>
+                  <th scope="col" data-ord="dy_pct" aria-sort="none" class="num"><button type="button" class="ord-btn">DY</button></th>
+                  <th scope="col" data-ord="roic" aria-sort="none" class="num"><button type="button" class="ord-btn">ROIC</button></th>
+                  <th scope="col" data-ord="roe" aria-sort="none" class="num"><button type="button" class="ord-btn">ROE</button></th>
+                  <th scope="col" data-ord="graham_margem_pct" aria-sort="none" class="num" title="Quanto o preço está abaixo (+) ou acima (−) do valor justo de Graham"><button type="button" class="ord-btn">Margem Graham</button></th>
                   <th></th>
                 </tr>
               </thead>
@@ -1373,8 +1377,13 @@
 
   <script src="/fluido.js"></script>
   <script src="/terminal_chart.js"></script>
+  <script src="/graficos.js"></script>
   <script src="/app.js"></script>
   <script src="/pregao.js"></script>
+  <script src="/rentabilidade.js"></script>
+  <script src="/fii_analise.js"></script>
+  <script src="/fii_composicao.js"></script>
+  <script src="/fii_rendimentos.js"></script>
   <script src="/ativo.js"></script>
   <script src="/renda.js"></script>
   <script src="/carteira.js"></script>

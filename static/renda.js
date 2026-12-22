@@ -20,15 +20,19 @@
     ["inicio", "Desde o início", () => "1994-07-01"],
   ];
 
-  function montarBola(root, tk) {
+  function montarBola(root, tk, baseFii = "") {
     if (!root) return;
-    if (BN.tk !== tk) { BN.tk = tk; BN.dados = null; }
+    if (BN.tk !== tk || BN.baseFii !== baseFii) {
+      BN.tk = tk; BN.baseFii = baseFii; BN.dados = null; BN.pedido++;
+      if (BN.desde < baseFii) BN.desde = baseFii;
+    }
+    const inicios = baseFii ? INICIOS.filter(([k, , data]) => k === "inicio" || data() >= baseFii) : INICIOS;
     root.innerHTML = `
       <div class="card bn-card">
         <div class="bn-controles">
           <div class="bn-grupo"><span class="bn-rot">Começar</span>
-            <div class="seg bn-inicios">${INICIOS.map(([k, t]) => `<button class="seg-btn" data-bn-ini="${k}">${t}</button>`).join("")}</div>
-            <input type="date" class="bn-data" id="bn-data" value="${BN.desde}" min="1986-01-02" max="${iso(new Date())}" aria-label="Data de início">
+            <div class="seg bn-inicios">${inicios.map(([k, t]) => `<button class="seg-btn" data-bn-ini="${k}">${baseFii && k === "inicio" ? "Desde a cobertura" : t}</button>`).join("")}</div>
+            <input type="date" class="bn-data" id="bn-data" value="${BN.desde}" min="${baseFii || "1986-01-02"}" max="${iso(new Date())}" aria-label="Data de início">
           </div>
           <div class="bn-grupo"><label class="bn-rot" for="bn-valor">Valor inicial</label><input id="bn-valor" class="bn-num" type="number" min="1" step="100" value="${BN.valor}"></div>
           <div class="bn-grupo"><label class="bn-rot" for="bn-aporte">Aporte por mês</label><input id="bn-aporte" class="bn-num" type="number" min="0" step="50" value="${BN.aporte}"></div>
@@ -37,13 +41,34 @@
         <div id="bn-resultado" class="bn-resultado"><p class="muted">Rodando a simulação…</p></div>
       </div>`;
     root.querySelectorAll("[data-bn-ini]").forEach((b) => (b.onclick = () => {
-      const it = INICIOS.find((x) => x[0] === b.dataset.bnIni); BN.desde = it[2](); root.querySelector("#bn-data").value = BN.desde; simular(root);
+      const it = inicios.find((x) => x[0] === b.dataset.bnIni);
+      BN.desde = baseFii && it[0] === "inicio" ? baseFii : it[2]();
+      root.querySelector("#bn-data").value = BN.desde;
+      simular(root);
     }));
     let t = null;
     const mudou = () => { clearTimeout(t); t = setTimeout(() => {
-      BN.desde = root.querySelector("#bn-data").value || BN.desde;
-      BN.valor = Math.max(1, Number(root.querySelector("#bn-valor").value) || 10000);
-      BN.aporte = Math.max(0, Number(root.querySelector("#bn-aporte").value) || 0);
+      if (!root.isConnected) return;
+      const data = root.querySelector("#bn-data");
+      if (!data.value || !data.checkValidity()) {
+        BN.pedido++;
+        BN.dados = null;
+        root.querySelector("#bn-resultado").textContent = `Escolha uma data entre ${dataBR(data.min)} e ${dataBR(data.max)}.`;
+        return;
+      }
+      const valor = root.querySelector("#bn-valor"), aporte = root.querySelector("#bn-aporte");
+      const valorRuim = !(Number(valor.value) >= 1), aporteRuim = aporte.validity.badInput || Number(aporte.value) < 0;
+      valor.setAttribute("aria-invalid", valorRuim);
+      aporte.setAttribute("aria-invalid", aporteRuim);
+      if (valorRuim || aporteRuim) {
+        BN.pedido++;
+        BN.dados = null;
+        root.querySelector("#bn-resultado").innerHTML = `<p role="alert">${valorRuim ? "Informe um valor inicial de pelo menos R$ 1." : "O aporte por mês não pode ser negativo."}</p>`;
+        return;
+      }
+      BN.desde = data.value;
+      BN.valor = Number(valor.value);
+      BN.aporte = Number(aporte.value);
       BN.reinvestir = root.querySelector("#bn-reinv").checked;
       simular(root);
     }, 350); };
@@ -54,7 +79,12 @@
   async function simular(root) {
     const id = ++BN.pedido;
     const q = new URLSearchParams({ ticker: BN.tk, desde: BN.desde, valor: BN.valor, aporte: BN.aporte, reinvestir: BN.reinvestir ? "1" : "0" });
-    root.querySelectorAll("[data-bn-ini]").forEach((b) => b.classList.toggle("on", INICIOS.find((x) => x[0] === b.dataset.bnIni)[2]() === BN.desde));
+    root.querySelectorAll("[data-bn-ini]").forEach(b => {
+      const k = b.dataset.bnIni;
+      const data = BN.baseFii && k === "inicio" ? BN.baseFii : INICIOS.find(x => x[0] === k)[2]();
+      b.classList.toggle("on", data === BN.desde);
+      b.setAttribute("aria-pressed", data === BN.desde);
+    });
     try {
       const r = await (await fetch("/api/bolsa/bola-de-neve?" + q)).json();
       if (id !== BN.pedido) return;
@@ -68,6 +98,7 @@
 
   function pintarBola(root, r, animar) {
     const el = root.querySelector("#bn-resultado");
+    const unidades = BN.baseFii ? "cotas" : "ações";
     const c = r.comparacao || {};
     const g = c.gastando_os_proventos || {};
     const ganhoRenda = r.reinvestindo && g.renda_mensal ? r.renda_mensal / Math.max(g.renda_mensal, 0.01) : null;
@@ -81,19 +112,19 @@
       <div class="bn-hero">
         <p class="bn-frase">Começando com ${brl(BN.valor, 0)} em ${dataBR(r.desde)}${BN.aporte ? ` e ${brl(BN.aporte, 0)} por mês` : ""}, hoje você teria</p>
         <div class="bn-numeros">
-          <div><b class="bn-grande" id="bn-q">0</b><span>ações ${esc(r.ticker)}</span></div>
+          <div><b class="bn-grande" id="bn-q">0</b><span>${unidades} ${esc(r.ticker)}</span></div>
           <div class="bn-sep">que pagam</div>
           <div><b class="bn-grande bn-renda" id="bn-r">R$ 0</b><span>por mês, hoje</span></div>
         </div>
         ${r.reinvestindo ? `<p class="bn-explica">Você comprou <b>${int(r.acoes_seu_dinheiro)}</b> com o seu dinheiro. As outras <b class="bn-dest">${int(r.acoes_dos_proventos)}</b> foram compradas pelos próprios proventos.${ganhoRenda && ganhoRenda > 1.05 ? ` Por isso a renda é <b>${ganhoRenda.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}x</b> a de quem gastou os proventos.` : ""}</p>`
-          : `<p class="bn-explica">Gastando os proventos, você recebeu <b>${brl(r.recebido_total, 0)}</b> ao longo do caminho e ficou com as mesmas ${int(r.quantidade_final)} ações.</p>`}
+          : `<p class="bn-explica">Gastando os proventos, você recebeu <b>${brl(r.recebido_total, 0)}</b> ao longo do caminho e ficou com as mesmas ${int(r.quantidade_final)} ${unidades}.</p>`}
       </div>
       <div class="bn-chart">
-        <div class="bn-leitura" id="bn-leitura">Passe o mouse num ano</div>
+        <div class="bn-leitura" id="bn-leitura" aria-live="polite">Selecione um ano para ver a evolução.</div>
         <div class="bn-area">
           <div class="bn-cols">${anos.map((a, i) => {
             const hs = (a.acoes_seu_dinheiro / maxQ) * 100, hp = (a.acoes_dos_proventos / maxQ) * 100;
-            return `<div class="bn-col ${a.parcial ? "parcial" : ""}" data-i="${i}" style="--d:${animar && !reduzir ? i * 35 : 0}ms"><i class="bn-prov" style="height:${hp}%"></i><i class="bn-seu" style="height:${hs}%"></i></div>`;
+            return `<button type="button" aria-label="Detalhar ${a.ano}" class="bn-col ${a.parcial ? "parcial" : ""}" data-i="${i}" style="--d:${animar && !reduzir ? i * 35 : 0}ms"><i class="bn-prov" style="height:${hp}%"></i><i class="bn-seu" style="height:${hs}%"></i></button>`;
           }).join("")}</div>
           <svg class="bn-linha" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pontos.join(" ")}" vector-effect="non-scaling-stroke"/></svg>
           ${(() => { const k = anos.map((a) => !a.parcial).lastIndexOf(true); if (k < 0) return ""; const a = anos[k];
@@ -101,13 +132,13 @@
           ${(r.marcos || []).map((m) => { const i = marcoIdx(m); return i < 0 ? "" : `<div class="bn-marco" style="left:${((i + 0.5) / n) * 100}%"><span>${m.tipo === "devolveu" ? "Se pagou" : "Virada"}</span></div>`; }).join("")}
         </div>
         <div class="bn-eixo">${anos.map((a, i) => `<span>${n <= 16 || i % Math.ceil(n / 12) === 0 || i === n - 1 ? a.ano : ""}</span>`).join("")}</div>
-        <div class="bn-legenda"><span><i class="lg-seu"></i>Ações compradas com o seu dinheiro</span><span><i class="lg-prov"></i>Ações compradas pelos proventos</span><span><i class="lg-renda"></i>Renda por mês no ano</span></div>
+        <div class="bn-legenda"><span><i class="lg-seu"></i>Compras com seu dinheiro</span><span><i class="lg-prov"></i>Compras com proventos</span><span><i class="lg-renda"></i>Renda por mês no ano</span></div>
       </div>
       ${(r.marcos || []).length ? `<div class="bn-marcos">${r.marcos.map((m) => `<div class="bn-marco-item ${m.tipo}"><b>${m.tipo === "virada" ? m.data.toString().slice(0, 4) : mesAno(m.data)}</b><span>${esc(m.texto)}</span></div>`).join("")}</div>` : ""}
       <div class="bn-compara">
-        <div class="${r.reinvestindo ? "ativo" : ""}"><span>Reinvestindo</span><b>${brl(c.reinvestindo?.renda_mensal)}<small>/mês</small></b><em>${int(c.reinvestindo?.quantidade_final)} ações · ${brl(c.reinvestindo?.patrimonio, 0)}</em></div>
-        <div class="${!r.reinvestindo ? "ativo" : ""}"><span>Gastando os proventos</span><b>${brl(g.renda_mensal)}<small>/mês</small></b><em>${int(g.quantidade_final)} ações · ${brl(g.patrimonio, 0)} com o que recebeu</em></div>
-        <div><span>Mesmo dinheiro no CDI</span><b>${brl(c.cdi_mesmo_dinheiro, 0)}</b><em>${c.cdi_mesmo_dinheiro && r.patrimonio ? (r.patrimonio >= c.cdi_mesmo_dinheiro ? `a ação rendeu ${brl(r.patrimonio - c.cdi_mesmo_dinheiro, 0)} a mais` : `o CDI rendeu ${brl(c.cdi_mesmo_dinheiro - r.patrimonio, 0)} a mais`) : ""}</em></div>
+        <div class="${r.reinvestindo ? "ativo" : ""}"><span>Reinvestindo</span><b>${brl(c.reinvestindo?.renda_mensal)}<small>/mês</small></b><em>${int(c.reinvestindo?.quantidade_final)} ${unidades} · ${brl(c.reinvestindo?.patrimonio, 0)}</em></div>
+        <div class="${!r.reinvestindo ? "ativo" : ""}"><span>Gastando os proventos</span><b>${brl(g.renda_mensal)}<small>/mês</small></b><em>${int(g.quantidade_final)} ${unidades} · ${brl(g.patrimonio, 0)} com o que recebeu</em></div>
+        <div><span>Mesmo dinheiro no CDI</span><b>${brl(c.cdi_mesmo_dinheiro, 0)}</b><em>${c.cdi_mesmo_dinheiro && r.patrimonio ? (r.patrimonio >= c.cdi_mesmo_dinheiro ? `o ativo rendeu ${brl(r.patrimonio - c.cdi_mesmo_dinheiro, 0)} a mais` : `o CDI rendeu ${brl(c.cdi_mesmo_dinheiro - r.patrimonio, 0)} a mais`) : ""}</em></div>
         <div><span>Investido, em reais de hoje</span><b>${brl(c.investido_em_reais_de_hoje, 0)}</b><em>${brl(r.investido, 0)} corrigidos pela inflação (IPCA)</em></div>
       </div>
       <div class="bn-rodape">
@@ -116,16 +147,22 @@
         <span>Troco em caixa: <b>${brl(r.caixa)}</b></span>
       </div>
       ${(r.avisos || []).map((a) => `<p class="bn-aviso">${esc(a)}</p>`).join("")}
-      <p class="bn-nota">Compra só ações inteiras, como na vida real; o troco espera a próxima compra. Provento entra no dia do pagamento, JCP já com o IR retido (15% até 2025, 17,5% de 2026 em diante) e dividendo acima de R$ 50 mil no mês da mesma empresa com os 10%. Desdobramentos e bonificações conferidos contra o preço. Sem corretagem.</p>`;
+      <p class="bn-nota">Compra só ${unidades} inteiras; o troco espera a próxima compra. Provento entra no dia do pagamento.${BN.baseFii ? "" : " JCP com IR retido (15% até 2025, 17,5% de 2026 em diante) e dividendo acima de R$ 50 mil no mês da mesma empresa com os 10%."} Desdobramentos e bonificações conferidos contra o preço. Sem corretagem.</p>`;
     contar(el.querySelector("#bn-q"), r.quantidade_final, int);
     contar(el.querySelector("#bn-r"), r.renda_mensal, (v) => brl(v));
     const leit = el.querySelector("#bn-leitura");
-    el.querySelector(".bn-cols").addEventListener("mousemove", (e) => {
+    const colunas = el.querySelector(".bn-cols");
+    function detalhar(e) {
       const col = e.target.closest(".bn-col"); if (!col) return;
       const a = anos[Number(col.dataset.i)];
-      leit.innerHTML = `<b>${a.ano}${a.parcial ? " (até hoje)" : ""}</b> · ${int(a.acoes_seu_dinheiro + a.acoes_dos_proventos)} ações na base de hoje (${int(a.acoes_dos_proventos)} dos proventos)${a.acoes_na_epoca && Math.round(a.acoes_na_epoca) !== Math.round(a.acoes_seu_dinheiro + a.acoes_dos_proventos) ? `, eram ${int(a.acoes_na_epoca)} na época` : ""} · renda ${brl(a.renda_mensal)}/mês · recebido até aqui ${brl(a.recebido_acumulado, 0)} · patrimônio ${brl(a.patrimonio, 0)}`;
+      leit.innerHTML = `<b>${a.ano}${a.parcial ? " (até hoje)" : ""}</b> · ${int(a.acoes_seu_dinheiro + a.acoes_dos_proventos)} ${unidades} na base de hoje (${int(a.acoes_dos_proventos)} dos proventos)${a.acoes_na_epoca && Math.round(a.acoes_na_epoca) !== Math.round(a.acoes_seu_dinheiro + a.acoes_dos_proventos) ? `, eram ${int(a.acoes_na_epoca)} na época` : ""} · renda ${brl(a.renda_mensal)}/mês · recebido até aqui ${brl(a.recebido_acumulado, 0)} · patrimônio ${brl(a.patrimonio, 0)}`;
+    }
+    colunas.addEventListener("mouseover", detalhar);
+    colunas.addEventListener("focusin", detalhar);
+    colunas.addEventListener("click", detalhar);
+    colunas.addEventListener("mouseleave", () => {
+      if (!colunas.contains(document.activeElement)) leit.textContent = "Selecione um ano para ver a evolução.";
     });
-    el.querySelector(".bn-cols").addEventListener("mouseleave", () => (leit.textContent = "Passe o mouse num ano"));
     if (animar && !reduzir) requestAnimationFrame(() => el.querySelector(".bn-cols").classList.add("cresce"));
     else el.querySelector(".bn-cols").classList.add("cresce", "sem-anim");
   }

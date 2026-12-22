@@ -61,7 +61,6 @@ function renderSubnav(tab) {
 }
 function irParaAba(tab) {
   const area = AREA_DA_ABA[tab];
-  if (ABA_ATUAL && ABA_ATUAL !== tab && ABA_ATUAL !== "ativo") window._abaAnterior = ABA_ATUAL;
   ABA_ATUAL = tab;
   if (area && tab !== "ativo") { ULTIMA_ABA[area.id] = tab; localStorage.setItem("ultima_aba_area", JSON.stringify(ULTIMA_ABA)); }
   document.querySelectorAll(".nav-item[data-area]").forEach((x) => x.classList.toggle("active", area && x.dataset.area === area.id));
@@ -438,7 +437,7 @@ function renderGauge(classes, total) {
 }
 
 const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", etf: "ETF", bdr: "BDR", acao_eua: "Ação EUA", cripto: "Cripto", renda_fixa: "Renda fixa", unit: "Unit", indice: "Índice", fundo: "Fundo" };
-function rotuloClasse(c) { return ROTULO_CLASSE[c] || String(c || "").replace(/_/g, " "); }
+function rotuloClasse(c) { return c === "pendente" ? "Classe pendente" : ROTULO_CLASSE[c] || String(c || "").replace(/_/g, " "); }
 
 function nivelConcentracao(hhi) {
   const h = Number(hhi);
@@ -537,7 +536,8 @@ async function carregarMercado(force = false) {
 /* A tabela "Todos os ativos da B3" tem um dono só: o catálogo da memória local
    (carregarCatalogoMemoriaB3). Antes duas funções escreviam nela com colunas diferentes
    e a de baixo deslocava tudo uma casa (o preço de Graham aparecia embaixo de ROE). */
-let _mercadoMf = "todos";
+let _mercadoMf = "todos", _mercadoItens = [], _mercadoOrdemTxt = "";
+const _mercadoOrd = { k: null, dir: 1 };
 function renderMercado() {
   if (ABA_ATUAL === "mercado") carregarCatalogoMemoriaB3(document.getElementById("mercado-busca")?.value || "", _mercadoMf);
 }
@@ -942,6 +942,7 @@ document.getElementById("form-add").addEventListener("submit", async (e) => {
     window.toast?.(`${tk} já estava na carteira: somei na posição. Agora são ${num(resp.quantidade)}, preço médio ${fmtBRL(resp.preco_medio)}.`, "ok", 9000);
     if (resp.sem_data > 0) window.toast?.(`${num(resp.sem_data)} de ${tk} ainda estão sem data. Informe em Proventos, no card "Faltam as datas".`, "info", 12000);
   } else window.toast?.(`${tk} entrou na carteira.`, "ok");
+  if (resp.ok) window.dispatchEvent(new CustomEvent("carteirada:posicao", { detail: tk }));
   if (resp.aviso) window.toast?.(resp.aviso, "info", 12000);
   window.CarteiraAvancada?.recarregar();   // a lista de posições volta em menos de 1 s; o resto do app atualiza em seguida
   await carregarEstado();
@@ -1268,7 +1269,7 @@ function renderDiaCal(dia, resumoMes) {
   const linhas = lista.slice(0, dia ? 200 : 12).map((e) => `<tr>
       <td><strong>${esc(e.ticker)}</strong></td><td class="muted">${esc(TIPO_PT[e.tipo_evento] || e.tipo_evento)}</td>
       <td class="num">${fmtD(e.data_com)}</td><td class="num">${fmtD(e.data_pagamento)}</td>
-      <td class="num">R$ ${fmtNum(e.valor_por_ativo, 4)}</td>
+      <td class="num" title="Valor exato: R$ ${fmtNum(e.valor_por_ativo, 8)}">${fmtBRL(e.valor_por_ativo)}</td>
       <td class="num">${e.quantidade_elegivel === 0 || e.valor_bruto == null ? "—" : fmtBRL(e.valor_bruto)}</td>
       <td class="num">${e.quantidade_elegivel === 0 || e.imposto_retido == null ? "—" : e.imposto_retido > 0 ? "− " + fmtBRL(e.imposto_retido) : '<span class="muted">sem imposto</span>'}</td>
       <td class="num">${e.quantidade_elegivel === 0 ? '<span class="muted" title="Pelo seu extrato, você não tinha o ativo na data-com">sem direito</span>' : e.valor_liquido != null ? `<strong>${fmtBRL(e.valor_liquido)}</strong>` : "—"}</td>
@@ -2343,7 +2344,7 @@ if (_gsInput && _gsDD) {
       if (!itens.length) {
         _gsDD.innerHTML = `<div class="muted" style="padding:10px;font-size:12px">Nenhum ativo encontrado para "${esc(q)}" (${d.tempo_ms} ms).</div>`;
       } else {
-        _gsDD.innerHTML = `<div class="muted" style="padding:4px 8px;font-size:12px">${d.total_encontrados} resultado(s) em ${d.tempo_ms} ms · ↑↓ navegar · Enter abre a empresa</div>` + itens.map((x, idx) => `<div class="gs-item${idx === 0 ? " kb-active" : ""}">
+        _gsDD.innerHTML = `<div class="muted" style="padding:4px 8px;font-size:12px">${d.total_encontrados} resultado(s) em ${d.tempo_ms} ms · ↑↓ navegar · Enter abre o ativo</div>` + itens.map((x, idx) => `<div class="gs-item${idx === 0 ? " kb-active" : ""}">
           <div style="flex:1;min-width:0">
             <div onclick="definirAtivoContexto('${esc(x.ticker)}');acaoRapidaAtivo('raiox','${esc(x.ticker)}')" style="cursor:pointer">
               <strong>${esc(x.ticker)}</strong> <span class="muted">${esc(x.nome)}</span>
@@ -2575,10 +2576,18 @@ async function carregarCatalogoMemoriaB3(q = "", mf = "todos") {
   if (!q && mf === "todos" && !setor) { MERCADO_TODOS = itens; pintarVitrineMercado(); }
   const meta = document.getElementById("mercado-meta");
   if (meta) meta.textContent = setor
-    ? `${fmtNum(itens.length, 0)} ${itens.length === 1 ? "ação" : "ações"} do setor ${setor}${q ? ` para "${q}"` : ""}, da mais negociada à menos negociada.`
-    : `${fmtNum(itens.length, 0)} ${itens.length === 1 ? "ativo" : "ativos"}${q ? ` para "${q}"` : ""}, do mais negociado ao menos negociado.`;
+    ? `${fmtNum(itens.length, 0)} ${itens.length === 1 ? "ação" : "ações"} do setor ${setor}${q ? ` para "${q}"` : ""}`
+    : `${fmtNum(itens.length, 0)} ${itens.length === 1 ? "ativo" : "ativos"}${q ? ` para "${q}"` : ""}`;
+  _mercadoItens = itens;
+  _mercadoOrdemTxt = meta ? meta.textContent : "";
+  pintarTabelaMercado();
+}
+function pintarTabelaMercado() {
+  const meta = document.getElementById("mercado-meta"), coluna = document.querySelector(`#thead-mercado [data-ord="${_mercadoOrd.k}"]`);
+  if (meta) meta.textContent = _mercadoOrdemTxt + (coluna ? `, por ${coluna.textContent.trim()}, ${_mercadoOrd.dir > 0 ? "do menor ao maior" : "do maior ao menor"}.` : ", do mais negociado ao menos negociado.");
   const tb = document.getElementById("tbody-mercado");
   if (tb) {
+    const itens = Ordem.aplicar(_mercadoItens, _mercadoOrd, (x, k) => (k === "tipo" ? `${rotuloClasse(x.classe)} ${x.setor || ""}` : x[k]));
     tb.innerHTML = itens.map((x) => `<tr class="radar-row-click" onclick="abrirRaioX('${esc(x.ticker)}')">
       <td><div class="cel-ativo"><strong>${esc(x.ticker)}</strong>${x.favorito ? " ★" : ""}<small>${esc((x.nome || "").slice(0, 34))}</small></div></td>
       <td><div class="cel-ativo"><span>${esc(rotuloClasse(x.classe))}</span><small>${esc(x.setor && x.setor.toLowerCase() !== String(x.classe).toLowerCase() ? x.setor : "")}</small></div></td>
@@ -2594,6 +2603,12 @@ async function carregarCatalogoMemoriaB3(q = "", mf = "todos") {
     </tr>`).join("") || '<tr><td colspan="11" class="muted">Sem ativos na memória local ainda. Clique em "Sincronizar B3".</td></tr>';
   }
 }
+
+document.getElementById("thead-mercado")?.addEventListener("click", (ev) => {
+  if (!Ordem.clicar(ev, _mercadoOrd)) return;
+  ev.currentTarget.closest("[data-paginar]")?.dispatchEvent(new Event("paginar:inicio"));
+  pintarTabelaMercado();
+});
 
 async function abrirRaioX(ticker) {
   // Toda empresa agora tem página própria (crises, lobos, dividendos, concorrentes)
@@ -2702,7 +2717,8 @@ document.querySelectorAll("#mercado-filtros .f-pill").forEach((b) => b.addEventL
   _mercadoMf = b.dataset.mf;
   carregarCatalogoMemoriaB3(document.getElementById("mercado-busca")?.value || "", b.dataset.mf);
 }));
-ganchoAba("mercado", () => carregarCatalogoMemoriaB3());
+// volta com a busca e o filtro que estavam marcados
+ganchoAba("mercado", () => carregarCatalogoMemoriaB3(document.getElementById("mercado-busca")?.value || "", _mercadoMf));
 ganchoAba("descobertas", () => { carregarNovidades(); carregarRadarInteligente(true); });
 ganchoAba("radar-div", () => { carregarFiltrosSalvosDiv(); carregarRadarDiv(); });
 
@@ -3429,10 +3445,19 @@ setInterval(()=>{
   document.addEventListener("focusout", () => setTimeout(aplicarPendentes, 300));
   // F5 ou reabrir o navegador: volta para a tela em que estava. O endereço guarda a tela (#/alertas, #/ativo/PETR4).
   const ROLAGEM = "carteirada_rolagem";
+  // Cada tela aberta entra no histórico do navegador, para a seta e o botão do mouse voltarem. A rolagem de cada
+  // endereço fica guardada para a volta cair no mesmo lugar.
+  const alturas = {};
+  if (!location.hash) history.replaceState(null, "", "#/overview"); // sem isto o primeiro "voltar" sairia do aplicativo
+  let naTela = location.hash;
+  document.addEventListener("click", () => { alturas[naTela] = window.scrollY; }, true);
   window.addEventListener("carteirada:aba", (ev) => setTimeout(() => {
     const tk = ev.detail === "ativo" && window.AtivoPagina?.atual ? window.AtivoPagina.atual() : "";
     const h = "#/" + ev.detail + (tk ? "/" + encodeURIComponent(tk) : "");
-    if (location.hash !== h) history.replaceState(null, "", h);
+    // mesmo endereço em outra caixa (#/ativo/petr4) é a mesma tela: corrige sem criar entrada nova
+    if (location.hash.toLowerCase() === h.toLowerCase()) history.replaceState(history.state, "", h);
+    else history.pushState({ interno: true }, "", h);
+    naTela = h;
   }, 0));
   window.addEventListener("pagehide", () => sessionStorage.setItem(ROLAGEM, JSON.stringify({ h: location.hash, y: window.scrollY })));
   function voltarAoLugar() {
@@ -3450,6 +3475,8 @@ setInterval(()=>{
     if (!m || !document.getElementById("tab-" + m[1])) return;
     if (m[1] === "ativo") { if (m[2] && window.AtivoPagina) window.AtivoPagina.abrir(decodeURIComponent(m[2])); }
     else if (!document.getElementById("tab-" + m[1]).classList.contains("active")) irParaAba(m[1]);
+    const y = alturas[location.hash];
+    if (y) setTimeout(() => window.scrollTo(0, y), 60);
   });
   // depois de recarregar por atualização: volta para onde estava
   const voltar = sessionStorage.getItem(CHAVE);

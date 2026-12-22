@@ -437,12 +437,14 @@ window.tituloPainel = function (el, texto) {
     document.body.appendChild(painel);
   }
   document.addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector("dialog[open]")) return;
     const el = document.activeElement;
     const digitando = el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
     if (e.key === "Escape") {
       if (painel) { mostrarAtalhos(); return; }
       if (digitando) { el.blur(); return; }
+      const mais = document.getElementById("fii-mais");
+      if (mais?.offsetWidth && mais.getAttribute("aria-expanded") === "true") { mais.click(); mais.focus(); return; }
       const v = document.getElementById("at-voltar");
       if (v && document.getElementById("tab-ativo").classList.contains("active")) v.click();
       return;
@@ -514,6 +516,7 @@ window.tituloPainel = function (el, texto) {
     caixa.innerHTML = '<div class="gaveta-corpo"><div class="ficha-cab"><strong></strong><button type="button" class="ficha-x" aria-label="Fechar">×</button></div></div>';
     const corpo = caixa.firstElementChild;
     caixa.querySelector("strong").textContent = titulo;
+    caixa.setAttribute("aria-label", titulo);
     if (form.dataset.ajuda) { const p = document.createElement("p"); p.className = "gaveta-ajuda"; p.textContent = form.dataset.ajuda; corpo.appendChild(p); }
     const btn = document.createElement("button");
     btn.type = "button";
@@ -523,7 +526,9 @@ window.tituloPainel = function (el, texto) {
     btn.setAttribute("aria-haspopup", "dialog");
     const destino = form.dataset.botaoEm ? document.querySelector(form.dataset.botaoEm) : (form.dataset.botao === "aqui" ? null : acoesDoCard(form.closest(".card")));
     if (destino) destino.appendChild(btn); else form.parentNode.insertBefore(btn, form);
-    form.parentNode.insertBefore(caixa, form);
+    // O cadastro também abre na ficha de ativo, quando a aba Carteira está oculta.
+    if (form.id === "form-add") document.body.appendChild(caixa);
+    else form.parentNode.insertBefore(caixa, form);
     corpo.appendChild(form);
     // botões de ação vão para o rodapé da gaveta
     const acoes = [...form.children].filter((x) => x.tagName === "BUTTON");
@@ -713,6 +718,7 @@ window.tituloPainel = function (el, texto) {
       ultimo = todas.length;
       aplicar();
     }
+    box.addEventListener("paginar:inicio", () => { pagina = 0; });
     obs = new MutationObserver(ler);
     obs.observe(box, { childList: true, subtree: true });
     ler();

@@ -22,6 +22,11 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# Arquivos auxiliares do SQLite e pastas de trabalho dos agentes
+*.db-*
+.omp/
+.impeccable/
+
 # Sistema / IDE
 .DS_Store
 .vscode/

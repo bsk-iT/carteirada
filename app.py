@@ -370,6 +370,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos)|graficos|rentabilidade)\.(css|js)", p):
+            mime = "text/css" if p.endswith(".css") else "application/javascript"
+            return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
             return self._send_file(os.path.join(STATIC_DIR, "style.css"), "text/css; charset=utf-8")
         if p == "/temas.css":
@@ -733,6 +736,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(ao_vivo([t for t in (q.get("tickers") or [""])[0].split(",") if t]))
         if p in ("/api/bolsa/serie", "/api/bolsa/renda", "/api/bolsa/bola-de-neve", "/api/bolsa/ranking-renda", "/api/bolsa/ultimos-proventos"):
             return self._send_json(*_rota_bolsa(p, qs))
+        if p == "/api/benchmarks":
+            import benchmarks
+            chave = (qs.get("id") or [""])[0].strip()
+            return self._send_json(benchmarks.serie(chave) if chave else {"ok": True, "itens": benchmarks.catalogo()})
+        if p in ("/api/fii/analise", "/api/fii/composicao", "/api/fii/rendimentos"):
+            tk = (qs.get("ticker") or [""])[0].strip().upper()
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk):
+                return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
+            if p == "/api/fii/analise":
+                from fii_analise import analise
+                return self._send_json(analise(tk, (qs.get("indice") or ["CDI"])[0],
+                                               (qs.get("desde") or [""])[0], (qs.get("ate") or [""])[0]))
+            if p == "/api/fii/composicao":
+                from fii_composicao import composicao
+                return self._send_json(composicao(tk, (qs.get("trimestre") or [""])[0]))
+            from fii_rendimentos import rendimentos
+            return self._send_json(rendimentos(tk))
         if p == "/api/ativo/historico":
             return self._send_json(historico_ativo((qs.get("ticker") or [""])[0]))
         if p == "/api/precos":
@@ -743,7 +763,7 @@ class Handler(BaseHTTPRequestHandler):
             if not tk.replace("^", "").isalnum():
                 return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
             px = precos_ativo(tk)
-            return self._send_json({k: px.get(k) for k in ("ok", "erro", "t", "c", "a", "fonte")})
+            return self._send_json({k: px[k] for k in ("ok", "erro", "t", "c", "a", "fonte", "total_desde") if k in px})
         if p == "/api/ativo/estrategias":
             return self._send_json(estrategias_do_ativo((qs.get("ticker") or [""])[0]))
         if p == "/api/ativo/concorrentes":

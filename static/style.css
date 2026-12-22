@@ -1088,6 +1088,8 @@ form.form-polido .pill-btn, .form-actions .pill-btn { height: 36px; padding: 0 1
 .bn-area { position: relative; height: 260px; border-bottom: 1px solid var(--line-strong); }
 .bn-cols { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 3px; }
 .bn-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; cursor: default; }
+button.bn-col { border: 0; background: none; min-width: 0; padding: 0; cursor: pointer; }
+button.bn-col:focus-visible { outline: 2px solid var(--text); }
 .bn-col i { display: block; transform: scaleY(0); transform-origin: bottom; transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.3, 1) var(--d, 0ms); }
 .bn-cols.cresce .bn-col i { transform: scaleY(1); }
 .bn-cols.sem-anim .bn-col i { transition: none; }
@@ -2944,6 +2946,49 @@ table.ir-bens { table-layout: fixed; width: 100%; min-width: 960px; }
 #subnav:has(.at-head) { align-items: stretch; }
 #subnav:has(.at-head) > .at-voltar { align-self: flex-start; padding-left: var(--pad); }
 #subnav:has(.at-head) > .at-abas { align-self: center; max-width: 100%; }
+.at-fii .at-nome { white-space: normal; overflow-wrap: anywhere; }
+#fii-metricas .num, .fii-conteudo :is(.fr-kpi, .fii-a-kpi, .fc-kpi) .num { text-align: left; }
+#fii-metricas, .fii-cadastro { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; grid-column: 1 / -1; }
+#fii-metricas .at-kpi { padding: 0; border: 0; }
+.fii-cadastro { margin: 10px 0 22px; }
+#at-corpo .fii-cadastro { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.fii-cad-tit { margin: 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; }
+.at-preco-ctl { display: flex; flex-wrap: wrap; gap: 8px; }
+.fii-cadastro dt { color: var(--text-2); font-size: 13px; }
+.fii-cadastro dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 500; }
+#fii-mais, html.privado #fii-posicao .num { display: none; }
+html.privado #fii-posicao h3::after { content: " · Valores ocultos"; }
+#fii-outras { display: contents; }
+#at-corpo summary { cursor: pointer; padding-block: 10px; font-weight: 600; }
+#at-corpo:has(.fii-conteudo), .fii-conteudo { min-width: 0; }
+#subnav:has(.at-fii), #tab-ativo:has(.fii-conteudo) { --muted: var(--text-2); }
+:is([data-paleta^="twitter-"], [data-paleta^="firecrawl-"]) :is(#subnav:has(.at-fii), #tab-ativo:has(.fii-conteudo)) { --sobre-ambar: #101010; }
+.fii-conteudo :is(.fii-a-tabela .fii-a-falta, .fr-tag-ok, .fc-aviso) { color: var(--text); }
+.fii-conteudo :is(.fc-twrap, .fii-a-tabela-wrap, .table-wrap):focus-visible { outline: 2px solid var(--amber); }
+@media (max-width: 767px) {
+  #tab-ativo:has(.fii-conteudo, #bn-root) { padding-bottom: 88px; }
+  .fii-conteudo :is(.fc-twrap, .fii-a-tabela-wrap, .table-wrap)::before {
+    content: "Deslize a tabela para ver mais colunas";
+    position: sticky; left: 0; display: block; padding-block: 6px; color: var(--text-2); font-size: 12px;
+  }
+}
+@media (max-width: 767px) {
+  .at-fii { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .at-fii .at-tags { margin: 0; grid-column: 2; }
+  .at-fii .at-ticker { font-size: 26px; line-height: 1.1; }
+  .at-fii .at-nome { font-size: 13px; line-height: 1.35; }
+  .at-fii .at-preco { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+  .at-fii .at-px { font-size: 24px; line-height: 1.3; }
+  .at-fii .at-px-fonte { width: 100%; max-width: none; margin: 0; text-align: left; }
+  #fii-metricas, .fii-cadastro { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #fii-metricas .at-kpi:last-child { grid-column: 1 / -1; }
+  #fii-metricas .at-kpi strong { font-size: 20px; }
+  #fii-mais { display: inline-flex; }
+  #fii-mais[aria-expanded="false"] + #fii-outras { display: none; }
+  .at-fii .at-acoes .pill-btn { flex: 1 1 40%; min-height: 44px; padding-inline: 8px; }
+  .at-fii + .at-abas { border-radius: var(--radius); }
+  .at-fii + .at-abas .subnav-aba { min-height: 40px; padding-inline: 10px; }
+}
 .at-mini span { white-space: nowrap; }
 .topbar > .top-right { grid-column: -2 / -1; justify-self: end; }
 .es-secao > h3, .es-secao > p { margin: 0; padding-left: var(--pad); }

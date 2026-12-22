@@ -26,7 +26,7 @@
 
   const S = {
     tk: null, aba: "resumo", raiox: null, crises: null, lentes: null, trap: null, hist: null, estr: null,
-    periodo: "1A", resModo: "anual", resMet: "rl", indSel: "pl", provTodos: false, carregando: {},
+    periodo: "1A", modoPreco: "cotacao", resModo: "anual", resMet: "rl", indSel: "pl", provTodos: false, carregando: {},
   };
   let IBOV = null; // preços do Ibovespa, compartilhado entre empresas
 
@@ -45,8 +45,7 @@
     renderAba(); // mostra o esqueleto na hora
     carregarRaioX();
     carregarHist();
-    // pré-carrega o resto em segundo plano
-    carregarEstr(); carregarCrises(); carregarLentes(); carregarTrap(); carregarIbov();
+    carregarIbov();
   }
 
   // ------------------------------------------------------------ carga
@@ -59,7 +58,23 @@
     if (tk !== S.tk) return; // usuário já abriu outra empresa
     S[chave] = d;
     S.carregando[chave] = false;
-    if (chave === "raiox") { renderCabecalho(); vigiarPreco(); }
+    if (chave === "raiox") {
+      if (d.ok && !["fii", "pendente"].includes(classe())) {
+        carregarEstr(); carregarCrises(); carregarLentes(); carregarTrap();
+      }
+      if (classe() === "fii" && ["lobos", "crises"].includes(S.aba)) S.aba = "analise";
+      renderCabecalho();
+      vigiarPreco();
+    }
+    if (chave === "hist" && classe() === "fii") {
+      atualizarMetricas();
+      if (!["resumo", "bola"].includes(S.aba)) return;
+    }
+    if (chave === "crises" && S.aba === "analise") {
+      const box = $("fii-crises");
+      if (box) box.innerHTML = abaCrises();
+      return;
+    }
     if (!abas || abas.includes(S.aba)) renderAba();
   }
   const q = () => encodeURIComponent(S.tk);
@@ -84,26 +99,46 @@
 
   const SEM_BALANCO = ["etf", "indice", "cripto", "moeda"];
   const semBalanco = () => SEM_BALANCO.includes((((S.raiox || {}).visao_geral || {}).classe || "").toLowerCase());
-  const abasDoAtivo = () => (semBalanco() ? ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k)) : ABAS);
+  const classe = () => S.raiox?.visao_geral?.classe;
+  const ABAS_FII = [["resumo", "Visão geral"], ["analise", "Análise"], ["composicao", "Composição"], ["dividendos", "Rendimentos"], ["bola", "Simulação"]];
+  function abasDoAtivo() {
+    if (!S.raiox?.ok || classe() === "pendente") return [["resumo", "Resumo"]];
+    if (classe() === "fii") return ABAS_FII;
+    return semBalanco() ? ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k)) : ABAS;
+  }
   function pintarAbas() {
     const box = document.querySelector("#subnav .at-abas");
     if (!box) return;
-    if (!abasDoAtivo().some(([k]) => k === S.aba)) { S.aba = "resumo"; renderAba(); }
-    box.innerHTML = abasDoAtivo().map(([k, t]) => `<button class="subnav-aba ${k === S.aba ? "active" : ""}" data-at-aba="${k}">${t}</button>`).join("");
+    const abas = abasDoAtivo();
+    if (S.raiox && !abas.some(([k]) => k === S.aba)) S.aba = "resumo";
+    box.innerHTML = abas.map(([k, t]) => `<button role="tab" id="at-tab-${k}" aria-controls="at-corpo" class="subnav-aba ${k === S.aba ? "active" : ""}" aria-selected="${k === S.aba}" tabindex="${k === S.aba ? 0 : -1}" data-at-aba="${k}">${t}</button>`).join("");
+    box.onkeydown = ev => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.key === "Home" || ev.key === "End") irAba(abas.at(ev.key === "Home" ? 0 : -1)[0]);
+      else proxAba(ev.key === "ArrowLeft" ? -1 : 1);
+    };
     box.querySelectorAll("[data-at-aba]").forEach((b) => (b.onclick = () => irAba(b.dataset.atAba)));
   }
 
-  function irAba(aba) { S.aba = aba; renderCasca(); renderAba(); window.scrollTo({ top: 0 }); }
+  function irAba(aba) {
+    if (S.aba === aba) return;
+    S.aba = aba;
+    pintarAbas();
+    renderAba();
+    document.querySelector(".at-abas .active")?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0 });
+  }
 
   function renderCasca() {
     $("subnav").innerHTML = `
       <div class="at-voltar"><button class="link-btn" id="at-voltar">← Voltar</button></div>
       <div class="at-head" id="at-head"></div>
-      <div class="subnav-abas at-abas">${abasDoAtivo().map(([k, t]) => `<button class="subnav-aba ${k === S.aba ? "active" : ""}" data-at-aba="${k}">${t}</button>`).join("")}</div>`;
-    $("at-voltar").onclick = () => history.length > 1 && window._abaAnterior ? irParaAba(window._abaAnterior) : irParaArea("mercado");
-    $("subnav").querySelectorAll("[data-at-aba]").forEach((b) => (b.onclick = () => irAba(b.dataset.atAba)));
+      <div class="subnav-abas at-abas" role="tablist" aria-label="Seções do ativo"></div>`;
+    $("at-voltar").onclick = () => history.state?.interno ? history.back() : irParaArea("mercado");
     renderCabecalho();
-    $("tab-ativo").innerHTML = '<div id="at-corpo"></div>';
+    $("tab-ativo").innerHTML = '<div id="at-corpo" role="tabpanel" tabindex="0"></div>';
   }
 
   function renderCabecalho() {
@@ -111,23 +146,49 @@
     if (!el) return;
     const d = S.raiox || {};
     const vg = d.visao_geral || {}, cot = d.cotacao_atual || {};
-    const rotClasse = vg.classe ? (ROTULO_CLASSE[vg.classe] || vg.classe) : "";
+    const rotClasse = vg.classe ? (ROTULO_CLASSE[vg.classe] || rotuloClasse(vg.classe)) : "";
+    const fii = classe() === "fii";
+    el.classList.toggle("at-fii", fii);
     const setor = vg.setor && String(vg.setor).toLowerCase() !== String(rotClasse).toLowerCase() && String(vg.setor).toLowerCase() !== "geral" ? vg.setor : "";
     el.innerHTML = `
       <div class="at-id">
         <div class="at-ticker">${e(S.tk)}</div>
-        <div class="at-nome">${e(vg.nome_comercial || (d.ok === false ? d.erro : "Carregando…"))}</div>
+        <div class="at-nome">${e((fii && lenteFundo().nome_cvm) || vg.nome_comercial || (d.ok === false ? d.erro : "Carregando…"))}</div>
         <div class="at-tags">${rotClasse ? `<span class="tag">${e(rotClasse)}</span>` : ""}${setor ? `<span class="tag">${e(setor)}</span>` : ""}${d.na_carteira ? '<span class="tag tag-ok">Na sua carteira</span>' : ""}</div>
       </div>
       <div class="at-preco" id="at-preco">${precoHtml(cot)}</div>
+      ${fii ? '<div id="fii-metricas"></div>' : ""}
       <div class="at-acoes">
-        <button class="pill-btn pill-orange" onclick="acaoRapidaAtivo('carteira','${e(S.tk)}')">Adicionar à carteira</button>
-        <button class="pill-btn" onclick="acaoRapidaAtivo('alerta','${e(S.tk)}')">Criar alerta</button>
-        <button class="pill-btn" onclick="acaoRapidaAtivo('favorito','${e(S.tk)}')" aria-pressed="${!!d.favorito}">${d.favorito ? "★ Favorito" : "☆ Favoritar"}</button>
+        <button class="pill-btn pill-orange" data-acao="carteira">${fii ? (d.posicao_fii?.cotas > 0 ? "Ver posição" : "Adicionar") : "Adicionar à carteira"}</button>
+        ${fii ? '<button class="pill-btn" id="fii-mais" aria-expanded="false" aria-controls="fii-outras">Mais ações</button><div id="fii-outras">' : ""}
+        <button class="pill-btn" data-acao="alerta">Criar alerta</button>
+        <button class="pill-btn" data-acao="favorito" aria-pressed="${!!d.favorito}">${d.favorito ? "Favorito" : "Favoritar"}</button>
         <span class="at-acoes-sep" aria-hidden="true"></span>
-        <button class="pill-btn" onclick="acaoRapidaAtivo('grafico','${e(S.tk)}')">Gráfico técnico</button>
+        <button class="pill-btn" data-acao="grafico">Gráfico técnico</button>
         <button class="pill-btn" id="at-pregao">Pregão ao vivo</button>
+        ${fii ? "</div>" : ""}
       </div>`;
+    el.querySelectorAll("[data-acao]").forEach(b => b.onclick = () => {
+      if (b.dataset.acao === "carteira" && fii && d.posicao_fii?.cotas > 0) {
+        irAba("resumo");
+        $("fii-posicao")?.focus();
+      } else if (b.dataset.acao === "carteira" && fii) {
+        const form = $("form-add");
+        if (form.ticker.value.toUpperCase() !== S.tk && (form.quantidade.value || form.preco_medio.value || form.desde.value || form.nome.value)) {
+          window.toast?.("Há um cadastro em andamento. Conclua ou limpe os campos antes de trocar de ativo.", "info");
+        } else {
+          form.ticker.value = S.tk;
+          form.classe.value = "fii";
+          form.classe.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        window.abrirCadastroAtivo();
+      } else acaoRapidaAtivo(b.dataset.acao, S.tk);
+    });
+    if (fii) {
+      atualizarMetricas();
+      const mais = $("fii-mais");
+      mais.onclick = () => mais.setAttribute("aria-expanded", mais.getAttribute("aria-expanded") !== "true");
+    }
     pintarAbas();
     $("at-pregao").onclick = () => {
       localStorage.setItem("pg_ticker", S.tk);
@@ -141,7 +202,7 @@
   const SIT_CLASSE = { "ao vivo": "pos", "fechamento do último pregão": "", "fechamento oficial": "", desatualizado: "neg" };
   function precoHtml(cot) {
     if (cot.preco == null) return `<div class="at-px num">—</div><div class="at-px-fonte muted">Sem cotação em nenhuma fonte agora.</div>`;
-    const moeda = cot.moeda && cot.moeda !== "BRL" ? cot.moeda + " " : "";
+    const moeda = cot.moeda && cot.moeda !== "BRL" ? e(cot.moeda) + " " : classe() === "fii" ? "R$ " : "";
     const q = cot.preco_quando ? cot.preco_quando.slice(8, 10) + "/" + cot.preco_quando.slice(5, 7) + " " + cot.preco_quando.slice(11, 16) : "";
     const sit = cot.status_preco || "";
     const sitCls = sit.startsWith("atrasado") ? "" : (SIT_CLASSE[sit] ?? "");
@@ -173,6 +234,7 @@
             atraso_min: p.atraso_min, estado_mercado: p.estado_mercado, status_preco: p.status_preco, ao_vivo: p.ao_vivo, tipo: p.tipo });
           const el = $("at-preco");
           if (el) el.innerHTML = precoHtml(S.raiox.cotacao_atual);
+          if (classe() === "fii") atualizarMetricas();
         }
       } catch (_) { /* servidor fora: tenta de novo no próximo passo */ }
       vigiarPreco();
@@ -181,9 +243,89 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) vigiarPreco(); });
   window.addEventListener("carteirada:aba", vigiarPreco);
 
+  function lenteFundo() {
+    return S.raiox?.lente_dos_lobos?.cruzamento_detalhado?.metodologias?.fundo || {};
+  }
+
+  function atualizarMetricas() {
+    const box = $("fii-metricas");
+    if (!box) return;
+    const fundo = lenteFundo(), ind = S.raiox.indicadores_atuais;
+    const preco = S.raiox.cotacao_atual.preco;
+    if (preco > 0 && fundo.vp_cota) ind.pvp = preco / fundo.vp_cota;
+    if (preco > 0 && fundo.rendimentos_12m != null) ind.dy_pct = 100 * fundo.rendimentos_12m / preco;
+    const dy = $("fr-dy");
+    if (dy) dy.textContent = ind.dy_pct == null ? "—" : n(ind.dy_pct) + "%";
+    const hoje = new Date().toLocaleDateString("sv-SE");
+    const ultimo = S.hist?.proventos?.find(p => !p.a_receber && p.tipo !== "amortizacao" && p.data_ex <= hoje);
+    box.innerHTML = kpi("P/VP", ind.pvp == null ? "—" : n(ind.pvp) + "×", fundo.vp_cota ? `VP ${brl(fundo.vp_cota)}` : "Sem VP oficial") +
+      kpi("DY de mercado · 12 meses", ind.dy_pct == null ? "—" : n(ind.dy_pct) + "%", fundo.rendimentos_12m == null ? "Sem base anual" : `${brl(fundo.rendimentos_12m)} por cota`) +
+      kpi("Último rendimento", brl(ultimo?.valor), ultimo ? `${ultimo.pagamento ? "Pago" : "Ex"} em ${e(dataBR(ultimo.pagamento || ultimo.data_ex))}` : S.hist ? "Sem valor registrado" : "Consultando histórico");
+  }
+
+  function renderFii(c) {
+    const f = lenteFundo(), info = f.informe || {}, pos = S.raiox.posicao_fii;
+    if (S.aba === "resumo") {
+      const vg = S.raiox.visao_geral, preco = S.raiox.cotacao_atual?.preco;
+      const site = /^https?:\/\//i.test(info.administrador_site || "") ? info.administrador_site : "";
+      const cnpj = (v) => String(v || "").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+      const grupos = [
+        ["Identificação", [["Nome", f.nome_cvm || vg.nome_comercial], ["Ticker", S.tk], ["ISIN", info.isin], ["CNPJ", info.cnpj],
+          ["Bolsa", "B3 (BVMF)"], ["Moeda", "Real (BRL)"], ["País", "Brasil"], ["Índice do setor", "IFIX"]]],
+        ["Classificação", [["Setor", "Imobiliário"], ["Classe na B3", vg.setor && !/^(fii|geral|outros?)$/i.test(vg.setor) ? vg.setor : null], ["Segmento na CVM", f.segmento_declarado],
+          ["Mandato", info.mandato], ["Gestão", info.gestao], ["Público-alvo", info.publico_alvo && info.publico_alvo.charAt(0) + info.publico_alvo.slice(1).toLowerCase()],
+          ["Início do fundo", info.inicio && dataBR(info.inicio)], ["Prazo", info.prazo], ["Fim do exercício", info.exercicio]]],
+        ["Tamanho", [["Valor de mercado", info.cotas && preco ? "R$ " + compacto(info.cotas * preco) : null],
+          ["Patrimônio líquido", info.patrimonio == null ? null : "R$ " + compacto(info.patrimonio)], ["Cotas emitidas", n(info.cotas, 0)], ["Cotistas", n(f.cotistas, 0)],
+          ["VP da cota em 12 meses", f.variacao_vp_12m_pct == null ? null : pct(f.variacao_vp_12m_pct, 2)]]],
+        ["Administrador", [["Nome", info.administrador], ["CNPJ", cnpj(info.administrador_cnpj)], ["E-mail", info.administrador_email], ["Site", site]]],
+      ];
+      const item = ([k, v]) => `<div><dt>${k}</dt><dd>${k === "Site" && v ? `<a href="${e(v)}" target="_blank" rel="noopener noreferrer">${e(v.replace(/^https?:\/\/|\/$/g, ""))}</a>` : e(v && v !== "—" ? v : "Não informado")}</dd></div>`;
+      c.innerHTML = `${pos?.cotas > 0 ? `<section class="card" id="fii-posicao" tabindex="-1"><h3>Sua posição</h3>
+        <p class="num">${n(pos.cotas, 0)} cotas · Preço médio ${brl(pos.custo / pos.cotas)} · Custo ${brl(pos.custo)}</p>
+        <button class="link-btn" id="fii-carteira">Abrir carteira</button></section>` : ""}
+        ${cardPreco()}
+        <section class="card"><div class="card-head-row"><h3>Dados do fundo</h3><span class="muted">CVM · ${info.data ? e(dataBR(info.data)) : "Informe indisponível"}</span></div>
+        ${f.motivo ? `<p>${e(f.motivo)}</p>` : ""}
+        ${grupos.map(([t, itens]) => `<h4 class="fii-cad-tit">${t}</h4><dl class="fii-cadastro">${itens.map(item).join("")}</dl>`).join("")}
+        <details><summary>Como interpretar estes números</summary>
+        <p>O P/VP divide o preço de mercado pelo valor patrimonial da cota no último informe. A avaliação patrimonial pode estar defasada.</p>
+        <p>O DY divide os rendimentos por cota de 12 meses pelo preço de mercado. Na aba Rendimentos, compare com o retorno sobre o patrimônio.</p>
+        ${(f.sinais || []).map(s => `<p>${e(s)}</p>`).join("")}</details></section>`;
+      if ($("fii-carteira")) $("fii-carteira").onclick = () => irParaAba("carteira");
+      return;
+    }
+    if (S.aba === "bola") {
+      if (!S.hist) { c.innerHTML = carregandoHtml("o período de simulação"); return; }
+      const base = S.hist.precos?.total_desde;
+      if (!base) { c.innerHTML = erroHtml({erro: "Faltam valores de rendimentos para simular o reinvestimento."}); return; }
+      c.innerHTML = `<h2>Bola de neve</h2><p class="muted">Dados de reinvestimento desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
+      window.BolaDeNeve.montar($("bn-root"), S.tk, base);
+      return;
+    }
+    c.innerHTML = '<div class="fii-conteudo sem-escolha"></div>';
+    const el = c.firstElementChild;
+    if (S.aba === "composicao") window.FiiComposicao.montar(el, S.tk);
+    if (S.aba === "dividendos") window.FiiRendimentos.montar(el, S.tk, S.raiox, S.hist);
+    if (S.aba === "analise") {
+      window.FiiAnalise.montar(el, S.tk);
+      c.insertAdjacentHTML("beforeend", `<details class="card" id="fii-ver-crises"><summary>Desempenho nas crises</summary><div id="fii-crises">${abaCrises()}</div></details>`);
+      $("fii-ver-crises").ontoggle = ev => { if (ev.target.open) carregarCrises(); };
+    }
+  }
+
   function renderAba() {
     const c = $("at-corpo");
     if (!c) return;
+    queueMicrotask(montarRentabilidade); // o cartão de preço é texto; o gráfico interativo entra depois que ele existe
+    c.setAttribute("aria-labelledby", "at-tab-" + S.aba);
+    if (!S.raiox) { c.innerHTML = carregandoHtml("o ativo"); return; }
+    if (!S.raiox.ok) { c.innerHTML = erroHtml(S.raiox); return; }
+    if (classe() === "pendente") {
+      c.innerHTML = `<p class="card">A B3 identifica uma cota, mas o tipo de fundo ainda não está confirmado. Atualize a base da bolsa para conferir o cadastro.</p>${cardPreco()}`;
+      return;
+    }
+    if (classe() === "fii") { renderFii(c); return; }
     const f = {
       resumo: abaResumo, indicadores: abaIndicadores, resultados: abaResultados, dividendos: abaDividendos,
       estrategias: abaEstrategias, lobos: abaLobos, crises: abaCrises, concorrentes: abaConcorrentes,
@@ -327,7 +469,7 @@
   });
 
   // ------------------------------------------------------------ preço (período + simulação)
-  const PERIODOS = [["1M", 1], ["6M", 6], ["1A", 12], ["5A", 60], ["10A", 120], ["MÁX", 0]];
+  const PERIODOS = [["1M", 1], ["6M", 6], ["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
   function inicioPeriodo(t, meses) {
     if (!meses) return 0;
     const d = new Date(t[t.length - 1]);
@@ -342,6 +484,13 @@
     return r >= 0 ? serieV[r] : null;
   }
 
+  function montarRentabilidade() {
+    const el = $("at-rent"), p = S.hist?.precos;
+    if (!el || !p) return;
+    window.Rentabilidade.montar(el, { ticker: S.tk, t: p.t, a: p.a, desde: p.total_desde || p.t[0],
+      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], padrao: classe() === "fii" ? ["CDI", "IFIX"] : ["CDI", "IBOV"] });
+  }
+
   function cardPreco() {
     const h = S.hist;
     if (!h) return `<div class="card at-preco-card"><i class="esq esq-t"></i><div class="esq" style="height:260px"></div></div>`;
@@ -349,30 +498,40 @@
     if (!p || new Set(p.t).size < 3) return `<div class="card at-preco-card"><div class="card-head-row"><h3>Cotação</h3></div><div class="vazio-bloco"><b>Ainda sem histórico de preço de ${e(S.tk)}</b><p>A memória da bolsa não tem a série deste ativo. O gráfico e a comparação com o Ibovespa aparecem quando o histórico for baixado.</p></div></div>`;
     const meses_ = (PERIODOS.find((x) => x[0] === S.periodo) || PERIODOS[2])[1];
     const i0 = inicioPeriodo(p.t, meses_);
-    const t = p.t.slice(i0), c = p.c.slice(i0), a = p.a.slice(i0);
-    const comProv = 1000 * (a[a.length - 1] / a[0]);
-    const soPreco = 1000 * (c[c.length - 1] / c[0]);
+    const t = p.t.slice(i0), c = p.c.slice(i0);
+    const base = p.total_desde ? t.findIndex(d => d >= p.total_desde) : 0;
+    const coberto = base >= 0 && base < t.length - 1 && p.total_desde !== null &&
+      (classe() !== "fii" || p.total_desde) && p.a?.[i0 + base] > 0 && p.a.at(-1) > 0;
+    const inicio = coberto ? base : 0;
+    const comProv = coberto ? 1000 * p.a.at(-1) / p.a[i0 + inicio] : null;
+    const soPreco = 1000 * c.at(-1) / c[inicio];
     let ibov = null;
     if (IBOV && IBOV.ok) {
-      const v0 = valorEm(IBOV.t, IBOV.c, t[0]), v1 = valorEm(IBOV.t, IBOV.c, t[t.length - 1]);
+      const v0 = valorEm(IBOV.t, IBOV.c, t[inicio]), v1 = valorEm(IBOV.t, IBOV.c, t.at(-1));
       if (v0 && v1) ibov = 1000 * (v1 / v0);
     }
-    const desde = dataBR(t[0]);
-    const rot = S.periodo === "MÁX" ? `desde ${desde}` : `há ${({ "1M": "1 mês", "6M": "6 meses", "1A": "1 ano", "5A": "5 anos", "10A": "10 anos" })[S.periodo]}`;
+    // rentabilidade exige proventos conhecidos; sem eles só a cotação faz sentido
+    const temTotal = p.a?.length === p.t.length && p.total_desde !== null && (classe() !== "fii" || !!p.total_desde);
+    const rent = temTotal && S.modoPreco === "rentabilidade";
+    const desde = dataBR(t[inicio]);
     const sim = (rotulo, v, sub, destaque) => `<div class="sim-item ${destaque ? "on" : ""}"><span>${rotulo}</span><strong class="num ${cls(v - 1000)}">${brl(v)}</strong><small class="num ${cls(v - 1000)}">${pct((v / 1000 - 1) * 100)}</small>${sub ? `<em>${sub}</em>` : ""}</div>`;
     return `
       <div class="card at-preco-card">
         <div class="card-head-row">
-          <h3>Cotação</h3>
-          <div class="seg">${PERIODOS.map(([k]) => `<button class="seg-btn ${k === S.periodo ? "on" : ""}" data-per="${k}">${k}</button>`).join("")}</div>
+          <h3>${rent ? "Rentabilidade" : "Cotação"}</h3>
+          <div class="at-preco-ctl">
+            ${temTotal ? `<div class="seg" role="group" aria-label="Tipo de gráfico">${[["cotacao", "Cotação"], ["rentabilidade", "Rentabilidade"]].map(([k, r]) => `<button class="seg-btn ${rent === (k === "rentabilidade") ? "on" : ""}" aria-pressed="${rent === (k === "rentabilidade")}" data-modo-preco="${k}">${r}</button>`).join("")}</div>` : ""}
+            <div class="seg" role="group" aria-label="Período">${PERIODOS.map(([k]) => `<button class="seg-btn ${k === S.periodo ? "on" : ""}" aria-pressed="${k === S.periodo}" data-per="${k}">${k}</button>`).join("")}</div>
+          </div>
         </div>
-        ${grafLinha("preco", t, c, { fmt: (v) => n(v) })}
+        ${rent ? '<div id="at-rent" class="sem-escolha"></div>' : grafLinha("preco", t, c, { fmt: (v) => n(v) })}
         <div class="sim">
-          <div class="sim-tit">R$ 1.000 investidos ${rot} hoje valem:</div>
-          ${sim(`Em ${e(S.tk)}, com proventos reinvestidos`, comProv, "", true)}
-          ${sim("Só pela cotação", soPreco, "sem contar dividendos")}
+          <div class="sim-tit">R$ 1.000 de ${desde} a ${dataBR(t.at(-1))}</div>
+          ${coberto ? sim("Reinvestindo proventos", comProv, "", true) : ""}
+          ${sim("Só pela cotação", soPreco, "sem proventos")}
           ${ibov != null ? sim("No Ibovespa", ibov, "mesmo período") : IBOV && IBOV.carregando ? '<div class="sim-item"><span>No Ibovespa</span><strong class="muted">…</strong></div>' : ""}
         </div>
+        ${!coberto ? '<p class="at-fonte">Sem cobertura suficiente para calcular o reinvestimento.</p>' : inicio ? `<p class="at-fonte">O gráfico mostra preços desde ${dataBR(t[0])}. A comparação começa em ${desde} porque faltam valores de proventos anteriores.</p>` : ""}
         <p class="muted at-fonte">Preço ajustado por desdobramentos. Fonte: ${e((h.fontes || {}).precos || "")}.</p>
       </div>`;
   }
@@ -661,7 +820,7 @@
         <div class="card-head-row"><h3>Histórico de proventos</h3><span class="muted">${provs.length} pagamentos · ${e(h.proventos_fonte || "")}</span></div>
         <div class="table-wrap"><table>
           <thead><tr><th>Tipo</th>${temCom ? '<th class="num">Data com</th>' : ""}<th class="num">Data ex</th>${temPag ? '<th class="num">Pagamento</th>' : ""}<th class="num">Valor por ação</th></tr></thead>
-          <tbody>${mostra.map((p) => `<tr><td>${e(TIPO[(p.tipo || "").toLowerCase()] || p.tipo || "Provento")}</td>${temCom ? `<td class="num">${dataBR(p.data_com)}</td>` : ""}<td class="num">${dataBR(p.data_ex)}</td>${temPag ? `<td class="num">${dataBR(p.pagamento)}</td>` : ""}<td class="num">R$ ${n(p.valor, 4)}${p.a_receber ? ' <span class="tag-receber">a receber</span>' : ""}${p.fonte === "Yahoo" ? ' <span class="tag-fonte" title="Fonte reserva: o Fundamentus não tem este provento">Yahoo</span>' : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Nenhum provento encontrado.</td></tr>'}</tbody>
+          <tbody>${mostra.map((p) => `<tr><td>${e(TIPO[(p.tipo || "").toLowerCase()] || p.tipo || "Provento")}</td>${temCom ? `<td class="num">${dataBR(p.data_com)}</td>` : ""}<td class="num">${dataBR(p.data_ex)}</td>${temPag ? `<td class="num">${dataBR(p.pagamento)}</td>` : ""}<td class="num" title="Valor exato: R$ ${n(p.valor, 8)}">${brl(p.valor)}${p.a_receber ? ' <span class="tag-receber">a receber</span>' : ""}${p.fonte === "Yahoo" ? ' <span class="tag-fonte" title="Fonte reserva: o Fundamentus não tem este provento">Yahoo</span>' : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Nenhum provento encontrado.</td></tr>'}</tbody>
         </table></div>
         ${provs.length > 15 ? `<button class="link-btn dv-todos" data-prov-todos>${S.provTodos ? "Mostrar menos" : `Ver todos os ${provs.length}`}</button>` : ""}
       </div>
@@ -808,22 +967,29 @@
 
   // ------------------------------------------------------------ eventos
   document.addEventListener("click", (ev) => {
-    const alvo = ev.target.closest("#tab-ativo [data-ir], #tab-ativo [data-abrir], #tab-ativo [data-per], #tab-ativo [data-res-met], #tab-ativo [data-res-modo], #tab-ativo [data-ind], #tab-ativo [data-prov-todos]");
+    const alvo = ev.target.closest("#tab-ativo [data-ir], #tab-ativo [data-abrir], #tab-ativo [data-per], #tab-ativo [data-modo-preco], #tab-ativo [data-res-met], #tab-ativo [data-res-modo], #tab-ativo [data-ind], #tab-ativo [data-prov-todos]");
     if (!alvo) return;
     const ds = alvo.dataset;
     if (ds.ir) return irAba(ds.ir);
     if (ds.abrir) return abrir(ds.abrir);
-    if (ds.per) { S.periodo = ds.per; return renderAba(); }
+    if (ds.per) { S.periodo = ds.per; renderAba(); return document.querySelector(`#tab-ativo [data-per="${ds.per}"]`)?.focus({ preventScroll: true }); }
+    if (ds.modoPreco) { S.modoPreco = ds.modoPreco; renderAba(); return document.querySelector(`#tab-ativo [data-modo-preco="${ds.modoPreco}"]`)?.focus({ preventScroll: true }); }
     if (ds.resMet) { S.resMet = ds.resMet; return renderAba(); }
     if (ds.resModo) { S.resModo = ds.resModo; return renderAba(); }
     if (ds.ind) { S.indSel = ds.ind; return renderAba(); }
     if ("provTodos" in ds) { S.provTodos = !S.provTodos; return renderAba(); }
   });
 
+  window.addEventListener("carteirada:posicao", ev => {
+    if (ev.detail !== S.tk || classe() !== "fii") return;
+    S.raiox = null;
+    carregarRaioX();
+  });
   function favorito(v) { if (S.raiox) { S.raiox.favorito = v; renderCabecalho(); } }
   function proxAba(delta) {
-    const i = ABAS.findIndex(([k]) => k === S.aba);
-    irAba(ABAS[(i + delta + ABAS.length) % ABAS.length][0]);
+    const abas = abasDoAtivo();
+    const i = abas.findIndex(([k]) => k === S.aba);
+    irAba(abas[(i + delta + abas.length) % abas.length][0]);
   }
   window.AtivoPagina = { abrir, atual: () => S.tk, favorito, proxAba };
 })();

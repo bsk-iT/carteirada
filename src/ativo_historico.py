@@ -342,7 +342,9 @@ def historico_ativo(ticker: str) -> dict:
     tk = (ticker or "").strip().upper()
     if not tk or not tk.replace(".", "").isalnum():
         return {"ok": False, "erro": "Ticker inválido."}
-    f = fundamentos(tk)
+    from lobos_v2 import classe_do_papel
+    cota = classe_do_papel(tk) in ("fii", "fiagro", "pendente")
+    f = {} if cota else fundamentos(tk)
     px = precos(tk)
     if not f.get("ok") and not px.get("ok"):
         return {"ok": False, "erro": f.get("erro") or px.get("erro")}
@@ -404,6 +406,11 @@ def historico_ativo(ticker: str) -> dict:
         if tabela else [{"tipo": None, "data_ex": d, "valor": v} for d, v in reversed(provs)]
     )
 
+    precos_px = {"t": px.get("t") or [], "c": px.get("c") or [], "a": px.get("a") or []} if px.get("ok") else None
+    if precos_px is not None and "total_desde" in px:
+        # da memória local: ISO da 1ª base segura do retorno total, ou None sem cobertura de valores;
+        # vindo do Yahoo/cache a chave não existe e o total não se aplica
+        precos_px["total_desde"] = px.get("total_desde")
     return {
         "ok": True,
         "ticker": tk,
@@ -414,14 +421,14 @@ def historico_ativo(ticker: str) -> dict:
             "receita_5a": _cagr(serie_rec, 5), "lucro_5a": _cagr(serie_luc, 5),
             "receita_10a": _cagr(serie_rec, 10), "lucro_10a": _cagr(serie_luc, 10),
         },
-        "precos": {"t": px.get("t") or [], "c": px.get("c") or [], "a": px.get("a") or []} if px.get("ok") else None,
+        "precos": precos_px,
         "desdobramentos": px.get("desdobramentos") or [],
         "dy_anos": dy_anos,
         "meses_pagamento": meses,
         "proventos": lista_prov,
         "proventos_fonte": ("Memória da bolsa: Fundamentus + desdobramentos conferidos, na base de ações de hoje" if memoria
                             else "B3 (base local)" if tabela else "Yahoo Finance (data-ex, ajustado por desdobramento)"),
-        "oficial": _oficial_cvm(tk, f.get("trimestres") or []),
+        "oficial": None if cota else _oficial_cvm(tk, f.get("trimestres") or []),
         "fontes": {"demonstracoes": f.get("fonte") or f.get("erro"), "precos": px.get("fonte") or px.get("erro")},
         "avisos": [x for x in (f.get("aviso"), px.get("aviso")) if x],
     }

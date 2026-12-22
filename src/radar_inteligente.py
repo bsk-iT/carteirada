@@ -241,7 +241,7 @@ def processar_descobertas_radar(db_path: str | None = None) -> dict:
         # Integra motores completos dos Lobos (Graham, Buffett, Piotroski, Altman, Greenblatt, Lynch, Bazin) quando há demonstrações
         if tk in tks_com_demo:
             try:
-                ln = cruzar_lentes_empresa(tk, db_path=db_path)
+                ln = cruzar_lentes_empresa(tk, classe=(a.get("classe") or "acao_br"), db_path=db_path)
                 met = ln.get("metodologias") or {}
                 pio_m = met.get("piotroski") or {}
                 alt_m = met.get("altman") or {}
@@ -865,7 +865,8 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
         alertas = [dict(r) for r in conn.execute("SELECT tipo, titulo, mensagem, criado_em FROM alertas_disparos WHERE UPPER(ticker) = ? ORDER BY id DESC LIMIT 10", (tk,)).fetchall()]
         sinais = [json.loads(r["contexto_json"] or "{}") for r in conn.execute("SELECT contexto_json FROM mercado_sinais WHERE ticker = ? ORDER BY data_ref DESC LIMIT 10", (tk,)).fetchall()]
         fav = conn.execute("SELECT 1 FROM mercado_favoritos WHERE ticker = ?", (tk,)).fetchone() is not None
-        na_cart = conn.execute("SELECT 1 FROM ativos WHERE UPPER(ticker) = ?", (tk,)).fetchone() is not None
+        posicao = conn.execute("SELECT SUM(quantidade) AS cotas, SUM(quantidade * preco_medio) AS custo FROM ativos WHERE UPPER(ticker) = ?", (tk,)).fetchone()
+        na_cart = posicao["cotas"] is not None
 
     pa = None
     try:
@@ -884,6 +885,22 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
             r = conn.execute("SELECT nome, classe, setor FROM ativos WHERE UPPER(ticker) = ? LIMIT 1", (tk,)).fetchone()
         if r:
             a_dict.update(nome_comercial=r["nome"] or tk, classe=r["classe"] or classe_tipo, setor=r["setor"] or "Geral")
+    # classe/nome coerentes sem mercado_ativos: evidência local B3/CVM + cadastro, nunca o padrão "ação"
+    try:
+        from lobos_v2 import classe_do_papel as _classe_do_papel
+        a_dict["classe"] = _classe_do_papel(tk, db_path=db_path, classe_mercado=(a_dict.get("classe") if ativo else "") or "")
+    except Exception:
+        pass
+    if tipo in ("cripto", "exterior") and not ativo and not na_cart and a_dict.get("classe") == "acao_br":
+        a_dict["classe"] = classe_tipo
+    if not a_dict.get("nome_comercial") or str(a_dict.get("nome_comercial")).strip().upper() == tk:
+        try:
+            from fii_cvm import classe_pelo_local as _classe_pelo_local
+            _nome_local = (_classe_pelo_local(tk) or {}).get("nome")
+            if _nome_local:
+                a_dict["nome_comercial"] = _nome_local
+        except Exception:
+            pass
     c_dict = dict(cot) if cot else {}
     if pa:
         # o preço da tela é um só: o campo antigo "fonte" da varredura sai para não contradizer preco_fonte
@@ -898,10 +915,16 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
     if f_atual and c_dict.get("preco"):
         f_atual = indicadores_no_preco(f_atual, float(c_dict["preco"]), p_ref)
 
-    lentes = cruzar_lentes_empresa(tk, db_path=db_path)
-    concorrentes = comparar_concorrentes(tk, db_path=db_path) if ativo else {"ok": False}
-    trap = detectar_dividend_trap(tk, classe=a_dict.get("classe") or "acao_br", setor=a_dict.get("setor") or "", db_path=db_path)
-    selos_rapidos = _avaliar_selos_lobos_rapido({**a_dict, **c_dict, **f_atual})
+    lentes = cruzar_lentes_empresa(tk, classe=(a_dict.get("classe") or "acao_br"), db_path=db_path)
+    cota = a_dict["classe"] in ("fii", "fiagro", "pendente")
+    if cota:
+        fundo = lentes["metodologias"]["fundo"]
+        f_atual = {"dy_pct": fundo.get("dy_12m_pct"), "pvp": fundo.get("p_vp")}
+        if not c_dict.get("preco") and fundo.get("preco"):
+            c_dict.update(preco=fundo["preco"], preco_fonte="Memória da B3")
+    concorrentes = comparar_concorrentes(tk, db_path=db_path) if ativo and not cota else {"ok": False}
+    trap = None if cota else detectar_dividend_trap(tk, classe=a_dict.get("classe") or "acao_br", setor=a_dict.get("setor") or "", db_path=db_path)
+    selos_rapidos = {} if cota else _avaliar_selos_lobos_rapido({**a_dict, **c_dict, **f_atual})
     if not f_atual:   # sem nenhum indicador de mercado: "não avaliado", nunca "reprovado"
         selos_rapidos = {k: None for k in selos_rapidos}
 
@@ -909,6 +932,7 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
         "ok": True,
         "ticker": tk,
         "na_carteira": na_cart,
+        "posicao_fii": dict(posicao) if a_dict["classe"] == "fii" and na_cart else None,
         "favorito": fav,
         "visao_geral": a_dict,
         "cotacao_atual": c_dict,

@@ -206,6 +206,14 @@ def classificar_instrumento_b3(ticker: str, tipo_tv: str, subtipo_tv: str, desc:
         if t.endswith("3"):
             return "acao_br", "ON"
         return "acao_br", "ACAO"
+    # TV inconclusiva: evidência local B3/CVM (sem rede); caro só para o raro ticker sem tipo da fonte
+    try:
+        from fii_cvm import classe_pelo_local
+        ev = classe_pelo_local(t) or {}
+        if ev.get("classe"):
+            return ev["classe"], (ev.get("subtipo") or str(ev["classe"]).upper())
+    except Exception:
+        pass
     return "outros", (st.upper() or tp.upper() or "OUTRO")
 
 
@@ -697,8 +705,16 @@ def buscar_ativos_memoria(
         ).fetchall()
 
     candidatos = []
+    tk_exato = (query or "").strip().upper()
+    encontrado = False
     for r in rows:
         tk = r["ticker"].upper()
+        if tk == tk_exato:
+            encontrado = True
+            from fii_cvm import classe_pelo_local
+            ev = classe_pelo_local(tk)
+            if ev["classe"] and (ev["classe"] not in ("pendente", "acao_br") or r["classe"] in ("acao_br", "outros", "", None)):
+                r = {**r, "classe": ev["classe"], "subtipo": ev["subtipo"]}
         if escopo == "carteira" and tk not in tks_cart:
             continue
         if escopo == "fora_carteira" and tk in tks_cart:
@@ -765,6 +781,76 @@ def buscar_ativos_memoria(
                 "favorito": tk in tks_fav,
             },
         ))
+
+    # Busca exata por ticker fora da memória: evidência local B3/CVM (sem rede) + cadastro da carteira.
+    # Só no ticker exato (nunca por tecla parcial) e só para 1 papel: custo de uma consulta PK + índice em cache.
+    if not encontrado and re.fullmatch(TICKER_B3, tk_exato):
+        escopo_ok = not (
+            (escopo == "carteira" and tk_exato not in tks_cart)
+            or (escopo == "fora_carteira" and tk_exato in tks_cart)
+            or (escopo == "favoritos" and tk_exato not in tks_fav)
+        )
+        if escopo_ok:
+            try:
+                from fii_cvm import classe_pelo_local
+                ev = classe_pelo_local(tk_exato) or {}
+            except Exception:
+                ev = {}
+            cad: dict = {}
+            try:
+                with conectar(db_path) as conn:
+                    r = conn.execute(
+                        "SELECT nome, classe, setor FROM ativos WHERE UPPER(ticker) = ? LIMIT 1", (tk_exato,)
+                    ).fetchone()
+                if r:
+                    cad = dict(r)
+            except Exception:
+                cad = {}
+            ev_classe = (ev.get("classe") or "").lower()
+            cad_classe = (cad.get("classe") or "").strip().lower()
+            if ev_classe in ("fii", "fiagro", "etf", "fi_infra", "bdr"):
+                classe_res, subtipo_res = ev_classe, ev.get("subtipo")
+            elif cad_classe and cad_classe != "acao_br":
+                classe_res, subtipo_res = cad_classe, ev.get("subtipo") or cad_classe.upper()
+            elif ev_classe == "pendente":
+                classe_res, subtipo_res = "pendente", "PENDENTE"
+            elif cad_classe:
+                classe_res, subtipo_res = cad_classe, ev.get("subtipo") or cad_classe.upper()
+            elif ev_classe:
+                classe_res, subtipo_res = ev_classe, ev.get("subtipo")
+            else:
+                classe_res = ""
+            if classe_res and not (cls_f and classe_res != cls_f):
+                cad_nome = (cad.get("nome") or "").strip()
+                nome_res = cad_nome if cad_nome and cad_nome.upper() != tk_exato else (ev.get("nome") or cad_nome or tk_exato)
+                setor_res = (cad.get("setor") or "").strip()
+                if not setor_res or setor_res.lower() == "geral":
+                    setor_res = _traduzir_setor("", classe_res, normalizar_texto(f"{nome_res} {ev.get('nome') or ''}"))
+                if not set_f or set_f in normalizar_texto(setor_res):
+                    candidatos.append((1000.0, {
+                        "ticker": tk_exato,
+                        "nome": nome_res,
+                        "classe": classe_res,
+                        "subtipo": subtipo_res,
+                        "setor": setor_res,
+                        "subsetor": "",
+                        "cnpj": "",
+                        "status_negociacao": "ATIVO",
+                        "liquidez_diaria": 0.0,
+                        "preco": None,
+                        "variacao_pct": None,
+                        "market_cap": None,
+                        "perf_1a": None,
+                        "pl": None,
+                        "pvp": None,
+                        "dy_pct": None,
+                        "roe": None,
+                        "roic": None,
+                        "graham_margem_pct": None,
+                        "margem_bazin_pct": None,
+                        "na_carteira": tk_exato in tks_cart,
+                        "favorito": tk_exato in tks_fav,
+                    }))
 
     candidatos.sort(key=lambda x: x[0], reverse=True)
     dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)

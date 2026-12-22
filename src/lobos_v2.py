@@ -815,12 +815,19 @@ def cruzar_lentes_empresa(ticker: str, classe: str = "acao_br", setor: str = "",
     else:
         classe = pedida
     ident = identificar_ativo(tk, classe=classe, setor_informado=setor)
+    import bdr
+    if bdr.de_etf(tk):   # as lentes avaliam empresa; o recibo de um ETF não tem lucro nem balanço
+        return {"ticker": tk, "identidade": ident, "origem_dados": {"fontes": [], "calculados_aqui": {}},
+                "aviso": "BDR de ETF não é empresa: as metodologias não se aplicam.", "metodologias": {}, "divergencias": []}
     if classe == "acao_br":
         try:
             from demonstracoes import garantir_demonstracao
             garantir_demonstracao(tk, db_path=db_path)  # empresa fora da carteira: busca o balanço uma vez
         except Exception:
             pass
+    if classe == "bdr":
+        from demonstracoes import garantir_origem_do_bdr
+        garantir_origem_do_bdr(tk, db_path=db_path)
     b3 = memoria_b3(tk)
     if classe in ("fii", "fiagro", "fip", "pendente"):
         return _lentes_de_fundo(tk, ident, b3)

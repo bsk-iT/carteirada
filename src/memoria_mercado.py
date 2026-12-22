@@ -365,6 +365,9 @@ def sincronizar_memoria_mercado(
     except Exception:
         pass  # sem a lista da B3 vale a classificação pela descrição
 
+    if registros_override is None:
+        import bdr
+        origens = bdr.mapa(baixar=True)
     por_classe: dict[str, int] = {}
     com_fundamentos = 0
     com_dividendos = 0
@@ -394,6 +397,11 @@ def sincronizar_memoria_mercado(
             if ident["setor_id"] != "outros":
                 setor = ident["setor_nome"]
         subsetor = str(r.get("industry") or "").strip()
+        o = origens.get(tk) if registros_override is None and classe == "bdr" else None
+        if registros_override is None and classe == "bdr":
+            subtipo = "BDR de ETF" if bdr.de_etf(tk) else "BDR"
+            setor = identificar_ativo(tk, classe="bdr")["setor_nome"]
+            desc = o["nome"] if o else re.split(r"\s(?:Unsponsored|Sponsored|Shs|Brazilian|BDR)\b", desc)[0]
         cnpj = str(r.get("cnpj") or "").strip()
         apelido = APELIDOS_PREFIXO.get(tk[:4], "")
         busca_norm = normalizar_texto(f"{tk} {desc} {classe} {subtipo} {setor} {subsetor} {cnpj} {apelido}")
@@ -405,6 +413,8 @@ def sincronizar_memoria_mercado(
         liq_diaria = val_traded if val_traded is not None else ((preco or 0.0) * vol)
         vol_rel = _f(r.get("relative_volume_10d_calc"))
         mcap = _f(r.get("market_cap_basic") if "market_cap_basic" in r else r.get("market_cap"))
+        if registros_override is None and classe == "bdr":   # a fonte multiplica o preço do BDR pelas ações da empresa sem olhar a paridade
+            mcap = o["valor_mercado"] * o["dolar"] if o and o["valor_mercado"] else None
         max52 = _f(r.get("price_52_week_high"))
         min52 = _f(r.get("price_52_week_low"))
         perf1m = _f(r.get("Perf.1M"))
@@ -472,12 +482,13 @@ def sincronizar_memoria_mercado(
         fcf = _f(r.get("free_cash_flow_ttm") if "free_cash_flow_ttm" in r else r.get("fcf"))
         ebit, ev = _f(r.get("ebit_ttm")), _f(r.get("enterprise_value_current"))
         ebit_ev = ebit / ev * 100.0 if ebit is not None and ev and ev > 0 else None
-        if classe == "bdr" and "net_income_ttm" in r:
-            # por BDR a fonte erra a proporção (AAPL34 com P/L de 42 mil): a conta sai da empresa inteira
-            ll, patr = _f(r["net_income_ttm"]), _f(r.get("total_equity_fq"))
-            pl = mcap / ll if mcap and ll and ll > 0 else None
-            pvp = mcap / patr if mcap and patr and patr > 0 else None
+        if registros_override is None and classe == "bdr":
+            # por BDR a fonte erra a proporção (AAPL34 com P/L de 42 mil): os índices são os do papel de origem, em dólar
+            pl, pvp, ebit_ev, cresc_l, cresc_r = (o[k] if o else None for k in ("pl", "pvp", "ebit_ev", "cresc_lucro", "cresc_receita"))
             lpa = preco / pl if preco and pl else None
+            fcf = None   # em reais pelo dólar de cada ano: não compara com nada do app
+            if bdr.financeiro(tk):
+                roic = ml = mo = div_pl = lc = ebit_ev = None
 
         vpa = (preco / pvp) if (preco and pvp and abs(pvp) > 1e-9) else None
         graham_vi = None

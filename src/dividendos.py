@@ -1881,6 +1881,11 @@ def detectar_dividend_trap(
         t0 = demo.get("ttm") or {}
         anuais = [a for a in (demo.get("anteriores") or []) if a.get("tipo_periodo") == "anual"]
         anuais.sort(key=lambda x: str(x.get("periodo") or ""), reverse=True)
+        import bdr
+        if bdr.eh_bdr(tk) and not anuais:   # os exercícios da empresa de origem, em dólar: aqui só se compara um ano com o outro
+            from ativo_historico import fundamentos
+            anuais = [{"periodo": str(a["ano"]), "receita": a["receita"], "lucro_liquido": a["lucro"], "ativo_total": a["ativo_total"],
+                       "divida_total": a["divida_bruta"]} for a in reversed(fundamentos(tk).get("anos") or [])]
         pio = avaliar_piotroski(tk, demo, ident)
         div_pag = abs(t0["dividendos_pagos"]) if t0.get("dividendos_pagos") is not None else None
         ll = t0.get("lucro_liquido")
@@ -2074,6 +2079,8 @@ def detectar_dividend_trap(
     # 3) Distribuicao > FCF (APENAS nao-financeiros / nao-FIIs!)
     if eh_banco or eh_fii:
         indisponiveis.append("Cash Payout industrial (FCF) não aplicável a bancos/FIIs.")
+    elif d.get("div_pagos") == 0:
+        indisponiveis.append("Nenhum dividendo pago em 12 meses para comparar com o Fluxo de Caixa Livre.")
     elif d.get("fcf") is not None and d.get("div_pagos") is not None:
         if d["fcf"] <= 0 or d["div_pagos"] > d["fcf"]:
             riscos.append("Distribuições superiores ao Fluxo de Caixa Livre (FCF insuficiente ou negativo).")

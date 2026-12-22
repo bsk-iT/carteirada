@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import bdr
 from db import conectar, agora_iso
 from dados import http_get_json, _simbolo_yahoo
 
@@ -97,8 +98,10 @@ def _cache_gravar(ticker: str, tipo: str, dados: dict) -> None:
 
 # ------------------------------------------------------------------ TradingView
 def _tv_scan(ticker: str, colunas: list[str]) -> list | None:
-    corpo = json.dumps({"symbols": {"tickers": [f"BMFBOVESPA:{ticker}"]}, "columns": colunas}).encode()
-    req = urllib.request.Request(TV_URL, data=corpo, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+    """Aceita o código da B3 ou o símbolo completo de um papel listado nos Estados Unidos (NASDAQ:AAPL)."""
+    simbolo = ticker if ":" in ticker else f"BMFBOVESPA:{ticker}"
+    corpo = json.dumps({"symbols": {"tickers": [simbolo]}, "columns": colunas}).encode()
+    req = urllib.request.Request(TV_URL.replace("/brazil/", "/america/") if ":" in ticker else TV_URL, data=corpo, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=15) as resp:
         d = json.loads(resp.read().decode("utf-8"))
     linhas = d.get("data") or []
@@ -124,7 +127,8 @@ def _rotulos_trimestre(atual: str | None, n: int) -> list[str]:
 def baixar_fundamentos(ticker: str) -> dict:
     cols_a = list(CAMPOS_ANO.values())
     cols_t = list(CAMPOS_TRI.values())
-    vals = _tv_scan(ticker, cols_a + cols_t + ["fiscal_period_current"])
+    o = bdr.origem(ticker, baixar=True)
+    vals = _tv_scan(o["simbolo"] if o else ticker, cols_a + cols_t + ["fiscal_period_current"])
     if vals is None:
         return {"ok": False, "erro": f"{ticker} não tem demonstrações no TradingView."}
     va = dict(zip(CAMPOS_ANO.keys(), vals[: len(cols_a)]))
@@ -163,6 +167,14 @@ def baixar_fundamentos(ticker: str) -> dict:
 
     anos.sort(key=lambda x: x["ano"])
     tris.reverse()  # mais antigo -> mais recente
+    if o:
+        return {"ok": True, "anos": anos, "trimestres": tris, "trimestre_atual": atual, "moeda": "USD",
+                "fonte": f"TradingView, balanço de {o['nome']} ({o['simbolo']}), em dólar"}
+    if bdr.eh_bdr(ticker):   # sem o papel de origem, os totais servem e os valores por ação não
+        for x in anos + tris:
+            x.update({k: None for k in ("lpa", "dpa") if k in x})
+        return {"ok": True, "anos": anos, "trimestres": tris, "trimestre_atual": atual,
+                "fonte": "TradingView, balanço da empresa de origem convertido para reais pelo dólar de cada período"}
     return {"ok": True, "anos": anos, "trimestres": tris, "trimestre_atual": atual, "fonte": "TradingView (demonstrações CVM/B3)"}
 
 
@@ -173,7 +185,8 @@ def fundamentos(ticker: str, forcar: bool = False) -> dict:
 
 
 def _fundamentos(tk: str, forcar: bool) -> dict:
-    c = None if forcar else _cache_ler(tk, "fund", VALIDADE_FUND_H)
+    tipo = "fund_origem" if bdr.eh_bdr(tk) else "fund"
+    c = None if forcar else _cache_ler(tk, tipo, VALIDADE_FUND_H)
     if c and c["_idade_h"] < VALIDADE_FUND_H:
         return c
     try:
@@ -184,14 +197,29 @@ def _fundamentos(tk: str, forcar: bool) -> dict:
             return c
         return {"ok": False, "erro": f"Não consegui baixar as demonstrações ({e.__class__.__name__})."}
     if d.get("ok"):
-        _cache_gravar(tk, "fund", d)
+        _cache_gravar(tk, tipo, d)
     return d
 
 
 # ------------------------------------------------------------------ Yahoo
-def baixar_precos(ticker: str) -> dict:
+def precos_da_origem(ticker: str) -> dict:
+    """Preço em dólar, proventos e desdobramentos do papel de origem do BDR. Vazio quando não há origem conhecida."""
+    o = bdr.origem(ticker, baixar=True)
+    if not o:
+        return {}
+    with _trava("orig:" + ticker):
+        c = _cache_ler(ticker, "precos_origem", VALIDADE_FUND_H)
+        if not c or c["_idade_h"] >= VALIDADE_FUND_H:
+            novo = baixar_precos(o["codigo"].replace(".", "-"), "exterior")
+            if novo.get("ok"):
+                _cache_gravar(ticker, "precos_origem", novo)
+                c = novo
+    return c or {}
+
+
+def baixar_precos(ticker: str, classe: str = "acao_br") -> dict:
     from bolsa_historica import fator_cotacao
-    sym, lote = _simbolo_yahoo(ticker, "acao_br"), fator_cotacao(ticker)
+    sym, lote = _simbolo_yahoo(ticker, classe), fator_cotacao(ticker)
     p2 = int(datetime.now(timezone.utc).timestamp())
     ultimo = None
     # timeout curto e troca de host: às vezes uma conexão empaca ~20s antes de responder
@@ -370,11 +398,13 @@ def historico_ativo(ticker: str) -> dict:
     if not tk or not tk.replace(".", "").isalnum():
         return {"ok": False, "erro": "Ticker inválido."}
     from lobos_v2 import classe_do_papel
-    cota = classe_do_papel(tk) in ("fii", "fiagro", "etf", "fip", "pendente")
+    cota = classe_do_papel(tk) in ("fii", "fiagro", "etf", "fip", "pendente") or bdr.de_etf(tk)
+    if bdr.eh_bdr(tk):
+        bdr.garantir_proventos(tk)
     f = {} if cota else fundamentos(tk)
     px = precos(tk)
     from acao_cvm import anuais
-    cvm = {"anos": {}, "trimestres": [], "financeiro": False} if cota else anuais(tk)
+    cvm = {"anos": {}, "trimestres": [], "financeiro": bdr.financeiro(tk)} if cota or bdr.eh_bdr(tk) else anuais(tk)
     so_cvm = not f.get("anos") and bool(cvm["anos"])
     if so_cvm:   # o TradingView não cobre unit: a ficha inteira sai do balanço oficial
         vazio = {**dict.fromkeys(CAMPOS_ANO), **dict.fromkeys(CAMPOS_TRI)}
@@ -392,11 +422,16 @@ def historico_ativo(ticker: str) -> dict:
     for d, v in provs:
         soma_ano[int(d[:4])] = soma_ano.get(int(d[:4]), 0.0) + v
     ano_corrente = datetime.now().year
+    fora = precos_da_origem(tk) if f.get("moeda") == "USD" else {}
+    fim_ano_pl = _fechamento_fim_ano(fora) if fora else fim_ano if f.get("moeda") != "USD" else {}
+    dpa_fora: dict[int, float] = {}
+    for d, v in fora.get("proventos") or []:
+        dpa_fora[int(d[:4])] = dpa_fora.get(int(d[:4]), 0.0) + v
 
     anos = []
     for a in f.get("anos") or []:
         ano = a["ano"]
-        preco = fim_ano.get(ano)
+        preco, preco_pl = fim_ano.get(ano), fim_ano_pl.get(ano)
         x = cvm["anos"].get(ano)
         if x:   # balanço oficial vence o terceiro; lucro e dividendo por ação ficam do terceiro, que ajusta por desdobramento
             a = {**a, "receita": x["receita"], "lucro": x["lucro_liquido"], "lucro_bruto": x["lucro_bruto"], "ativo_total": x["ativo_total"]}
@@ -404,6 +439,8 @@ def historico_ativo(ticker: str) -> dict:
                 a["fcl"] = x["fco"] + x["capex"]
         if cvm["financeiro"]:   # banco e seguradora não têm lucro bruto, EBITDA nem caixa livre
             a = {**a, "lucro_bruto": None, "ebitda": None, "fcl": None}
+        if fora.get("c") and a["dpa"] and a["dpa"] < 0.0001 * (preco_pl or fora["c"][-1]):   # a fonte publica alguns dividendos divididos por mil (XP, Inter)
+            a = {**a, "dpa": dpa_fora.get(ano)}
         lin = dict(a)
         lin["preco_fim"] = preco
         lin["margem_liquida"] = None if cvm["financeiro"] else _pct(a["lucro"], a["receita"])
@@ -411,7 +448,7 @@ def historico_ativo(ticker: str) -> dict:
         lin["margem_ebitda"] = _pct(a["ebitda"], a["receita"])
         lin["div_ebitda"] = round(_div(a["divida_bruta"], a["ebitda"]), 2) if _div(a["divida_bruta"], a["ebitda"]) is not None and a["ebitda"] and a["ebitda"] > 0 else None
         lin["payout"] = _pct(a["dpa"], a["lpa"]) if a["lpa"] and a["lpa"] > 0 else None
-        lin["pl"] = round(preco / a["lpa"], 2) if preco and a["lpa"] and a["lpa"] > 0 else None
+        lin["pl"] = round(preco_pl / a["lpa"], 2) if preco_pl and a["lpa"] and a["lpa"] > 0 else None
         lin["roa"] = _pct(a["lucro"], a["ativo_total"])
         if preco and soma_ano.get(ano):
             lin["dy"] = _pct(soma_ano[ano], preco)
@@ -459,6 +496,7 @@ def historico_ativo(ticker: str) -> dict:
     return {
         "ok": True,
         "ticker": tk,
+        "moeda": f.get("moeda") or "BRL",
         "anos": anos,
         "trimestres": f.get("trimestres") or [],
         "trimestre_atual": f.get("trimestre_atual"),
@@ -471,9 +509,9 @@ def historico_ativo(ticker: str) -> dict:
         "dy_anos": dy_anos,
         "meses_pagamento": meses,
         "proventos": lista_prov,
-        "proventos_fonte": ("Memória da bolsa: Fundamentus + desdobramentos conferidos, na base de ações de hoje" if memoria
+        "proventos_fonte": ("Yahoo, na base de BDRs de hoje" if bdr.eh_bdr(tk) else "Memória da bolsa: Fundamentus + desdobramentos conferidos, na base de ações de hoje" if memoria
                             else "B3 (base local)" if tabela else "Yahoo Finance (data-ex, ajustado por desdobramento)"),
-        "oficial": None if cota else _oficial_cvm(tk, [] if so_cvm else f.get("trimestres") or []),
+        "oficial": None if cota or bdr.eh_bdr(tk) else _oficial_cvm(tk, [] if so_cvm else f.get("trimestres") or []),
         "financeiro": cvm["financeiro"],
         "fontes": {"demonstracoes": (f"CVM (receita, lucro e ativo de {min(cvm['anos'])} a {max(cvm['anos'])})" + ("" if so_cvm else " e TradingView") if cvm["anos"] and anos
                                      else f.get("fonte") or f.get("erro")), "precos": px.get("fonte") or px.get("erro")},
@@ -525,6 +563,9 @@ def _completar_meta(tk: str, meta: dict) -> None:
         v = _tv_scan(tk, ["market_cap_basic", "relative_volume_10d_calc", "average_volume_30d_calc", "close"])
         if v:
             mc, rv, vol, close = v
+            if bdr.eh_bdr(tk):
+                o = bdr.origem(tk) or {}
+                mc = o["valor_mercado"] * o["dolar"] if o.get("valor_mercado") else None
             meta.setdefault("market_cap", mc)
             meta.setdefault("volume_relativo", rv)
             if vol and close and meta.get("liquidez_diaria") is None:
@@ -534,6 +575,9 @@ def _completar_meta(tk: str, meta: dict) -> None:
     h = historico_ativo(tk)
     if not h.get("ok"):
         return
+    if bdr.eh_bdr(tk):   # a varredura do mercado não lê os proventos guardados de cada BDR; a ficha lê
+        from lobos_v2 import memoria_b3
+        meta["dy_pct"] = (memoria_b3(tk) or {}).get("dy_12m") or meta.get("dy_pct")
     ano_corr = datetime.now().year
     completos = [d for d in h.get("dy_anos") or [] if d["ano"] < ano_corr]
     if len(completos) >= 6 and meta.get("cagr_dividendos") is None:

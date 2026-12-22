@@ -20,6 +20,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 
+import bdr
 import bolsa_historica as bh
 import bolsa_indicadores as bi
 from bolsa_eventos import TIPOS_DINHEIRO
@@ -521,7 +522,7 @@ def _etf_conferido(ticker: str, cobertura: dict) -> bool:
     if st("yahoo") != "ok" or not any(st(f) in ("ok", "sem_dados") for f in ("fundamentus", "yahoo_div")):
         return False
     from fii_cvm import classe_pelo_local
-    return classe_pelo_local(ticker)["classe"] == "etf"
+    return classe_pelo_local(ticker)["classe"] in ("etf", "bdr")   # BDR de empresa que não distribui segue a mesma regra
 
 
 def _ex_sem_valor_recente(datas: list[int], grupos: list[tuple[int, int]], valorizados: list[int]) -> int | None:
@@ -617,7 +618,7 @@ def precos_para_pagina(ticker: str) -> dict | None:
         "a": [round(x, 4) for x in s["ajustado_total"]],
         "proventos": provs,
         "desdobramentos": desd,
-        "fonte": "B3 (série histórica oficial) + Fundamentus + Yahoo, guardados no seu computador",
+        "fonte": f"B3 (série histórica oficial) + {'' if bdr.eh_bdr(ticker) else 'Fundamentus + '}Yahoo, guardados no seu computador",
         "avisos_memoria": avisos,
     }
     try:
@@ -992,6 +993,8 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
             from fii_cvm import classe_pelo_local
             avisos.append("Nenhuma fonte registra proventos deste ETF: o resultado vem só da variação da cota."
                           if classe_pelo_local(tk)["classe"] == "etf" else
+                          "Nenhuma fonte registra proventos deste BDR: o resultado vem só da variação do preço."
+                          if bdr.eh_bdr(tk) and "yahoo" in cobertura else
                           "Os proventos deste ativo ainda não foram coletados: a simulação fica sem renda.")
         elif registro and (_dt(registro) - _dt(ini)).days > 400:
             avisos.append(f"A fonte só registra proventos a partir de {_d(registro)[:4]}: antes disso a renda está subestimada.")
@@ -1000,7 +1003,10 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
             if t and t["data"] > ini:
                 troca = "1:1" if abs(t["fator"] - 1) < 1e-9 else f"1 {t['antigo']} = {t['fator']:g} {sg['ticker']}"
                 avisos.append(f"Inclui o histórico de {t['antigo']}, que virou {sg['ticker']} em {_br(t['data'])} (troca {troca}).")
-        if any(e.get("fonte") == "yahoo_div" for e in cash_evs):
+        if bdr.eh_bdr(tk) and cash_evs:
+            avisos.append("Os proventos vêm do Yahoo, em reais e já sem o imposto retido no país de origem. A fonte não traz a data de pagamento, então entram no dia ex. "
+                          "O imposto devido no Brasil sobre dividendo do exterior não está na conta.")
+        elif any(e.get("fonte") == "yahoo_div" for e in cash_evs):
             ys = [e for e in cash_evs if e.get("fonte") == "yahoo_div"]
             est = next((e.get("prazo_tipico_dias") for e in ys if e.get("pagamento_estimado")), None)
             avisos.append("Parte dos proventos vem do Yahoo (reserva): sem separar JCP de dividendo (entram como dividendo) e "

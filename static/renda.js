@@ -20,8 +20,9 @@
     ["inicio", "Desde o início", () => "1994-07-01"],
   ];
 
-  function montarBola(root, tk, baseFii = "") {
+  function montarBola(root, tk, baseFii = "", unidades = baseFii ? "cotas" : "ações") {
     if (!root) return;
+    BN.unidades = unidades;
     if (BN.tk !== tk || BN.baseFii !== baseFii) {
       BN.tk = tk; BN.baseFii = baseFii; BN.dados = null; BN.pedido++;
       if (BN.desde < baseFii) BN.desde = baseFii;
@@ -98,7 +99,7 @@
 
   function pintarBola(root, r, animar) {
     const el = root.querySelector("#bn-resultado");
-    const unidades = BN.baseFii ? "cotas" : "ações";
+    const unidades = BN.unidades, F = unidades === "BDRs" ? "o" : "a";
     const c = r.comparacao || {};
     const g = c.gastando_os_proventos || {};
     const ganhoRenda = r.reinvestindo && g.renda_mensal ? r.renda_mensal / Math.max(g.renda_mensal, 0.01) : null;
@@ -116,8 +117,8 @@
           <div class="bn-sep">que pagam</div>
           <div><b class="bn-grande bn-renda" id="bn-r">R$ 0</b><span>por mês, hoje</span></div>
         </div>
-        ${r.reinvestindo ? `<p class="bn-explica">Você comprou <b>${int(r.acoes_seu_dinheiro)}</b> com o seu dinheiro. As outras <b class="bn-dest">${int(r.acoes_dos_proventos)}</b> foram compradas pelos próprios proventos.${ganhoRenda && ganhoRenda > 1.05 ? ` Por isso a renda é <b>${ganhoRenda.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}x</b> a de quem gastou os proventos.` : ""}</p>`
-          : `<p class="bn-explica">Gastando os proventos, você recebeu <b>${brl(r.recebido_total, 0)}</b> ao longo do caminho e ficou com as mesmas ${int(r.quantidade_final)} ${unidades}.</p>`}
+        ${r.reinvestindo ? `<p class="bn-explica">Você comprou <b>${int(r.acoes_seu_dinheiro)}</b> com o seu dinheiro. ${F.toUpperCase()}s outr${F}s <b class="bn-dest">${int(r.acoes_dos_proventos)}</b> foram comprad${F}s pelos próprios proventos.${ganhoRenda && ganhoRenda > 1.05 ? ` Por isso a renda é <b>${ganhoRenda.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}x</b> a de quem gastou os proventos.` : ""}</p>`
+          : `<p class="bn-explica">Gastando os proventos, você recebeu <b>${brl(r.recebido_total, 0)}</b> ao longo do caminho e ficou com ${F}s mesm${F}s ${int(r.quantidade_final)} ${unidades}.</p>`}
       </div>
       <div class="bn-chart">
         <div class="bn-leitura" id="bn-leitura" aria-live="polite">Selecione um ano para ver a evolução.</div>
@@ -147,7 +148,7 @@
         <span>Troco em caixa: <b>${brl(r.caixa)}</b></span>
       </div>
       ${(r.avisos || []).map((a) => `<p class="bn-aviso">${esc(a)}</p>`).join("")}
-      <p class="bn-nota">Compra só ${unidades} inteiras; o troco espera a próxima compra. Provento entra no dia do pagamento.${BN.baseFii ? "" : " JCP com IR retido (15% até 2025, 17,5% de 2026 em diante) e dividendo acima de R$ 50 mil no mês da mesma empresa com os 10%."} Desdobramentos e bonificações conferidos contra o preço. Sem corretagem.</p>`;
+      <p class="bn-nota">Compra só ${unidades} inteir${F}s; o troco espera a próxima compra. ${F === "o" ? "Provento entra no dia ex." : "Provento entra no dia do pagamento."}${unidades !== "ações" ? "" : " JCP com IR retido (15% até 2025, 17,5% de 2026 em diante) e dividendo acima de R$ 50 mil no mês da mesma empresa com os 10%."} Desdobramentos e bonificações conferidos contra o preço. Sem corretagem.</p>`;
     contar(el.querySelector("#bn-q"), r.quantidade_final, int);
     contar(el.querySelector("#bn-r"), r.renda_mensal, (v) => brl(v));
     const leit = el.querySelector("#bn-leitura");

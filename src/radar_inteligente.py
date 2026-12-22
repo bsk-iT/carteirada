@@ -100,12 +100,13 @@ def _avaliar_selos_lobos_rapido(a: dict) -> dict:
         return None if any(x is None for x in precisa) else bool(regra())
 
     classe = (a.get("classe") or "").lower()
-    fundo = classe in ("fii", "fiagro", "fi_infra", "etf") or "fundo" in setor_norm
+    bdr_de_etf = classe == "bdr" and (a.get("ticker") or "").endswith("39")
+    fundo = classe in ("fii", "fiagro", "fi_infra", "etf") or bdr_de_etf or "fundo" in setor_norm
     graham = None if fundo else sel((gm, pl, pvp), lambda: gm >= 15.0 and 0 < pl <= 15.0 and 0 < pvp <= 1.8)
     buffett = None if fundo else sel((roic, roe, ml), lambda: roic >= 15.0 and roe >= 15.0 and ml >= 10.0)
     greenblatt = None if fundo or setor_id in FORA_DA_MAGIC else sel((roic, ey), lambda: roic >= 15.0 and ey >= 8.0)
     lynch = None if fundo else sel((pl, cresc), lambda: pl > 0 and cresc >= 15.0 and (pl / cresc) <= 1.0)
-    bazin = None if classe == "etf" else sel((bm,), lambda: bm >= 0.0)   # preço até o teto = dividendo de 6% ou mais
+    bazin = None if classe == "etf" or bdr_de_etf else sel((bm,), lambda: bm >= 0.0)   # preço até o teto = dividendo de 6% ou mais
     barsi = None if fundo else sel((dy,), lambda: setor_id in SETORES_BESST and dy >= 6.0)
     pio = a.get("piotroski_pontos")
     alt = a.get("altman_z")
@@ -728,6 +729,9 @@ def comparar_concorrentes(ticker: str, limite: int = 8, db_path: str | None = No
                 pares_por_emissor[emissor_a] = a
 
     pares = list(pares_por_emissor.values())
+    if cls_alvo == "bdr" and sub_alvo:   # são centenas de empresas: compara dentro do ramo quando ele tem gente
+        do_ramo = [p for p in pares if (p.get("subsetor") or "").lower() == sub_alvo]
+        pares = do_ramo if len(do_ramo) >= 5 else pares
     pares.sort(key=lambda x: (x["ticker"] == tk, float(x.get("liquidez_diaria") or 0)), reverse=True)
     amostra_n = len(pares)
 
@@ -810,6 +814,10 @@ def indicadores_da_b3(tk: str, classe: str, preco: float, f: dict, db_path: str 
         import acao_cvm
         if acao_cvm.financeiro(tk):
             f.update({k: None for k in acao_cvm.SEM_SENTIDO_FINANCEIRO if k in f})
+    if classe == "bdr":   # quem escolhe pelo dividendo olha empresa, não fundo
+        import bdr
+        if bdr.de_etf(tk):
+            return {"dy_pct": f.get("dy_pct")}
     return f
 
 
@@ -949,6 +957,18 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
         f_atual = indicadores_da_b3(tk, "acao_br", float(c_dict["preco"]), f_atual, db_path=db_path)
         if acao_cvm.financeiro(tk):
             sem_sentido = list(acao_cvm.SEM_SENTIDO_FINANCEIRO)
+    bdr_de_etf = False
+    if a_dict.get("classe") == "bdr":
+        import acao_cvm
+        import bdr
+        bdr.garantir_proventos(tk)
+        bdr_de_etf = bdr.de_etf(tk)
+        o = bdr.origem(tk, baixar=True) or {}
+        a_dict["nome_comercial"] = o.get("nome") or a_dict.get("nome_comercial")
+        if c_dict.get("preco"):
+            f_atual = indicadores_da_b3(tk, "bdr", float(c_dict["preco"]), f_atual, db_path=db_path)
+        if bdr.financeiro(tk):
+            sem_sentido = list(acao_cvm.SEM_SENTIDO_FINANCEIRO)
     lentes = cruzar_lentes_empresa(tk, classe=(a_dict.get("classe") or "acao_br"), db_path=db_path)
     if a_dict["classe"] == "etf":
         from etf_cvm import fundo_b3
@@ -961,9 +981,9 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
             a_dict["setor"] = (fundo.get("classificacao") or {}).get("rotulo") or "FII"
         if not c_dict.get("preco") and fundo.get("preco"):
             c_dict.update(preco=fundo["preco"], preco_fonte="Memória da B3")
-    concorrentes = comparar_concorrentes(tk, db_path=db_path, atual=f_atual) if ativo and not cota else {"ok": False}
-    trap = None if cota else detectar_dividend_trap(tk, classe=a_dict.get("classe") or "acao_br", setor=a_dict.get("setor") or "", db_path=db_path)
-    selos_rapidos = {} if cota else _avaliar_selos_lobos_rapido(_com_piotroski_e_altman({**a_dict, **c_dict, **f_atual, "ticker": tk}, lentes))
+    concorrentes = comparar_concorrentes(tk, db_path=db_path, atual=f_atual) if ativo and not cota and not bdr_de_etf else {"ok": False}
+    trap = None if cota or bdr_de_etf else detectar_dividend_trap(tk, classe=a_dict.get("classe") or "acao_br", setor=a_dict.get("setor") or "", db_path=db_path)
+    selos_rapidos = {} if cota or bdr_de_etf else _avaliar_selos_lobos_rapido(_com_piotroski_e_altman({**a_dict, **c_dict, **f_atual, "ticker": tk}, lentes))
     if not f_atual:   # sem nenhum indicador de mercado: "não avaliado", nunca "reprovado"
         selos_rapidos = {k: None for k in selos_rapidos}
 

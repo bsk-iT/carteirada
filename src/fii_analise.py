@@ -372,11 +372,14 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     total = a_all[i_tot:j_tot]
     preco_datas = datas_all[i_preco:j_preco]
     preco = c_all[i_preco:j_preco]
-    for k in range(1, len(datas)):
-        gap = (_data(datas[k]) - _data(datas[k - 1])).days
-        if gap > 15:
-            lacunas.append(f"Lacuna na série: sem pregão de {_br(datas[k - 1])} a {_br(datas[k])} "
-                           f"({gap} dias corridos). Nada foi preenchido nesse intervalo.")
+    buracos = [((_data(b) - _data(a)).days, a, b) for a, b in zip(datas, datas[1:]) if (_data(b) - _data(a)).days > 15]
+    if len(buracos) > 3:   # papel pouco negociado: um aviso só, com o maior intervalo
+        gap, a, b = max(buracos)
+        lacunas.append(f"O papel ficou {len(buracos)} vezes mais de 15 dias sem negociar entre {_br(buracos[0][1])} e {_br(buracos[-1][2])}. "
+                       f"O maior intervalo foi de {_br(a)} a {_br(b)} ({gap} dias corridos). Nada foi preenchido nesses intervalos.")
+    else:
+        lacunas += [f"Lacuna na série: sem pregão de {_br(a)} a {_br(b)} ({gap} dias corridos). Nada foi preenchido nesse intervalo."
+                    for gap, a, b in buracos]
 
     usados = tuple(dict.fromkeys((*_FIXOS, ind, *extras)))
     benches = {"CDI": _indice_cdi(datas), "IPCA": _indice_ipca(datas),

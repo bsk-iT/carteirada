@@ -62,7 +62,8 @@
     S.carregando[chave] = false;
     if (chave === "raiox") {
       if (d.ok && !["fii", "etf", "fip", "pendente"].includes(classe())) {
-        carregarEstr(); carregarCrises(); carregarLentes(); carregarTrap();
+        carregarCrises();
+        if (!bdrDeEtf()) { carregarEstr(); carregarLentes(); carregarTrap(); }
       }
       if (classe() === "fii" && S.aba === "lobos") S.aba = "analise";
       renderCabecalho();
@@ -98,6 +99,9 @@
     ["bola", "Simulação"], ["estrategias", "Estratégias"], ["lobos", "Lobos"], ["crises", "Crises"], ["concorrentes", "Concorrentes"],
   ];
   const SO_ACAO = ["balancos", "analise"]; // balanço na CVM e pregão na B3: só empresa brasileira tem os dois
+  const bdrDeEtf = () => classe() === "bdr" && /39$/.test(S.tk);
+  const cifrao = () => (S.hist?.moeda === "USD" ? "US$ " : "R$ "); // o balanço do BDR vem do papel de origem, em dólar
+  const naMoeda = (v) => (v == null ? "—" : cifrao() + n(v));
 
   const SEM_BALANCO = ["fi_infra", "indice", "cripto", "moeda"];
   const semBalanco = () => SEM_BALANCO.includes((((S.raiox || {}).visao_geral || {}).classe || "").toLowerCase());
@@ -115,6 +119,8 @@
     if (classe() === "fii") return ABAS_FII;
     if (classe() === "etf") return abasDoEtf();
     if (semBalanco()) return ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k));
+    if (bdrDeEtf()) return ABAS.filter(([k]) => ["resumo", "dividendos", "analise", "bola", "crises"].includes(k));
+    if (classe() === "bdr") return ABAS.filter(([k]) => k !== "balancos");
     return classe() === "acao_br" ? ABAS : ABAS.filter(([k]) => !SO_ACAO.includes(k));
   }
   function pintarAbas() {
@@ -373,8 +379,14 @@
     c.innerHTML = f ? f() : "";
     if (S.aba === "balancos") window.Acao.balancos(c.firstElementChild, S.tk);
     if (S.aba === "analise") window.FiiAnalise.montar(c.firstElementChild, S.tk);
-    if ($("ac-empresa")) { window.Acao.empresa($("ac-empresa"), S.tk); window.Acao.quemTem($("ac-quem-tem"), S.tk); }
-    if (S.aba === "bola" && window.BolaDeNeve) window.BolaDeNeve.montar($("bn-root"), S.tk);
+    if ($("ac-empresa")) window[classe() === "bdr" ? "Bdr" : "Acao"].empresa($("ac-empresa"), S.tk);
+    if ($("ac-quem-tem")) window.Acao.quemTem($("ac-quem-tem"), S.tk);
+    if (S.aba === "bola" && classe() === "bdr") {
+      const p = S.hist?.precos;
+      if (!S.hist) c.innerHTML = carregandoHtml("o período de simulação");
+      else if (!p || p.total_desde === null) c.innerHTML = erroHtml({ erro: "Faltam valores de proventos para simular o reinvestimento." });
+      else window.BolaDeNeve.montar($("bn-root"), S.tk, p.total_desde || p.t[0], "BDRs");
+    } else if (S.aba === "bola" && window.BolaDeNeve) window.BolaDeNeve.montar($("bn-root"), S.tk);
   }
 
   // esqueleto no formato da tela final, em vez de "Carregando…"
@@ -434,7 +446,7 @@
     const el = $("at-rent"), p = S.hist?.precos;
     if (!el || !p) return;
     window.Rentabilidade.montar(el, { ticker: S.tk, t: p.t, a: p.a, desde: p.total_desde || p.t[0],
-      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], risco: ["fii", "etf", "acao_br"].includes(classe()),
+      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], risco: ["fii", "etf", "acao_br", "bdr"].includes(classe()),
       padrao: ["CDI", classe() === "fii" ? "IFIX" : S.raiox?.visao_geral?.setor === "Renda fixa" ? "IMAB" : "IBOV"] });
   }
 
@@ -488,7 +500,7 @@
   }
 
   // "Atenção" sem nenhuma evidência a favor e só falta de histórico é ausência de dado, não um alerta
-  const semBaseTrap = (t) => !!t && t.nivel_risco === "ATENCAO" && !(t.evidencias_favoraveis || []).length &&
+  const semBaseTrap = (t) => !!t && t.nivel_risco === "ATENCAO" && (classe() === "bdr" || !(t.evidencias_favoraveis || []).length) &&
     (t.evidencias_risco || []).length > 0 && (t.evidencias_risco || []).every((x) => /insuficiente/i.test(x));
 
   // ------------------------------------------------------------ resumo
@@ -530,7 +542,7 @@
       val.preco_teto_bazin != null && kpi("Preço-teto Bazin", brl(val.preco_teto_bazin), val.margem_bazin_pct != null ? `margem ${pct(val.margem_bazin_pct, 0)}` : ""),
       h && h.cagr.lucro_5a != null && kpi("Lucro 5 anos", pct(h.cagr.lucro_5a) + " a.a.", "crescimento médio por ano", cls(h.cagr.lucro_5a)),
     ].filter(Boolean);
-    const comBalanco = !semBalanco();
+    const comBalanco = !semBalanco() && !bdrDeEtf();
     return manchete + cardPreco() + `
       ${kpis.length ? `<div class="at-kpis" style="--n:${kpis.length > 4 ? Math.ceil(kpis.length / 2) : kpis.length}">${kpis.join("")}</div>` : ""}
       ${comBalanco ? `<div class="at-grid2">
@@ -550,8 +562,8 @@
         <div class="card">
           <div class="card-head-row"><h3>Dividendos</h3><button class="link-btn" data-ir="dividendos">Ver proventos →</button></div>
           ${dyAnos.length ? grafBarras("res-dy", dyAnos.map((x) => String(x.ano) + (x.parcial ? "*" : "")), [{ nome: "Dividend yield", vals: dyAnos.map((x) => x.dy), cor: "var(--amber)" }], { altura: 120, fmt: (v) => n(v, 1) + "%" }) : ""}
-          <p>Risco de armadilha: ${semBaseTrap(trap) ? '<span class="tag">Dados insuficientes</span>' : `<span class="tag ${trap.nivel_risco === "BAIXO_RISCO_OBSERVADO" ? "tag-ok" : trap.nivel_risco === "ALTO_RISCO" ? "tag-crit" : "tag-hot"}">${e(risco(trap.nivel_risco))}</span>`}
-          ${mesesPaga.length ? `<span class="muted"> · costuma ter data-ex em ${mesesPaga.join(", ")}</span>` : ""}</p>
+          <p>${bdrDeEtf() ? "" : h && !h.proventos?.length ? '<span class="muted">Sem proventos registrados.</span>' : `Risco de armadilha: ${semBaseTrap(trap) ? '<span class="tag">Dados insuficientes</span>' : `<span class="tag ${trap.nivel_risco === "BAIXO_RISCO_OBSERVADO" ? "tag-ok" : trap.nivel_risco === "ALTO_RISCO" ? "tag-crit" : "tag-hot"}">${e(risco(trap.nivel_risco))}</span>`}`}
+          <span class="muted">${mesesPaga.length ? `${bdrDeEtf() ? "Costuma" : " · costuma"} ter data-ex em ${mesesPaga.join(", ")}` : ""}</span></p>
         </div>
         <div class="card">
           <div class="card-head-row"><h3>Nas crises</h3><button class="link-btn" data-ir="crises">Ver todas →</button></div>
@@ -564,7 +576,7 @@
             : `<p class="muted">${S.crises && !S.crises.ok ? e(S.crises.erro) : "Buscando o histórico longo…"}</p>`}
         </div>
       </div>
-      ${classe() === "acao_br" ? '<div class="fii-conteudo sem-escolha" id="ac-empresa"></div><div class="fii-conteudo sem-escolha" id="ac-quem-tem"></div>' : ""}
+      ${["acao_br", "bdr"].includes(classe()) ? '<div class="fii-conteudo sem-escolha" id="ac-empresa"></div><div class="fii-conteudo sem-escolha" id="ac-quem-tem"></div>' : ""}
       ${(d.descobertas_recentes || []).length ? `<div class="card"><h3>O radar notou</h3>${d.descobertas_recentes.filter((s, i, a) => a.findIndex((x) => x.titulo === s.titulo) === i).map((s) => `<div class="alert-item"><strong>${e(s.titulo)}</strong> — ${e((s.contexto || {}).o_que_aconteceu || "")}</div>`).join("")}</div>` : ""}
     `;
   }
@@ -630,18 +642,18 @@
         tile("Dívida / patrimônio", n(ind.div_pl, 2), ""),
         tile("Dívida bruta / EBITDA", n(ult.div_ebitda, 2), anoRef, "div_ebitda"),
         tile("Liquidez corrente", n(ind.liquidez_corrente, 2), "ativo ÷ passivo de curto prazo"),
-        tile("Dívida bruta", compacto(ult.divida_bruta), anoRef, "divida_bruta"),
+        tile("Dívida bruta", ult.divida_bruta == null ? "—" : cifrao() + compacto(ult.divida_bruta), anoRef, "divida_bruta"),
       ]),
       grupo("Crescimento", [
         tile("Receita · 5 anos", cg.receita_5a != null ? pct(cg.receita_5a) : "—", "média por ano", "receita", cls(cg.receita_5a)),
         tile("Lucro · 5 anos", cg.lucro_5a != null ? pct(cg.lucro_5a) : "—", "média por ano", "lucro", cls(cg.lucro_5a)),
         tile("Receita · 10 anos", cg.receita_10a != null ? pct(cg.receita_10a) : "—", "média por ano", "cresc_receita", cls(cg.receita_10a)),
         tile("Lucro · 10 anos", cg.lucro_10a != null ? pct(cg.lucro_10a) : "—", "média por ano", "cresc_lucro", cls(cg.lucro_10a)),
-        tile("Lucro por ação", brl(ult.lpa), anoRef, "lpa"),
+        tile("Lucro por ação", naMoeda(ult.lpa), anoRef, "lpa"),
       ]),
       grupo("Dividendos", [
         tile("Payout", p(ult.payout, 0), anoRef, "payout"),
-        tile("Dividendo por ação", brl(ult.dpa), anoRef, "dpa"),
+        tile("Dividendo por ação", naMoeda(ult.dpa), anoRef, "dpa"),
       ]),
     ].join("");
 
@@ -674,7 +686,7 @@
           <thead><tr><th></th><th></th>${janela.map((a) => `<th class="num">${a.ano}</th>`).join("")}</tr></thead>
           <tbody>${linhas}</tbody>
         </table></div>
-        <p class="muted at-fonte">Demonstrações: ${e(h.fontes.demonstracoes)}. Preço de fim de ano: ${e(h.fontes.precos)}. Valores em R$.</p>
+        <p class="muted at-fonte">Demonstrações: ${e(h.fontes.demonstracoes)}. Preço de fim de ano: ${e(h.fontes.precos)}. ${h.moeda === "USD" ? "Balanço, lucro e dividendo por ação em dólar, por ação da empresa lá fora. O P/L usa o preço em dólar; o dividend yield usa o preço e os proventos do BDR, em reais." : "Valores em R$."}</p>
       </div>`;
   }
 
@@ -694,7 +706,7 @@
     if (S.resMet === "rl") series = [{ nome: "Receita", vals: base.map((x) => x.receita), cor: "var(--line-strong)" }, { nome: "Lucro líquido", vals: base.map((x) => x.lucro), cor: verdeVermelho }];
     else if (S.resMet === "margem_liquida") series = [{ nome: "Margem líquida", vals: base.map((x) => x.margem_liquida), cor: verdeVermelho }];
     else series = [{ nome: (RES_MET.find((r) => r[0] === S.resMet) || [])[1], vals: base.map((x) => x[S.resMet]), cor: S.resMet === "divida_bruta" ? "var(--amber)" : verdeVermelho }];
-    const fmt = S.resMet === "margem_liquida" ? (v) => n(v, 1) + "%" : (v) => "R$ " + compacto(v);
+    const fmt = S.resMet === "margem_liquida" ? (v) => n(v, 1) + "%" : (v) => cifrao() + compacto(v);
     const ult = base[base.length - 1], ant = tri ? base[base.length - 5] : base[base.length - 2];
     const varia = (k) => (ult && ant && ant[k] ? ((ult[k] - ant[k]) / Math.abs(ant[k])) * 100 : null);
     const comp = tri ? `vs. ${ant ? ant.rotulo : "—"}` : `vs. ${ant ? ant.ano : "—"}`;
@@ -708,9 +720,9 @@
     return `
       <div class="at-kpis">
         ${(t12 || ult).receita == null ? "" : t12 ? kpi(`Receita 12 meses · até ${t12.ate}`, "R$ " + compacto(t12.receita), v12("receita", "receita") != null ? `${pct(v12("receita", "receita"))} vs. ${ult.ano}` : "") :
-          kpi(`Receita ${tri ? ult.rotulo : ult.ano}`, "R$ " + compacto(ult.receita), varia("receita") != null ? `${pct(varia("receita"))} ${comp}` : "")}
+          kpi(`Receita ${tri ? ult.rotulo : ult.ano}`, cifrao() + compacto(ult.receita), varia("receita") != null ? `${pct(varia("receita"))} ${comp}` : "")}
         ${t12 ? kpi(`Lucro 12 meses · até ${t12.ate}`, "R$ " + compacto(t12.lucro), v12("lucro", "lucro") != null ? `${pct(v12("lucro", "lucro"))} vs. ${ult.ano}` : "", cls(t12.lucro)) :
-          kpi(`Lucro ${tri ? ult.rotulo : ult.ano}`, "R$ " + compacto(ult.lucro), varia("lucro") != null ? `${pct(varia("lucro"))} ${comp}` : "", cls(ult.lucro))}
+          kpi(`Lucro ${tri ? ult.rotulo : ult.ano}`, cifrao() + compacto(ult.lucro), varia("lucro") != null ? `${pct(varia("lucro"))} ${comp}` : "", cls(ult.lucro))}
         ${h.financeiro ? "" : t12 ? kpi("Margem líquida · 12 meses", t12.receita ? n((t12.lucro / t12.receita) * 100, 1) + "%" : "—") : kpi("Margem líquida", ult.receita ? n((ult.lucro / ult.receita) * 100, 1) + "%" : "—")}
         ${kpi("Receita · 5 anos", h.cagr.receita_5a != null ? pct(h.cagr.receita_5a) + " a.a." : "—", "crescimento médio", cls(h.cagr.receita_5a))}
         ${kpi("Lucro · 5 anos", h.cagr.lucro_5a != null ? pct(h.cagr.lucro_5a) + " a.a." : "—", "crescimento médio", cls(h.cagr.lucro_5a))}
@@ -727,7 +739,7 @@
           <thead><tr><th></th>${rot.map((r) => `<th class="num">${e(r)}</th>`).join("")}</tr></thead>
           <tbody>${colunas.map((k) => `<tr><th>${nomes[k]}</th>${base.map((x) => `<td class="num ${k === "lucro" || k === "fcl" ? cls(x[k]) : ""}">${k === "margem_liquida" ? (x[k] == null ? "—" : n(x[k], 1) + "%") : compacto(x[k])}</td>`).join("")}</tr>`).join("")}</tbody>
         </table></div>
-        <p class="muted at-fonte">Fonte: ${e(h.fontes.demonstracoes)}. Valores em R$.${tri ? ` Trimestre mais recente: ${e(h.trimestre_atual || "—")}.` : ""}${t12 ? ` 12 meses: ${e(t12.fonte)}.` : ""}${e(confTxt)}</p>
+        <p class="muted at-fonte">Fonte: ${e(h.fontes.demonstracoes)}. Valores em ${h.moeda === "USD" ? "dólar" : "R$"}.${tri ? ` Trimestre mais recente: ${e(h.trimestre_atual || "—")}.` : ""}${t12 ? ` 12 meses: ${e(t12.fonte)}.` : ""}${e(confTxt)}</p>
       </div>`;
   }
 
@@ -740,9 +752,10 @@
   }
 
   function abaDividendos() {
-    const etf = classe() === "etf", un = etf ? "cota" : "ação";
+    const etf = classe() === "etf" || bdrDeEtf(), bdr = classe() === "bdr", un = bdr ? "BDR" : etf ? "cota" : "ação";
     const d = etf ? { ok: false } : S.trap, h = S.hist, rx = S.raiox; // risco de armadilha é medida de empresa
     if (!d || !h) return carregandoHtml("os dividendos");
+    if (bdr && !h.proventos?.length) return `<div class="card"><h3>Sem proventos registrados</h3><p>Nenhuma fonte do app tem proventos pagos por ${e(S.tk)}.</p></div>`;
     if (etf && !h.proventos?.length) return `<div class="card"><h3>Valores não encontrados</h3><p>A B3 marcou proventos deste ETF, mas nenhuma fonte do app tem os valores pagos. Consulte o site do gestor.</p></div>`;
     const ind = (rx && rx.indicadores_atuais) || {};
     const anoCorr = new Date().getFullYear();
@@ -768,7 +781,7 @@
         ${etf ? kpi("Dividend yield 12m", dyEtf(), "proventos de 12 meses ÷ preço atual") : kpi("Dividend yield 12m", ind.dy_pct != null ? n(ind.dy_pct, 2) + "%" : "—", pago12 ? `pela data ex; caíram na conta ${brl(pago12)}` : "pela data ex")}
         ${kpi("DY médio 5 anos", dyMedio != null ? n(dyMedio, 2) + "%" : "—", completos.length ? `${completos[0].ano}–${completos[completos.length - 1].ano}` : "")}
         ${etf ? "" : kpi("Payout", ult.payout != null ? n(ult.payout, 0) + "%" : "—", ult.ano ? `em ${ult.ano}` : "")}
-        ${etf ? kpi("Último provento", brl(provs[0].valor), `ex em ${dataBR(provs[0].data_ex)}`) : kpi(`Dividendo por ${un}`, brl(ult.dpa ?? dyAnos.find((x) => x.ano === ult.ano)?.valor), ult.ano ? `em ${ult.ano}` : "")}
+        ${etf ? kpi("Último provento", brl(provs[0].valor), `ex em ${dataBR(provs[0].data_ex)}`) : kpi(`Dividendo por ${un}`, brl((bdr ? null : ult.dpa) ?? dyAnos.find((x) => x.ano === ult.ano)?.valor), ult.ano ? `em ${ult.ano}` : "")}
         ${etf ? "" : kpi("Risco de armadilha", semBaseTrap(d) ? "Dados insuficientes" : e(risco(nivel)), d.ok && d.dy_recorrente_estimado != null ? `DY recorrente ${n(d.dy_recorrente_estimado, 1)}%` : "", nivel === "BAIXO_RISCO_OBSERVADO" ? "pos" : nivel === "ALTO_RISCO" ? "neg" : "")}
       </div>
       <div class="at-grid2 at-grid-dv">
@@ -791,6 +804,7 @@
         <p class="muted at-fonte">Recebe quem tinha o papel no fim da data com.</p></div>` : ""}
       <div class="card">
         <div class="card-head-row"><h3>Histórico de proventos</h3><span class="muted">${provs.length} pagamentos · ${e(h.proventos_fonte || "")}</span></div>
+        ${bdr ? '<p class="muted">Valores em reais que chegam ao dono do BDR, já sem o imposto retido no país de origem e a tarifa do banco depositário. No Brasil, dividendo de BDR é rendimento do exterior e não é isento.</p>' : ""}
         <div class="table-wrap"><table>
           <thead><tr><th>Tipo</th>${temCom ? '<th class="num">Data com</th>' : ""}<th class="num">Data ex</th>${temPag ? '<th class="num">Pagamento</th>' : ""}<th class="num">Valor por ${un}</th></tr></thead>
           <tbody>${mostra.map((p) => `<tr><td>${e(TIPO[(p.tipo || "").toLowerCase()] || p.tipo || "Provento")}</td>${temCom ? `<td class="num">${dataBR(p.data_com)}</td>` : ""}<td class="num">${dataBR(p.data_ex)}</td>${temPag ? `<td class="num">${dataBR(p.pagamento)}</td>` : ""}<td class="num" title="Valor exato: R$ ${n(p.valor, 8)}">${brl(p.valor)}${p.a_receber ? ' <span class="tag-receber">a receber</span>' : ""}${p.fonte === "Yahoo" ? ' <span class="tag-fonte" title="Fonte reserva: o Fundamentus não tem este provento">Yahoo</span>' : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Nenhum provento encontrado.</td></tr>'}</tbody>
@@ -832,6 +846,7 @@
     if (!d) return carregandoHtml("o histórico de crises (primeira vez baixa ~25 anos de preços)");
     if (!d.ok) return erroHtml(d);
     const r = d.resumo || {};
+    if (!r.crises_analisadas) return `<div class="card"><h3>${e(S.tk)} ainda não passou por nenhuma crise medida</h3><p class="muted">O histórico com preço e proventos conferidos começa em ${dataBR(d.inicio_historico)}, depois da última crise da lista ou perto demais do começo dela.</p></div>`;
     const maxQ = Math.max(10, ...d.crises.flatMap((c) => [Math.abs(c.ativo.queda_max_pct), Math.abs((c.ibov || {}).queda_max_pct || 0)]));
     const barra = (v, tipo) => `<div class="cr-bar"><i class="${tipo}" style="width:${(Math.abs(v || 0) / maxQ) * 100}%"></i></div>`;
     return `
@@ -935,7 +950,7 @@
       <div class="card-head-row"><h3>${e(comp.setor_canonico || "Setor")}</h3><span class="muted">${comp.tamanho_amostra || 0} empresas comparáveis · P/L: ${cs.pl && cs.pl.posicao_ranking ? cs.pl.posicao_ranking + "º mais barato" : "—"}</span></div>
       <div class="table-wrap"><table><thead><tr><th>Empresa</th><th class="num">Preço</th><th class="num">P/L</th><th class="num">P/VP</th><th class="num">DY</th><th class="num">ROE</th><th class="num">ROIC</th></tr></thead>
       <tbody>${lin || '<tr><td colspan="7" class="muted">Sem concorrentes comparáveis na memória local. Sincronize a B3 em Mercado.</td></tr>'}</tbody></table></div>
-      <p class="muted">Clique numa empresa para abrir a página dela.</p></div>`;
+      <p class="muted">Clique numa empresa para abrir a página dela.${classe() === "bdr" ? " Compara só BDRs; os índices são os da empresa lá fora, em dólar." : ""}</p></div>`;
   }
 
   // ------------------------------------------------------------ eventos

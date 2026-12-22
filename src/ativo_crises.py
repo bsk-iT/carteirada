@@ -13,6 +13,7 @@ from __future__ import annotations
 import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 
+import bdr
 from db import conectar, agora_iso
 from dados import http_get_json, _simbolo_yahoo
 from crises import CRISES_HISTORICAS
@@ -155,9 +156,24 @@ def _comportamento(serie: list[tuple[date, float]], inicio: date, fundo_mercado:
     }
 
 
+def _semanal_do_bdr(ticker: str) -> list[tuple[date, float]]:
+    """O Yahoo só tem as últimas semanas de vários BDRs (BIVB39) e perde desdobramentos: vale a série da B3, um fechamento por semana."""
+    from ativo_historico import precos
+    bdr.garantir_proventos(ticker)
+    px = precos(ticker)
+    if not px.get("ok") or px.get("total_desde", "") is None:
+        return []
+    semanas = {}
+    for d, a in zip(px["t"], px["a"]):
+        if d >= (px.get("total_desde") or "") and a > 0:
+            dia = date.fromisoformat(d)
+            semanas[dia.isocalendar()[:2]] = (dia, a)
+    return list(semanas.values())
+
+
 def crises_do_ativo(ticker: str, classe: str = "acao_br") -> dict:
     tk = ticker.strip().upper()
-    serie = serie_longa(tk, classe)
+    serie = _semanal_do_bdr(tk) if bdr.eh_bdr(tk) else serie_longa(tk, classe)
     ibov = serie_longa("IBOV")
     if not serie:
         return {"ok": False, "ticker": tk, "erro": "Sem histórico longo disponível para este ativo (Yahoo não respondeu ou o ativo não existe lá)."}
@@ -189,7 +205,7 @@ def crises_do_ativo(ticker: str, classe: str = "acao_br") -> dict:
         "ok": True, "ticker": tk,
         "inicio_historico": serie[0][0].isoformat(), "semanas": len(serie),
         "crises": out, "resumo": resumo,
-        "fonte": "Yahoo Finance (semanal, preço ajustado) · Ibovespa ^BVSP",
+        "fonte": f"{'B3 e Yahoo' if bdr.eh_bdr(tk) else 'Yahoo Finance'} (semanal, preço ajustado) · Ibovespa ^BVSP",
         "metodo": "Queda = menor fechamento semanal entre o início da crise e 90 dias após o fundo do mercado, contra o último fechamento antes do início. Recuperação = primeira semana de volta ao preço de antes.",
     }
 

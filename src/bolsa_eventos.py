@@ -20,6 +20,8 @@ import time
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
+import bdr
+
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 URL_FUND_ACAO = "https://www.fundamentus.com.br/proventos.php?papel={tk}&tipo=2"
 URL_FUND_FII = "https://www.fundamentus.com.br/fii_proventos.php?papel={tk}&tipo=2"
@@ -309,7 +311,10 @@ def coletar_yahoo(conn: sqlite3.Connection, ticker: str, fii: bool = False) -> i
                 marcar_cobertura(conn, ticker, "yahoo_div", "sem_dados", 0)
                 return 0
             dados = json.loads(bruto)
-            n = gravar_eventos(conn, ticker, interpretar_yahoo_desdobramentos(dados), "yahoo")
+            splits = interpretar_yahoo_desdobramentos(dados)
+            if bdr.eh_bdr(ticker):
+                splits = bdr.conferir_desdobramentos(conn, ticker, splits)
+            n = gravar_eventos(conn, ticker, splits, "yahoo")
             marcar_cobertura(conn, ticker, "yahoo", "ok", n)
             # proventos do Yahoo: reserva para quem o Fundamentus não cobre e para antes do registro dele
             nd = gravar_eventos(conn, ticker, interpretar_yahoo_dividendos(dados, fii), "yahoo_div")

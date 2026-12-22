@@ -728,6 +728,19 @@ def identificar_ativo(
             "data_classificacao": now,
         }
 
+    # BDR: o setor é o da empresa de origem, e a raiz do código não diz nada (NVDC34 é a Nvidia)
+    if classe == "bdr":
+        import bdr
+        o, sid = bdr.origem(tk) or {}, bdr.setor_id(tk)
+        setor_nome, subsetor, cat_op = SETORES_CANONICOS[sid]
+        return {
+            "ativo_id": f"B3:{tk}", "ticker": tk, "emissor_id": f"BDR_{o.get('emissor') or raiz}", "companhia": o.get("nome") or nome or tk,
+            "cnpj": "", "codigo_cvm": "", "bolsa": "B3", "pais": o.get("pais") or "", "moeda": "BRL", "classe": "bdr",
+            "setor_id": sid, "setor_nome": setor_nome, "subsetor": subsetor, "segmento": o.get("ramo") or "", "categoria_operacional": cat_op,
+            "eh_financeiro": 1 if sid in SETORES_FINANCEIROS else 0, "confirmacao_adicional": 0 if o else 1,
+            "fonte_classificacao": "papel de origem", "data_classificacao": now,
+        }
+
     # 2) Registro curado por raiz (PETR3 e PETR4 -> mesmo BR_PETROBRAS e petroleo_gas!)
     # Verifica primeiro ticker exato (ex: AAPL, BTC), depois raiz B3 (ex: PETR, VALE)
     reg = EMISSORES_CONHECIDOS.get(tk) or EMISSORES_CONHECIDOS.get(raiz)

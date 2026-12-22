@@ -18,6 +18,7 @@ import re
 import urllib.request
 import zipfile
 from db import conectar, agora_iso, BASE_DIR
+import bdr
 from identidade import identificar_ativo, EMISSORES_CONHECIDOS
 from regras_ir import TICKER_B3
 
@@ -107,9 +108,15 @@ def atualizar_demonstracoes(tickers_extras: list[tuple[str, str]] | None = None,
             if pair not in lista:
                 lista.append(pair)
 
-    br_syms, us_syms = [], []
+    if tickers_extras and all(bdr.eh_bdr(t) for t, _ in tickers_extras):
+        lista = [(t.strip().upper(), c) for t, c in tickers_extras]   # só o papel de origem: BDR não tem balanço na CVM
+    br_syms, us_syms, do_bdr = [], [], {}
     for tk, cls in lista:
-        if cls == "acao_br" or re.fullmatch(TICKER_B3, tk):
+        if bdr.eh_bdr(tk):   # os números por BDR da fonte vêm na proporção errada: lê o papel de origem
+            o = bdr.origem(tk, baixar=True)
+            if o and not bdr.de_etf(tk):
+                do_bdr.setdefault(o["simbolo"], []).append(tk)
+        elif cls == "acao_br" or re.fullmatch(TICKER_B3, tk):
             br_syms.append(f"BMFBOVESPA:{tk}")
         else:
             us_syms.append(f"NASDAQ:{tk}")
@@ -120,6 +127,8 @@ def atualizar_demonstracoes(tickers_extras: list[tuple[str, str]] | None = None,
         coletados.append((row["s"].split(":")[-1].upper(), row["d"], "BRL", "TradingView B3 (CVM/B3)"))
     for row in _scan_contabil("america", us_syms):
         coletados.append((row["s"].split(":")[-1].upper(), row["d"], "USD", "TradingView EUA (SEC)"))
+    for row in _scan_contabil("america", list(do_bdr)):
+        coletados += [(tk, row["d"], "USD", f"TradingView, papel de origem {row['s']}") for tk in do_bdr[row["s"]]]
 
     now = agora_iso()
     salvos = 0
@@ -204,6 +213,8 @@ def atualizar_demonstracoes(tickers_extras: list[tuple[str, str]] | None = None,
             )
             salvos += 1
 
+    if tickers_extras and all(bdr.eh_bdr(t) for t, _ in tickers_extras):
+        return {"demonstracoes_atualizadas": salvos, "cvm_dfp": {}, "cvm_itr": {}, "em": now}
     # Integra automaticamente CVM DFP (ultimos 5 exercicios publicados) ao atualizar demonstracoes
     cvm_res = {}
     try:
@@ -375,6 +386,33 @@ def por_mil_acoes(lucro: float | None, acoes: float | None, patrimonio: float | 
                                                or patrimonio and patrimonio >= 1e9 and patrimonio / acoes >= 500))
 
 
+def garantir_origem_do_bdr(ticker: str, db_path: str | None = None) -> None:
+    """Balanço de 12 meses do papel de origem do BDR, uma vez por dia."""
+    with conectar(db_path) as conn:
+        r = conn.execute("SELECT atualizado_em FROM demonstracoes WHERE ticker = ? AND tipo_periodo = 'ttm' AND moeda = 'USD'", (ticker,)).fetchone()
+    if not r or str(r["atualizado_em"])[:10] < agora_iso()[:10]:
+        atualizar_demonstracoes([(ticker, "bdr")], db_path=db_path)
+
+
+_POR_PAPEL = ("close", "lpa")
+_TOTAIS = ("receita", "lucro_bruto", "ebit", "lucro_liquido", "fco", "capex", "depreciacao", "ativo_total", "ativo_circulante", "passivo_circulante",
+           "passivo_total", "divida_total", "divida_lp", "caixa", "patrimonio_liquido", "lucros_retidos", "dividendos_pagos", "valor_mercado",
+           "market_cap", "fcf", "ev", "ebitda")
+
+
+def _bdr_em_reais(ticker: str, ttm: dict | None, extras: dict, preco: float | None) -> tuple[dict | None, dict]:
+    """Balanço em dólar do papel de origem na escala do BDR: totais pelo dólar do pregão, valores por papel pela relação
+    entre os dois preços. Índices (P/L, margens, ROE) não mudam, porque os dois lados da conta mudam juntos."""
+    o = bdr.origem(ticker)
+    preco = preco or (o or {}).get("preco_bdr")
+    if not o or not ttm or ttm.get("moeda") != "USD" or not extras.get("close") or not preco:
+        return None, {}
+    por_papel, dolar = preco / extras["close"], o["dolar"]
+    fator = {**dict.fromkeys(_TOTAIS, dolar), **dict.fromkeys(_POR_PAPEL, por_papel), "acoes_emitidas": dolar / por_papel}
+    escala = lambda d: {k: v * fator[k] if k in fator and isinstance(v, (int, float)) else v for k, v in d.items()}  # noqa: E731
+    return {**escala(ttm), "moeda": "BRL"}, escala(extras)
+
+
 def carregar_demonstracao(ticker: str, db_path: str | None = None, preco_ref: float | None = None) -> dict:
     """Retorna demonstração TTM + períodos anteriores (se existirem) + extras contábeis do ticker."""
     tk = ticker.strip().upper()
@@ -441,7 +479,9 @@ def carregar_demonstracao(ticker: str, db_path: str | None = None, preco_ref: fl
             ttm = oficial
     if ttm is not None:
         ttm = _completar_ttm(ttm, anteriores, extras)
-    if (ttm and ttm.get("moeda", "BRL") == "BRL") or (ttm is None and anteriores):
+    if bdr.eh_bdr(tk):
+        ttm, extras = _bdr_em_reais(tk, ttm, extras, preco_ref)
+    elif (ttm and ttm.get("moeda", "BRL") == "BRL") or (ttm is None and anteriores):
         ttm, extras = _derivar_da_cvm(tk, ttm, anteriores, extras, preco_ref)
     trimestres = sorted((x for x in anteriores if x.get("tipo_periodo") == "trimestral"), key=lambda x: str(x["periodo"]))
     por_p = {x["periodo"]: x for x in trimestres}

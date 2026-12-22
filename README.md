@@ -114,6 +114,7 @@ O Carteirada junta num programa só o que o investidor costuma abrir em cinco ab
 | Histórico, proventos e desdobramentos | Yahoo Finance e Fundamentus, conferidos com o arquivo da B3 | data do dado |
 | Balanços do Brasil | CVM Dados Abertos (anual e trimestral) | trimestre e versão entregue |
 | Ações e ETFs dos EUA | TradingView | atrasado N min / fechamento |
+| Programa, balanço e índices de BDR | B3 e TradingView (papel de origem, em dólar) | papel de origem e fonte |
 | Cripto | Binance | ao vivo |
 | Juros, inflação e câmbio | Banco Central, FRED e AwesomeAPI | data do dado |
 | Notícias | Portais de notícia públicos | hora da matéria |

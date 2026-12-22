@@ -81,4 +81,22 @@ el._retry.fn();
 await tick(); await tick();
 if (!el.innerHTML.includes("DY patrimonial")) throw new Error("retry não remontou");
 
+// 4) médias anuais: 10% com dividendos, 4% só a cota e 5% de IPCA ao ano, com 2020 sem pregão em dezembro
+{
+  const t = [], c = [], a = [], ip = [];
+  for (let ano = 2017; ano <= 2023; ano++) for (const mes of ["06-30", ano === 2020 ? "11-30" : "12-28"]) {
+    const x = ano - 2017 + (mes === "12-28" ? 1 : mes === "11-30" ? 0.9 : 0.5);
+    t.push(`${ano}-${mes}`); c.push(1.04 ** x); a.push(1.1 ** x); ip.push(ano === 2023 && mes === "12-28" ? null : 1.05 ** x);
+  }
+  const perto = (v, alvo, nome) => { if (Math.abs(v - alvo) > 1e-6) throw new Error(`${nome}: ${v} em vez de ${alvo}`); };
+  const { valorizacao } = sandbox.window.FiiRendimentos;
+  let r = valorizacao({ t: t.slice(0, -2), c: c.slice(0, -2), a: a.slice(0, -2) }, ip.slice(0, -2));
+  if (r.media.n !== 5 || r.anos.filter((x) => x.parcial).map((x) => x.ano).join() !== "2017,2020,2021") throw new Error("anos parciais: " + JSON.stringify(r));
+  perto(r.media.dy, (1.1 / 1.04 - 1) * 100, "DY médio");
+  perto(r.media.real, (1.1 / 1.05 - 1) * 100, "retorno real");
+  r = valorizacao({ t, c, a }, ip);
+  if (r.media.real != null || r.anos.at(-1).ipca == null) throw new Error("IPCA sem dezembro não pode virar média");
+  if (valorizacao({ t: t.slice(0, 1), c: [1], a: [1] }, [1]).media !== null) throw new Error("média sem ano completo");
+}
+
 console.log("fii_rendimentos.js OK");

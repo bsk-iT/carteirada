@@ -162,6 +162,17 @@ class TestBenchmarksELacunas(Base):
         self.assertLess(fundo["retorno_real_pct"], fundo["retorno_acumulado_pct"])
         self.assertIsNotNone(fundo["pior_ano_pct"])
 
+    def test_indice_um_pregao_atrasado_nao_esvazia_o_mapa(self):
+        serie = [(d, 100.0 * 1.0003 ** i) for i, d in enumerate(self.datas)]
+        def mapa(linhas, nome="IMAB"):
+            with mock.patch.object(F, "_linhas_preco_indice", side_effect=lambda n, ini, fim: linhas if n == nome else []):
+                return F.analise("HGLG11", nome)["mapa_mensal"][0]
+        atrasado = mapa(serie[:-1])
+        self.assertIsNotNone(atrasado["indice_ano_pct"])
+        self.assertIsNotNone(atrasado["indice_acumulado_pct"])
+        self.assertIsNone(mapa(serie[:-10])["indice_acumulado_pct"])       # atraso longo continua vazio
+        self.assertIsNone(mapa(serie[:-1], "CPI")["indice_acumulado_pct"])  # inflação sem o mês não vira zero
+
     def test_mapa_mensal_e_acumulacao(self):
         r = F.analise("HGLG11", "CDI")
         self.assertTrue(r["ok"], r)

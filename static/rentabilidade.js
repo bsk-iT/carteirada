@@ -113,5 +113,5 @@
     pintar();
   }
   document.addEventListener("pointerdown", (ev) => document.querySelectorAll(".rt-menu[open]").forEach((m) => { if (!m.contains(ev.target)) m.open = false; }));
-  window.Rentabilidade = { montar, listar };
+  window.Rentabilidade = { montar, listar, serie, alinhar, inicio };
 })();

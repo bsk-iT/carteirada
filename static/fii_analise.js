@@ -129,10 +129,9 @@
   const tom = (v, [neg, pos]) => (v == null ? "" : v === 0 ? "fii-t0" : `fii-t${v < 0 ? "n" : "p"}${Math.max(1, Math.ceil(Math.min(1, Math.abs(v) / (v < 0 ? neg : pos)) * 5))}`);
   function termometro(modo) {
     const un = modo === "dif" ? " p.p." : "%", base = modo === "rel" ? 100 : 0, lim = LIMITES[modo === "rel" ? "rel" : "ret"];
-    const linhas = modo === "rel" ? [["Todas as colunas", lim.mes]] : [["Mês", lim.mes], ["Ano", lim.ano], ["Acumulado", lim.acum]];
-    const tons = ["n5", "n4", "n3", "n2", "n1", "0", "p1", "p2", "p3", "p4", "p5"];
-    return `<div class="fii-a-termo" role="group" aria-label="Escala de cores">${linhas.map(([nome, [neg, pos]]) => `<div><span>${nome}</span><b class="num">≤ ${numero(base - neg, 0).replace("-", "−")}${un}</b>
-      <span class="fii-a-tons" aria-hidden="true">${tons.map((t) => `<i class="fii-t${t}"></i>`).join("")}</span><b class="num">≥ ${base ? "" : "+"}${numero(base + pos, 0)}${un}</b></div>`).join("")}</div>`;
+    const [neg, pos] = lim.mes, tons = ["n5", "n4", "n3", "n2", "n1", "0", "p1", "p2", "p3", "p4", "p5"];
+    return `<div class="fii-a-termo" role="group" aria-label="Escala de cores"><span>${modo === "rel" ? "Escala" : "Mensal"}</span><b class="num">≤ ${numero(base - neg, 0).replace("-", "−")}${un}</b>
+      <span class="fii-a-tons" aria-hidden="true">${tons.map((t) => `<i class="fii-t${t}"></i>`).join("")}</span><b class="num">≥ ${base ? "" : "+"}${numero(base + pos, 0)}${un}</b></div>`;
   }
 
   function tabelaMapa(d, modo) {
@@ -149,7 +148,7 @@
     };
     const leitura = { ret: `Em negrito, ${e(d.ticker)}; embaixo, ${ind}. A cor segue ${e(d.ticker)}.`, dif: `${e(d.ticker)} menos ${ind}, em pontos percentuais.`, rel: `Retorno de ${e(d.ticker)} como percentual do ${ind}. “—” também quando o índice ficou zerado ou caiu.` }[modo];
     return `${termometro(modo)}<div class="fii-a-tabela-wrap"><table class="fii-a-tabela fii-a-mapa">
-      <caption>${leitura} “—” é mês fora da janela comparável.</caption>
+      <caption>${leitura} “—” é mês fora da janela comparável.${modo === "rel" ? "" : " Ano e Acumulado usam as mesmas cores com limites maiores."}</caption>
       <thead><tr><th scope="col">Ano</th>${MESES.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col" class="fii-a-sep">Ano</th><th scope="col" class="fii-a-sep">Acumulado</th></tr></thead>
       <tbody>${(d.mapa_mensal || []).map((ano) => `<tr><th scope="row">${ano.ano}</th>${ano.meses.map((m) => celula(m.ativo_pct, m.indice_pct)).join("")}${celula(ano.ano_pct, ano.indice_ano_pct, "ano")}${celula(ano.acumulado_pct, ano.indice_acumulado_pct, "acum")}</tr>`).join("")}</tbody></table></div>`;
   }
@@ -228,6 +227,9 @@
           <select name="indice" aria-label="Índice de referência">
             <option value="CDI" selected>CDI</option>
           </select></label>
+        <label>De <input type="date" name="desde" aria-label="Data inicial"></label>
+        <label>Até <input type="date" name="ate" aria-label="Data final"></label>
+        <button type="submit" class="fii-a-btn">Atualizar análise</button>
         <div class="fii-a-info">
           <button type="button" aria-expanded="false" aria-controls="fii-a-info-txt" aria-label="O que o índice de referência muda">i</button>
           <div id="fii-a-info-txt" role="note">
@@ -241,9 +243,6 @@
             <p>De e Até mudam o período de tudo.</p>
           </div>
         </div>
-        <label>De <input type="date" name="desde" aria-label="Data inicial"></label>
-        <label>Até <input type="date" name="ate" aria-label="Data final"></label>
-        <button type="submit" class="fii-a-btn">Atualizar análise</button>
       </form>
       <p class="fii-a-status" role="status" aria-live="polite">${tk ? `Carregando análise de ${e(tk)}…` : "Informe um ticker para ver a análise."}</p>
       <div class="fii-a-corpo"></div>

@@ -64,7 +64,10 @@
 .fii-a-mapa td, .fii-a-mapa tbody th { border: 2px solid var(--surface); }
 .fii-a-mapa td { text-align: right; color: var(--text); }
 .fii-a-mapa td strong { font-weight: 700; }
-.fii-a-mapa td small { text-align: right; margin-left: auto; color: inherit; font-weight: 400; }
+/* o índice fica num cinza tirado do próprio fundo da célula: separa do ativo em qualquer tom */
+.fii-a-mapa td small { text-align: right; margin-left: auto; color: color-mix(in oklab, currentcolor 62%, var(--tom, var(--surface))); font-weight: 400; }
+/* tons fortes têm menos folga de contraste: o cinza fica mais perto do texto */
+.fii-a-mapa :is(.fii-tn5, .fii-tn4, .fii-tn3, .fii-tn2, .fii-tp3, .fii-tp4, .fii-tp5) small { color: color-mix(in oklab, currentcolor 84%, var(--tom)); }
 .fii-a-mapa :is(th, td).fii-a-sep { border-left: 16px solid var(--surface); }
 /* frio para quente: vermelho, laranja, neutro, verde; sempre com as cores do tema */
 .fii-tn5 { --tom: color-mix(in oklab, var(--down) 60%, var(--surface)); }
@@ -80,18 +83,17 @@
 .fii-tp5 { --tom: color-mix(in oklab, var(--up) 60%, var(--surface)); }
 /* o id vence o fundo cinza da linha sob o mouse; o texto vira preto ou branco conforme a claridade do tom */
 .fii-a-tons i, #at-corpo .fii-a-mapa td[class*="fii-t"] { background: var(--tom); color: oklch(from var(--tom) calc((0.565 - l) * 1000) 0 0); }
-.fii-a-termo { display: grid; gap: 4px; justify-content: start; margin: 4px 0 12px; font-size: 12.5px; }
-.fii-a-termo > div { display: grid; grid-template-columns: 8.5em 6.5em auto 6.5em; gap: 10px; align-items: center; }
+.fii-a-termo { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0 12px; font-size: 12.5px; }
 .fii-a-termo b { font-weight: 500; }
-.fii-a-termo b:nth-of-type(1) { text-align: right; }
-.fii-a-termo b:nth-of-type(2) { text-align: left; }
 .fii-a-tons { display: flex; gap: 3px; }
 .fii-a-tons i { width: 30px; height: 14px; }
-.fii-a-info { position: relative; align-self: end; }
+.fii-a-info { position: relative; align-self: end; margin: 0 0 10px -4px; }
 .fii-a-info > button {
-  width: 40px; height: 40px; display: grid; place-items: center; padding: 0; font: 700 15px/1 var(--font-board); color: var(--text);
-  background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 50%; cursor: pointer;
+  position: relative; width: 20px; height: 20px; min-height: 0; display: grid; place-items: center; padding: 0; font: 700 11px/1 var(--font-board); color: var(--text-2);
+  background: none; border: 1px solid var(--text-2); border-radius: 50%; cursor: pointer;
 }
+/* desenho pequeno, área de toque de 40 px */
+.fii-a-info > button::after { content: ""; position: absolute; inset: -10px; }
 .fii-a-info > button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .fii-a-info.preso > button { background: var(--amber); color: var(--sobre-ambar); }
 .fii-a-info > div {
@@ -124,18 +126,15 @@
 }
 .fii-a-erro p { margin: 0; }
 
+@media (max-width: 1100px) { .fii-a-info > div { left: auto; right: 0; } }
 @media (max-width: 640px) {
-  .fii-a-info > div { left: auto; right: 0; }
-  .fii-a-termo > div { grid-template-columns: 1fr 1fr; gap: 2px 10px; margin-bottom: 6px; }
-  .fii-a-termo span:first-child, .fii-a-tons { grid-column: 1 / -1; }
-  .fii-a-termo b { order: 1; }
-  .fii-a-termo b:nth-of-type(1) { text-align: left; }
-  .fii-a-termo b:nth-of-type(2) { text-align: right; }
+  .fii-a-tons { order: 1; flex: 1 1 100%; }
   .fii-a-tons i { flex: 1; }
+  .fii-a-termo b:last-child { margin-left: auto; }
   .fii-a-bloco { padding: 12px; }
   .fii-a-controles label { flex: 1 1 140px; }
   .fii-a-controles select, .fii-a-controles input[type="date"] { width: 100%; }
-  .fii-a-btn { flex: 1 1 100%; }
+  .fii-a-btn { flex: 1 1 calc(100% - 50px); }
   .fii-a-kpi dd { font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {

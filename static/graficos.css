@@ -9,6 +9,10 @@
 .gr-linha.trac { stroke-dasharray: 5 4; }
 .gr-linha.fina { stroke-width: 1; }
 .gr-area { opacity: .72; }
+.gr-sombra { opacity: .1; }
+.gr-tela rect.parcial { opacity: .45; }
+.gr-tela.barras .gr-cruz { border: 0; background: color-mix(in oklab, var(--text) 9%, transparent); }
+.gr-tip small { color: var(--text-2); }
 .gr-y, .gr-x { position: absolute; font-family: var(--font-board); font-size: 12px; color: var(--text-2); white-space: nowrap; pointer-events: none; }
 .gr-y { left: calc(100% + 8px); transform: translateY(-50%); }
 .gr-x { bottom: -24px; transform: translateX(-50%); }
@@ -66,7 +70,7 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 .rt-tab td, .rt-tab th { white-space: nowrap; }
 @media (max-width: 760px) {
   .gr-tela { margin-right: 0; }
-  .gr-y { left: auto; right: 0; transform: translateY(-100%); font-size: 11px; }
+  .gr-y { left: auto; right: 0; transform: translateY(-100%); font-size: 11px; padding: 0 3px; background: color-mix(in oklab, var(--surface) 82%, transparent); color: var(--text); }
   .gr-x.meio { display: none; }
   .gr-tip { min-width: 0; font-size: 12px; }
   .gr-legenda { justify-content: flex-start; }

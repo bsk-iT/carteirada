@@ -235,6 +235,14 @@ def _mes_fim(datas: list[str]) -> list[int]:
     return [i for i, d in enumerate(datas) if i == len(datas) - 1 or datas[i + 1][:7] != d[:7]]
 
 
+def _nivel(b: dict, d: str) -> float | None:
+    """Nível do índice em `d` ou, se ele ainda não saiu, o último de até 7 dias antes: o CDI sai um pregão depois da
+    bolsa, e sem isto o mês, o ano e o acumulado correntes ficariam vazios. Inflação mensal não entra: mês sem índice não é zero."""
+    if d in b["idx"] or b["nome"] in ("IPCA", "CPI") or not b["fim"] or d < b["fim"]:
+        return b["idx"].get(d)
+    return b["idx"][b["fim"]] if (_data(d) - _data(b["fim"])).days <= 7 else None
+
+
 def _rets_mensais(datas: list[str], vals: list[float], fins: list[int]) -> dict[str, float]:
     out = {}
     for k in range(1, len(fins)):
@@ -356,7 +364,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
     rets_mes_idx = {}
     for k in range(1, len(fins)):
         a, b = fins[k - 1], fins[k]
-        va, vb = sel["idx"].get(datas[a]), sel["idx"].get(datas[b])
+        va, vb = _nivel(sel, datas[a]), _nivel(sel, datas[b])
         if va and vb and va > 0:
             rets_mes_idx[datas[b][:7]] = vb / va - 1.0
 
@@ -428,7 +436,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
     def mensais(b: dict) -> dict[str, float]:
         out = {}
         for k in range(1, len(fins)):
-            va, vb = b["idx"].get(datas[fins[k - 1]]), b["idx"].get(datas[fins[k]])
+            va, vb = _nivel(b, datas[fins[k - 1]]), _nivel(b, datas[fins[k]])
             if va and vb:
                 out[datas[fins[k]][:7]] = vb / va - 1.0
         return out
@@ -497,13 +505,14 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "") ->
         ano_pct = acum_pct = ano_idx = acum_idx = None
         if fi_ano is not None:
             acum_pct = _pct(total[fi_ano] / total[0] - 1.0)
-            if datas[0] in sel["idx"] and datas[fi_ano] in sel["idx"]:   # só compara acumulados que partem do mesmo dia
-                acum_idx = _pct(sel["idx"][datas[fi_ano]] / sel["idx"][datas[0]] - 1.0)
+            fim_idx = _nivel(sel, datas[fi_ano])
+            if datas[0] in sel["idx"] and fim_idx:   # só compara acumulados que partem do mesmo dia
+                acum_idx = _pct(fim_idx / sel["idx"][datas[0]] - 1.0)
             if ano - 1 in fim_por_ano:
                 pa = fim_por_ano[ano - 1]
                 ano_pct = _pct(total[fi_ano] / total[pa] - 1.0)
-                if sel["disponivel"] and datas[pa] in sel["idx"] and datas[fi_ano] in sel["idx"] and sel["idx"][datas[pa]] > 0:
-                    ano_idx = _pct(sel["idx"][datas[fi_ano]] / sel["idx"][datas[pa]] - 1.0)
+                if fim_idx and _nivel(sel, datas[pa]):
+                    ano_idx = _pct(fim_idx / _nivel(sel, datas[pa]) - 1.0)
         mapa.append({"ano": ano, "meses": meses, "ano_pct": ano_pct, "indice_ano_pct": ano_idx,
                      "acumulado_pct": acum_pct, "indice_acumulado_pct": acum_idx})
 

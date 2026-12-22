@@ -1,7 +1,7 @@
-"""Concorrentes de um FII: fundos do mesmo tipo e segmento, com os números que valem para cota de fundo.
+"""Concorrentes de um FII, Fiagro ou FI-Infra: fundos do mesmo tipo e segmento, com os números que valem para cota de fundo.
 
-P/L, ROE e ROIC ficam de fora: são medidas de lucro de empresa. Patrimônio, cotas e cotistas vêm do informe mensal
-da CVM; preço, volume e rendimentos, da memória local da B3. Nada aqui vai à rede.
+P/L, ROE e ROIC ficam de fora: são medidas de lucro de empresa. Patrimônio, cotas e cotistas vêm do informe da CVM
+(mensal, ou diário no FI-Infra); preço, volume e rendimentos, da memória local da B3. FI-Infra pode ir à rede uma vez por dia.
 """
 from __future__ import annotations
 
@@ -37,6 +37,14 @@ def _linha(conn, tk: str, reg: dict, negocio: dict) -> dict:
 
 def pares(ticker: str) -> dict:
     tk = (ticker or "").strip().upper()
+    import etf_cvm
+    classe = (etf_cvm.fundo_b3(tk) or {}).get("classe")
+    infra = {}
+    if classe == "fi_infra":
+        import fi_infra
+        infra = fi_infra.registros()
+    elif classe == "fiagro":
+        etf_cvm.completar_cnpjs("FIAGRO")
     conn = bh.conectar()
     try:
         ultimo = conn.execute("SELECT MAX(data) FROM calendario").fetchone()[0]
@@ -45,17 +53,23 @@ def pares(ticker: str) -> dict:
         d0 = date(ultimo // 10000, ultimo // 100 % 100, ultimo % 100) - timedelta(days=DIAS_VOLUME)
         desde = int(d0.strftime("%Y%m%d"))
         pregoes = conn.execute("SELECT COUNT(*) FROM calendario WHERE data > ?", (desde,)).fetchone()[0]
-        fundos = {}
-        for t, isin in conn.execute("SELECT ticker, isin FROM ticker_isin WHERE ultimo > ? ORDER BY ultimo", (desde,)):
+        fundos = dict(infra)
+        for t, isin in [] if infra else conn.execute("SELECT ticker, isin FROM ticker_isin WHERE ultimo > ? ORDER BY ultimo", (desde,)):
             regs = fii_cvm.registros(t, isin, baixar=t == tk)
-            if regs and regs[-1]["tipo"] == "FII" and regs[-1].get("classificacao"):
+            if regs and regs[-1].get("classificacao"):
                 fundos[t] = regs[-1]
         if tk not in fundos:
             return {"ok": False, "erro": f"Não há informe recente da CVM que diga o tipo de {tk}, então não dá para escolher concorrentes."}
-        eu = fundos[tk]["classificacao"]
+        eu, informe = fundos[tk]["classificacao"], fundos[tk]["tipo"]
+        fundos = {t: r for t, r in fundos.items() if r["tipo"] == informe}
         chave = "subtipo" if eu["tipo"] == "Papel" else "segmento"
         mesmo_tipo = [t for t, r in fundos.items() if t != tk and r["classificacao"]["tipo"] == eu["tipo"]]
         iguais = [t for t in mesmo_tipo if eu[chave] and fundos[t]["classificacao"][chave] == eu[chave]]
+        grupo = f"{eu['tipo']} · {eu[chave]}"
+        if informe == "Fiagro":   # Fiagro não tem segmento na CVM: o recorte é o tipo de carteira
+            iguais, mesmo_tipo, grupo = mesmo_tipo, [t for t in fundos if t != tk], f"Fiagro · {eu['tipo']}"
+        elif infra:
+            iguais, grupo = mesmo_tipo, "FI-Infra"
         amplo = len(iguais) < MINIMO
         negocios = {}
         for t in {tk, *(mesmo_tipo if amplo else iguais)}:
@@ -74,5 +88,5 @@ def pares(ticker: str) -> dict:
     for k in ("pvp", "dy_pct", "patrimonio", "cotistas", "volume_dia"):
         vals = [x[k] for x in linhas[1:] if x[k] is not None]
         medianas[k] = round(median(vals), 3) if vals else None
-    return {"ok": True, "ticker": tk, "classificacao": eu, "amplo": amplo, "grupo": eu["tipo"] if amplo else f"{eu['tipo']} · {eu[chave]}",
+    return {"ok": True, "ticker": tk, "classificacao": eu, "amplo": amplo, "grupo": grupo if not amplo else informe if informe != "FII" else eu["tipo"], "informe": "diário" if infra else "mensal",
             "total": len(escolhidos), "fundos": linhas[:MAXIMO + 1], "medianas": medianas, "pregao": _iso(ultimo), "dias_volume": DIAS_VOLUME}

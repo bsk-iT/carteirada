@@ -112,6 +112,8 @@ O Carteirada junta num programa só o que o investidor costuma abrir em cinco ab
 | Pregões da B3 desde 1986 | Arquivo oficial de cotações históricas da B3 | fechamento oficial |
 | Cotação do dia na B3 | B3 e TradingView (atraso de cerca de 15 min) | ao vivo / atrasado / fechamento / sem negócio hoje |
 | Histórico, proventos e desdobramentos | Yahoo Finance e Fundamentus, conferidos com o arquivo da B3 | data do dado |
+| Proventos de Fiagro e FI-Infra | B3 nos últimos 12 meses; antes disso, Fundamentus e Yahoo | fonte de cada provento |
+| Patrimônio, cota e carteira de Fiagro e FI-Infra | CVM Dados Abertos; emissor e índice das debêntures pelo Sistema Nacional de Debêntures | data do informe |
 | Balanços do Brasil | CVM Dados Abertos (anual e trimestral) | trimestre e versão entregue |
 | Ações e ETFs dos EUA | TradingView | atrasado N min / fechamento |
 | Programa, balanço e índices de BDR | B3 e TradingView (papel de origem, em dólar) | papel de origem e fonte |

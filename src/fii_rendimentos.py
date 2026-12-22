@@ -1,4 +1,6 @@
-"""Aba Rendimentos de FII: DY patrimonial CVM × DY de mercado × pagamentos locais.
+"""Aba Rendimentos de FII, Fiagro e FI-Infra: DY patrimonial CVM × DY de mercado × pagamentos locais.
+
+FI-Infra não entrega informe mensal: fica sem o DY patrimonial e com a cota do informe diário.
 
 Três bases, nunca misturadas:
 - CVM (informe mensal oficial, desde 2017, ligado pelo ISIN): VP da cota e DY do mês *declarado*
@@ -85,8 +87,10 @@ def _ler_ano(zp: str, ano: int, isin: str, dono: str | None = None) -> list[dict
         return (r.get("CNPJ_Fundo_Classe") or r.get("CNPJ_Fundo") or "")
 
     cnpjs = {_cnpj(g) for g in geral if (g.get("Codigo_ISIN") or "").strip().upper() == isin}
-    if len(cnpjs) > 1:  # outro fundo declarou o mesmo ISIN: vale só o dono do ticker
-        cnpjs = {c for c in cnpjs if fii_cvm._digitos(c) == dono}
+    if len(cnpjs) != 1 and dono:  # outro fundo declarou o mesmo ISIN, ou o fundo declara um que não é o da bolsa: vale o dono do ticker
+        cnpjs = {_cnpj(g) for g in geral if fii_cvm._digitos(_cnpj(g)) == dono}
+    elif len(cnpjs) > 1:
+        cnpjs = set()
     melhor: dict = {}
     for c in comp:
         k = (_cnpj(c), c.get("Data_Referencia") or "")
@@ -282,6 +286,12 @@ def _consolidar(ticker: str, hoje: date, isin, classe: dict, mensal: list[dict],
             else:
                 calc = round(calc, 4)
         decl = m.get("dy_declarado_pct")
+        if m.get("dy_unidade_incerta") and decl is not None:
+            # no informe de Fiagro uns fundos declaram 1,00 (por cento) e outros 0,01 (fração): o provento pago diz qual é
+            if calc:
+                decl = min((decl, round(decl * 100, 4)), key=lambda x: abs(x - calc))
+            elif decl < 0.3:
+                decl = None
         conferido = None
         if decl is not None and calc is not None:
             conferido = abs(calc - decl) <= max(0.05, 0.15 * abs(decl))
@@ -365,7 +375,7 @@ def _consolidar(ticker: str, hoje: date, isin, classe: dict, mensal: list[dict],
                    for e in splits_raw],
         "cvm": {
             "disponivel": bool(meses),
-            "fonte": "Informe mensal FII da CVM (Dados Abertos)",
+            "fonte": "Informe mensal da CVM (Dados Abertos)",
             "cobertura": {"de": meses[0]["competencia"] if meses else "",
                           "ate": meses[-1]["competencia"] if meses else "", "meses": len(meses)},
             "meses": meses,
@@ -395,20 +405,32 @@ def rendimentos(ticker: str, baixar: bool = True, hoje: date | None = None) -> d
             return {"ok": False, "erro": loc["erro"]}
         hoje = hoje or date.today()
         isin = loc.get("isin")
-        regs = fii_cvm.registros(tk, isin, baixar=False)
+        infra = (loc.get("classe") or {}).get("classe") == "fi_infra"
+        regs = [] if infra else fii_cvm.registros(tk, isin, baixar=False)
         disputado = not regs and bool(fii_cvm.indice(baixar=False).get(isin))
         if disputado and fii_cvm.cnpj_b3(tk, baixar):
             regs = fii_cvm.registros(tk, isin, baixar=False)
-        if disputado and not regs:
+        if infra:
+            mensal, avisos_cvm = [], ["FI-Infra não entrega informe mensal à CVM. O valor patrimonial da cota vem do informe diário, e o DY sobre o patrimônio não é calculado."]
+        elif disputado and not regs:
             mensal, avisos_cvm = [], ["Mais de um fundo declarou este código à CVM e a B3 não confirmou o CNPJ do papel: "
                                       "o informe mensal fica de fora."]
         else:
             mensal, avisos_cvm = _cvm_mensal(isin, baixar=baixar, hoje=hoje,
                                              dono=fii_cvm._digitos(regs[-1].get("cnpj")) if regs else None)
+            do_fiagro = {r["data"][:7]: {"competencia": r["data"][:7], "data": r["data"], "vp_cota": r.get("vp_cota"),
+                                         "dy_declarado_pct": r.get("dy_mes"), "dy_unidade_incerta": True} for r in regs if r["tipo"] == "Fiagro"}
+            if do_fiagro:
+                mensal = sorted([m for m in mensal if m["competencia"] not in do_fiagro] + list(do_fiagro.values()), key=lambda m: m["data"])
+                avisos_cvm = []
         dados = _consolidar(tk, hoje, loc.get("isin"), loc.get("classe") or {}, mensal,
                            loc.get("eventos") or [], loc.get("cobertura") or {},
                            loc.get("ultimo_preco_ajustado"), loc.get("fechamento_fim_ano") or {},
                            list(loc.get("avisos") or []) + avisos_cvm)
+        if infra:
+            reg = fii_cvm.dados_fundo(tk, baixar)
+            dados["avisos"] = [a for a in dados["avisos"] if not a.startswith("DY patrimonial da CVM indisponível")]
+            dados["vp_atual"] = {"valor": reg["vp_cota"], "competencia": reg["data"][:7]} if reg.get("ok") else None
         dados["fechamento"] = {"data": loc.get("ultimo_pregao"), "preco": loc.get("ultimo_preco_ajustado")}
         return dados
     except Exception as exc:  # contrato: falha vira ok=False com erro, nunca exceção solta

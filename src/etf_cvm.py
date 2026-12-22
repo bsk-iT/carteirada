@@ -1,6 +1,6 @@
 """Dados oficiais de ETF: tipo pela lista da B3, cadastro e carteira mensal pela CVM.
 
-A lista de fundos da B3 também confirma FI-Infra e FIP, que o histórico de pregões mistura com ETF (codbdi 14).
+A lista de fundos da B3 também confirma Fiagro, FI-Infra e FIP, que o histórico de pregões mistura com ETF (codbdi 14).
 O ticker chega ao fundo pelo CNPJ que a B3 publica, nunca pelo nome. Carteira: arquivo CDA da CVM, mês a mês.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ import fii_cvm
 
 # tipo na B3 -> (classe no app, rótulo do tipo)
 TIPOS = {"ETF": ("etf", "Renda variável"), "ETF-RF": ("etf", "Renda fixa"), "ETF-FII": ("etf", "Fundos imobiliários"),
-         "ETF-CRIPTO": ("etf", "Criptoativos"), "FI-INFRA": ("fi_infra", ""), "FIP": ("fip", "")}
+         "ETF-CRIPTO": ("etf", "Criptoativos"), "FI-INFRA": ("fi_infra", ""), "FIAGRO": ("fiagro", ""), "FIP": ("fip", "")}
 URL_CDA = "https://dados.cvm.gov.br/dados/FI/DOC/CDA/DADOS/cda_fi_{am}.zip"
 URL_CADASTRO = "https://dados.cvm.gov.br/dados/FI/CAD/DADOS/registro_fundo_classe.zip"
 PRIMEIRO_MES = (2023, 1)      # a CVM publica a carteira de ETF em arquivo mensal desde aqui
@@ -103,7 +103,8 @@ def fundos_b3(baixar: bool = False) -> dict[str, dict]:
             atual, idade = _MEMO["lista"], time.time() - marca[1]
         except (OSError, ValueError):
             atual, idade = {}, None
-        if not baixar or (idade is not None and idade < fii_cvm.IDADE_MAX_DIAS * 86400) or not _tentar("lista"):
+        inteira = {x["tipo"] for x in atual.values()} >= set(TIPOS)   # lista gravada antes de um tipo novo entrar no app
+        if not baixar or (inteira and idade is not None and idade < fii_cvm.IDADE_MAX_DIAS * 86400) or not _tentar("lista"):
             return atual
         novo, completa = _baixar_lista(atual)
         for s, x in novo.items():
@@ -155,9 +156,9 @@ def _buscar_cnpjs(siglas: list[str]) -> None:
         _MEMO.pop("lista_marca", None)
 
 
-def completar_cnpjs() -> None:
-    """CNPJ de todos os ETFs da lista. Cada código é perguntado à B3 uma vez só."""
-    _buscar_cnpjs([s for s, x in fundos_b3().items() if x["tipo"].startswith("ETF")])
+def completar_cnpjs(tipo: str = "ETF") -> None:
+    """CNPJ de todos os fundos do tipo na lista. Cada código é perguntado à B3 uma vez só."""
+    _buscar_cnpjs([s for s, x in fundos_b3().items() if x["tipo"].startswith(tipo)])
 
 
 def cnpj(ticker: str) -> str | None:
@@ -173,15 +174,17 @@ def _linhas(raw: bytes):
 
 
 def _cadastro() -> dict[str, dict]:
+    infra = {x["cnpj"] for x in fundos_b3().values() if x["tipo"] == "FI-INFRA" and x.get("cnpj")}
     os.makedirs(fii_cvm.CACHE, exist_ok=True)
     zp = os.path.join(fii_cvm.CACHE, "registro_fundo_classe.zip")
     if not fii_cvm._baixar(URL_CADASTRO, zp, fii_cvm.IDADE_MAX_DIAS):
         return {}
-    marca = (zp, os.path.getmtime(zp))
+    marca = (zp, os.path.getmtime(zp), len(infra))
     if _MEMO.get("cadastro_marca") == marca:
         return _MEMO["cadastro"]
     with zipfile.ZipFile(zp) as zf:
-        fundos = {f["ID_Registro_Fundo"]: f for f in _linhas(zf.read("registro_fundo.csv")) if f.get("Tipo_Fundo") == "FIIM"}
+        fundos = {f["ID_Registro_Fundo"]: f for f in _linhas(zf.read("registro_fundo.csv"))
+                  if f.get("Tipo_Fundo") == "FIIM" or fii_cvm._digitos(f.get("CNPJ_Fundo")).zfill(14) in infra}
         out = {}
         for c in _linhas(zf.read("registro_classe.csv")):
             f = fundos.get(c.get("ID_Registro_Fundo"))
@@ -191,7 +194,7 @@ def _cadastro() -> dict[str, dict]:
                     "nome": c.get("Denominacao_Social"), "situacao": c.get("Situacao"), "constituicao": f.get("Data_Constituicao"),
                     "administrador": f.get("Administrador"), "administrador_cnpj": f.get("CNPJ_Administrador"),
                     "gestor": f.get("Gestor"), "gestor_cnpj": f.get("CPF_CNPJ_Gestor"),
-                    "custodiante": c.get("Custodiante"), "auditor": c.get("Auditor"),
+                    "custodiante": c.get("Custodiante"), "auditor": c.get("Auditor"), "classe_anbima": c.get("Classificacao_Anbima"),
                     "patrimonio": pl, "patrimonio_data": c.get("Data_Patrimonio_Liquido") if pl is not None else None}
     _MEMO.update(cadastro_marca=marca, cadastro=out)
     return out
@@ -382,6 +385,14 @@ def _mes_padrao(hist: dict[str, dict]) -> str:
 
 
 def carteira(ticker: str, mes: str = "") -> dict:
+    fundos_b3(baixar=True)
+    classe = (fundo_b3(ticker) or {}).get("classe")
+    if classe == "fi_infra":
+        import fi_infra
+        return fi_infra.carteira(ticker, mes)
+    if classe == "fiagro":
+        import fiagro
+        return fiagro.carteira(ticker, mes)
     f = _etf(ticker)
     if not f:
         return _erro(ticker)
@@ -391,6 +402,11 @@ def carteira(ticker: str, mes: str = "") -> dict:
     hist = _historico(c)
     if not hist:
         return {"ok": False, "erro": f"A CVM não tem carteira publicada de {ticker}, ou não respondeu agora."}
+    return montar_carteira(ticker, c, hist, mes)
+
+
+def montar_carteira(ticker: str, c: str, hist: dict[str, dict], mes: str = "") -> dict:
+    """A resposta da aba Composição a partir das carteiras mensais já lidas ({mês: {pl, linhas}})."""
     padrao = _mes_padrao(hist)
     if mes not in hist:
         mes = padrao

@@ -1,4 +1,5 @@
-/* Ficha de ETF: cadastro, composição da carteira e fundos parecidos (ver src/etf_cvm.py). */
+/* Ficha de ETF: cadastro, composição da carteira e fundos parecidos (ver src/etf_cvm.py).
+   A composição também serve ao Fiagro (totais por tipo) e ao FI-Infra (aberta por dentro dos fundos investidos). */
 (function () {
   "use strict";
   const e = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -53,7 +54,7 @@
   const COLUNAS = [["nome", "Ativo", ""], ["tipo", "Tipo", ""], ["vencimento", "Vencimento", "num"], ["quantidade", "Quantidade", "num"], ["valor", "Valor", "num"], ["pct", "% do patrimônio", "num"]];
 
   async function carteira(el, tk, mes = "") {
-    if (!el.querySelector("[data-etf-mes]")) espera(el, "Lendo a carteira na CVM. A primeira vez leva alguns segundos…");
+    if (!el.querySelector("[data-etf-mes]")) espera(el, "Lendo a carteira na CVM. A primeira vez pode levar até um minuto…");
     el.setAttribute("aria-busy", "true");
     const pedido = (el._pedido = (el._pedido || 0) + 1), d = await pedir("carteira", { ticker: tk, mes });
     if (!el.isConnected || pedido !== el._pedido) return;
@@ -67,18 +68,25 @@
       <span class="fc-setor-trilha"><i style="width:${(Math.max(0, x.pct || 0) / teto * 100).toFixed(1)}%"></i></span><b class="fc-num">${pct(x.pct)}</b></div>`).join(""); };
     const kpi = (r, v, s) => `<div class="fc-kpi"><dt>${r}</dt><dd class="fc-kpi-v">${v}</dd><dd class="fc-kpi-d">${s}</dd></div>`;
     el.innerHTML = `<div class="fc-wrap">
-      <section class="card fc-card"><div class="fc-head"><div class="fc-id"><h3 class="fc-titulo">Carteira de ${mesBR(d.mes)}</h3><p class="muted">Fonte: CVM, composição mensal da carteira (CDA)</p></div>
+      <section class="card fc-card"><div class="fc-head"><div class="fc-id"><h3 class="fc-titulo">Carteira de ${mesBR(d.mes)}</h3><p class="muted">Fonte: CVM, ${d.agregada ? "informe mensal de Fiagro" : "composição mensal da carteira (CDA)"}</p></div>
         <div class="fc-nav" role="group" aria-label="Escolha do mês"><button type="button" class="fc-btn" data-passo="-1" aria-label="Mês anterior" ${i <= 0 ? "disabled" : ""}>‹</button>
           <select class="fc-sel" data-etf-mes aria-label="Mês">${d.meses.map((m) => `<option value="${m}"${m === d.mes ? " selected" : ""}>${mesBR(m)}</option>`).reverse().join("")}</select>
           <button type="button" class="fc-btn" data-passo="1" aria-label="Mês seguinte" ${i >= d.meses.length - 1 ? "disabled" : ""}>›</button></div></div>
         ${d.ultimo_sigilo_ate && d.mes !== d.ultimo ? `<p class="fc-nota">Em ${mesBR(d.ultimo)} o fundo pediu sigilo dos itens à CVM${d.ultimo_sigilo_ate === "sim" ? "" : ` até ${dataBR(d.ultimo_sigilo_ate)}`}. O mês mostrado é o que você escolheu ou o último com a lista aberta.</p>` : ""}
         ${d.sigilo_ate ? `<p class="fc-nota">${pct(100 - d.aberta_pct, 1)} dos valores deste mês estão em sigilo: a CVM mostra o tipo, mas não o item.</p>` : ""}
-        ${d.so_um_fundo ? "<p class=\"fc-nota\">Este ETF investe quase tudo em outro fundo. A CVM mostra só a cota desse fundo, não o que há dentro dele.</p>" : ""}
+        ${d.so_um_fundo && !d.por_dentro ? "<p class=\"fc-nota\">Este ETF investe quase tudo em outro fundo. A CVM mostra só a cota desse fundo, não o que há dentro dele.</p>" : ""}
+        ${d.por_dentro ? `<p class="fc-nota">${d.por_dentro.length ? `Este fundo investe por meio de outros fundos da gestora. A lista mostra o que há dentro deles, na parte que cabe a ${e(tk)}.`
+          : "Este fundo investe por meio de outro fundo que não dá para abrir neste mês: a cota está em sigilo ou as posições publicadas não fecham com o patrimônio dele. A lista mostra só a cota."}</p>` : ""}
+        ${d.agregada ? '<p class="fc-nota">A CVM publica o total de cada tipo de ativo, não os papéis um a um.</p>' : ""}
         ${Math.abs(soma - 100) >= 1 ? `<p class="fc-nota">Os itens publicados somam ${pct(soma, 1)} do patrimônio declarado. A diferença está no arquivo da CVM, então leia os pesos com cautela.</p>` : ""}
         <dl class="fc-kpis">${kpi("Patrimônio", reais(d.patrimonio), d.patrimonio == null ? "Não publicado neste mês" : "no fim do mês")}
-          ${kpi("Itens na carteira", n(d.itens, 0), "sem contar caixa, contas e futuros")}${kpi("10 maiores", pct(d.top10_pct, 1), "do patrimônio")}</dl></section>
+          ${d.agregada ? kpi("Créditos vencidos", pct(d.vencidos_pct, 1), "do patrimônio, declarados à CVM") + kpi("Contas a pagar", pct(d.passivo_pct, 1), "do patrimônio")
+            : kpi("Itens na carteira", n(d.itens, 0), "sem contar caixa, contas e futuros") + kpi("10 maiores", pct(d.top10_pct, 1), "do patrimônio")}</dl></section>
       <section class="card fc-card"><h4 class="fc-h">Por tipo</h4>${barras(d.tipos, "tipo")}
-        <p class="muted at-fonte">Percentual ${d.base === "patrimonio" ? "do patrimônio" : "da soma da carteira"}. Contas a pagar entram com sinal negativo.${d.emprestado_pct > 0 ? ` ${pct(d.emprestado_pct, 1)} do patrimônio está em ativos emprestados, que continuam sendo do fundo.` : ""}</p></section>
+        <p class="muted at-fonte">Percentual ${d.base === "patrimonio" ? "do patrimônio" : "da soma da carteira"}. Contas a pagar entram com sinal negativo.${d.por_dentro && d.tipos.some((t) => t.tipo === "Caixa" && t.pct > 20) ? " Caixa e contas a pagar altos ao mesmo tempo costumam ser operações compromissadas nas duas pontas, que quase se anulam." : ""}${d.emprestado_pct > 0 ? ` ${pct(d.emprestado_pct, 1)} do patrimônio está em ativos emprestados, que continuam sendo do fundo.` : ""}</p></section>
+      ${d.prazos?.length ? `<section class="card fc-card"><h4 class="fc-h">Prazo dos ativos</h4>${barras(d.prazos, "prazo")}<p class="muted at-fonte">Percentual do patrimônio, pelo prazo de recebimento que o fundo declara à CVM. Alguns fundos incluem caixa e cotas nessa conta.</p></section>` : ""}
+      ${d.indices?.length ? `<section class="card fc-card"><h4 class="fc-h">Debêntures por índice</h4>${barras(d.indices, "indice")}<p class="muted at-fonte">Percentual do patrimônio, pelo índice de emissão de cada debênture. Índice e emissor: Sistema Nacional de Debêntures. O fundo pode trocar o índice com derivativos, que não entram aqui.</p></section>` : ""}
+      ${d.por_dentro?.length ? `<section class="card fc-card"><h4 class="fc-h">Fundos por onde investe</h4>${barras(d.por_dentro, "nome")}</section>` : ""}
       ${d.setores.length ? `<section class="card fc-card"><h4 class="fc-h">Ações por setor</h4>${barras(d.setores, "setor")}<p class="muted at-fonte">Percentual do patrimônio. O setor vem do catálogo do Mercado, não da CVM.</p></section>` : ""}
       <section class="card fc-card"><div class="fc-head"><h4 class="fc-h">Evolução desde ${mesBR(d.meses[0])}</h4><div class="seg" role="group" aria-label="Unidade da evolução">
         <button type="button" class="seg-btn on" aria-pressed="true" data-modo="valor">R$</button><button type="button" class="seg-btn" aria-pressed="false" data-modo="pct">% da carteira</button></div></div><div data-serie></div>

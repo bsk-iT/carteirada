@@ -389,7 +389,7 @@ def _proventos_memoria(ticker: str) -> list[dict]:
         out.append({"tipo": e["tipo"], "data_com": iso(e["data_com"]), "data_ex": iso(e["data_ex"]),
                     "pagamento": iso(e["data_pagamento"]), "valor": round(float(e["valor"]) / f, 6),
                     "a_receber": bool(e["data_pagamento"] and e["data_pagamento"] > hoje),
-                    "fonte": "Yahoo" if e.get("fonte") == "yahoo_div" else "Fundamentus"})
+                    "fonte": {"yahoo_div": "Yahoo", "b3": "B3"}.get(e.get("fonte"), "Fundamentus")})
     return sorted(out, key=lambda x: x["data_ex"], reverse=True)
 
 
@@ -398,7 +398,11 @@ def historico_ativo(ticker: str) -> dict:
     if not tk or not tk.replace(".", "").isalnum():
         return {"ok": False, "erro": "Ticker inválido."}
     from lobos_v2 import classe_do_papel
-    cota = classe_do_papel(tk) in ("fii", "fiagro", "etf", "fip", "pendente") or bdr.de_etf(tk)
+    classe = classe_do_papel(tk)
+    cota = classe in ("fii", "fiagro", "fi_infra", "etf", "fip", "pendente") or bdr.de_etf(tk)
+    if classe in ("fiagro", "fi_infra"):
+        from bolsa_eventos import garantir_fundo_b3
+        garantir_fundo_b3(tk)
     if bdr.eh_bdr(tk):
         bdr.garantir_proventos(tk)
     f = {} if cota else fundamentos(tk)

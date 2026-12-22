@@ -44,7 +44,7 @@
     if (!box) return;
     const meses = d.cvm?.meses || [], rec = { id: "rec", nome: "DY recomendado", cor: Grafico.CORES[0] }, decl = { id: "decl", nome: "DY declarado à CVM", cor: Grafico.CORES[3], tracejada: true };
     const nota = el.querySelector("[data-fr-dy-nota]");
-    if (!meses.length) box.innerHTML = '<p class="muted">Sem informe mensal da CVM ligado a este fundo.</p>';
+    if (!meses.some((m) => m.recomendado_pct != null || m.dy_declarado_pct != null)) box.innerHTML = `<p class="muted">${meses.length ? "O informe da CVM não traz valor da cota nem rendimento que permitam calcular o DY sobre o patrimônio." : "Este fundo não tem informe mensal na CVM, então não há DY sobre o patrimônio."}</p>`;
     else if (est.dy === "Mensal") {
       const mes = (c) => `${MESES[Number(c.slice(5)) - 1]}/${c.slice(0, 4)}`;
       Grafico.montar(box, { x: meses.map((m) => m.competencia), titulo: mes, zero: true, fmt: pct, fmtEixo: (v) => pct(v, 1), ocultas: est.ocultas.dy, aria: "Dividend yield patrimonial por mês",
@@ -168,10 +168,8 @@
         <div class="fr-kpis" role="group" aria-label="Indicadores de rendimento">
           ${kpi("VP por cota", brl(vp?.valor), vp ? `competência ${compBR(vp.competencia)} · CVM` : "sem informe CVM ligado")}
           ${kpi("DY mercado · 12m", `<span id="fr-dy">${pct(dyMercado)}</span>`, "Rendimentos por cota ÷ cotação do topo")}
-          ${kpi("DY do mês", pct(mesesOrd[0]?.recomendado_pct), mesesOrd[0] ? `${compBR(mesesOrd[0].competencia)} · ${e(mesesOrd[0].origem || "sem dado")} · sobre o VP` : "indisponível")}
-          ${kpi("DY patrimonial · 12m", pct(d.cvm?.disponivel ? d.dy_patrimonial_12m_pct : null),
-            cvm.disponivel ? `${d.meses_apurados_12m ?? 0} de 12 meses apurados na CVM (sobre o VP)` : "indisponível")}
-          ${kpi("DY patrimonial no ano", pct(d.dy_patrimonial_ano_pct),
+          ${classe.classe === "fi_infra" ? "" : kpi("DY do mês", pct(mesesOrd[0]?.recomendado_pct), mesesOrd[0] ? `${compBR(mesesOrd[0].competencia)} · ${e(mesesOrd[0].origem || "sem dado")} · sobre o VP` : "indisponível") + kpi("DY patrimonial · 12m", pct(d.cvm?.disponivel ? d.dy_patrimonial_12m_pct : null),
+            cvm.disponivel ? `${d.meses_apurados_12m ?? 0} de 12 meses apurados na CVM (sobre o VP)` : "indisponível") + kpi("DY patrimonial no ano", pct(d.dy_patrimonial_ano_pct),
             d.ano_referencia_patrimonial ? `${d.ano_referencia_patrimonial}${d.ano_patrimonial_parcial ? " (parcial)" : ""} · ${d.meses_apurados_ano ?? 0} meses` : "indisponível")}
           ${kpi("Último rendimento", porCota(ult?.valor_ajustado),
             ult ? `com ${dataBR(ult.data_com)} · pagou ${dataBR(ult.pagamento)}` : "nenhum na memória local")}
@@ -204,13 +202,13 @@
 
         <details class="card fr-card"><summary>Conferência mensal do DY com a CVM</summary>
           <div class="fr-cab"><h4>DY patrimonial mensal · CVM</h4>
-            <span class="muted">${cvm.disponivel ? `${e(cvm.cobertura?.meses ?? meses.length)} meses (${compBR(cvm.cobertura?.de)}–${compBR(cvm.cobertura?.ate)}) · ${conferidos} conferidos · ${divergentes} divergentes` : "indisponível sem ISIN na CVM"}</span></div>
+            <span class="muted">${cvm.disponivel ? `${e(cvm.cobertura?.meses ?? meses.length)} meses (${compBR(cvm.cobertura?.de)}–${compBR(cvm.cobertura?.ate)}) · ${conferidos} conferidos · ${divergentes} divergentes` : "sem informe mensal"}</span></div>
           ${meses.length ? `<div class="table-wrap" tabindex="0"><table>
             <thead><tr><th scope="col">Competência</th><th scope="col" class="num">VP/cota</th><th scope="col" class="num">DY declarado</th><th scope="col" class="num">DY calculado</th><th scope="col" class="num">Recomendado</th><th scope="col">Conferência</th></tr></thead>
             <tbody>${ult12.map(linhaMes).join("")}</tbody><tbody data-fr-meses-extra hidden>${mesesOrd.slice(12).map(linhaMes).join("")}</tbody></table></div>
             ${mesesOrd.length > 12 ? `<button type="button" class="fr-btn" data-fr-alvo="meses" aria-expanded="false">Ver todos os ${mesesOrd.length} meses</button>` : ""}
             <p class="muted fr-nota">Calculado = proventos nominais da competência (data-com) ÷ VP do mês anterior, na mesma base. O Carteirada usa o calculado se a diferença superar tanto 0,05 ponto percentual quanto 15% do declarado. Sem VP anterior ou provento, não há conferência.</p>`
-          : `<p class="muted">Sem informe mensal ligado a este ISIN. Nada é inventado: os pagamentos locais continuam abaixo.</p>`}
+          : `<p class="muted">Sem informe mensal deste fundo na CVM. Os pagamentos continuam abaixo.</p>`}
         </details>
 
         <div class="fr-grade2">

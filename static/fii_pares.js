@@ -1,4 +1,4 @@
-/* Concorrentes de FII: mesmo tipo e segmento, com medidas de fundo (ver src/fii_pares.py). */
+/* Concorrentes de FII, Fiagro e FI-Infra: mesmo tipo e segmento, com medidas de fundo (ver src/fii_pares.py). */
 (function () {
   "use strict";
   const e = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -16,11 +16,11 @@
     if (!el.isConnected) return;
     if (!d.ok) { el.innerHTML = `<p class="card">${e(d.erro)}</p>`; return; }
     const est = { k: null, dir: -1 }, outros = d.fundos.slice(1);
-    if (!outros.length) { el.innerHTML = `<p class="card">Nenhum outro FII do tipo ${e(d.grupo)} teve negócio nos últimos ${d.dias_volume} dias.</p>`; return; }
+    if (!outros.length) { el.innerHTML = `<p class="card">Nenhum outro fundo do tipo ${e(d.grupo)} teve negócio nos últimos ${d.dias_volume} dias.</p>`; return; }
     el.innerHTML = `<section class="card fii-pares"><div class="card-head-row"><h3>Concorrentes</h3><span class="muted">${e(d.grupo)} · fechamento de ${d.pregao.split("-").reverse().join("/")}</span></div>
-      <p class="muted">${outros.length < d.total ? `Os ${outros.length} mais negociados de ${d.total} fundos` : `${d.total} ${d.total === 1 ? "fundo" : "fundos"}`} do mesmo grupo.${d.amplo ? " Poucos fundos têm o mesmo segmento, então a lista reúne todos do tipo." : ""}</p>
+      <p class="muted">${outros.length < d.total ? `Os ${outros.length} mais negociados de ${d.total} fundos` : `${d.total} ${d.total === 1 ? "fundo" : "fundos"}`} do mesmo grupo.${d.amplo ? " Poucos fundos têm o mesmo perfil, então a lista reúne um grupo maior." : ""}</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Concorrentes de ${e(tk)}"><table><thead>${Ordem.cabecalho(COLUNAS, est)}</thead><tbody></tbody></table></div>
-      <p class="muted at-fonte">Mediana é o valor do meio dos ${d.total} fundos do grupo, sem contar ${e(tk)}. Volume é a média dos pregões dos últimos ${d.dias_volume} dias. Patrimônio e cotistas: informe mensal da CVM. Preço e rendimentos: memória local da B3.</p>
+      <p class="muted at-fonte">Mediana é o valor do meio dos ${d.total} fundos do grupo, sem contar ${e(tk)}. Volume é a média dos pregões dos últimos ${d.dias_volume} dias. Patrimônio e cotistas: informe ${e(d.informe)} da CVM. Preço e rendimentos: memória local da B3.</p>
       <p class="muted at-fonte">P/VP menor ou DY maior não significa fundo melhor: pode ser risco maior ou pagamento que não se repete.</p></section>`;
     const corpo = el.querySelector("tbody");
     const pintar = () => {

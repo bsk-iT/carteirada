@@ -969,16 +969,21 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
             f_atual = indicadores_da_b3(tk, "bdr", float(c_dict["preco"]), f_atual, db_path=db_path)
         if bdr.financeiro(tk):
             sem_sentido = list(acao_cvm.SEM_SENTIDO_FINANCEIRO)
+    if a_dict["classe"] in ("fiagro", "fi_infra"):
+        from bolsa_eventos import garantir_fundo_b3
+        garantir_fundo_b3(tk)
     lentes = cruzar_lentes_empresa(tk, classe=(a_dict.get("classe") or "acao_br"), db_path=db_path)
     if a_dict["classe"] == "etf":
         from etf_cvm import fundo_b3
         a_dict["setor"] = (fundo_b3(tk) or {}).get("rotulo") or "ETF"
-    cota = a_dict["classe"] in ("fii", "fiagro", "fip", "pendente")
+    cota = a_dict["classe"] in ("fii", "fiagro", "fi_infra", "fip", "pendente")
     if cota:
         fundo = lentes["metodologias"]["fundo"]
         f_atual = {"dy_pct": fundo.get("dy_12m_pct"), "pvp": fundo.get("p_vp")}
         if a_dict["classe"] == "fii":
             a_dict["setor"] = (fundo.get("classificacao") or {}).get("rotulo") or "FII"
+        elif a_dict["classe"] == "fiagro":
+            a_dict["setor"] = (fundo.get("classificacao") or {}).get("rotulo") or "Fiagro"
         if not c_dict.get("preco") and fundo.get("preco"):
             c_dict.update(preco=fundo["preco"], preco_fonte="Memória da B3")
     concorrentes = comparar_concorrentes(tk, db_path=db_path, atual=f_atual) if ativo and not cota and not bdr_de_etf else {"ok": False}
@@ -991,7 +996,7 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
         "ok": True,
         "ticker": tk,
         "na_carteira": na_cart,
-        "posicao_fii": dict(posicao) if a_dict["classe"] == "fii" and na_cart else None,
+        "posicao_fii": dict(posicao) if a_dict["classe"] in ("fii", "fiagro", "fi_infra") and na_cart else None,
         "favorito": fav,
         "visao_geral": a_dict,
         "cotacao_atual": c_dict,

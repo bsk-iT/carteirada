@@ -108,7 +108,7 @@ APELIDOS_PREFIXO: dict[str, str] = {
     "KNRI": "kinea renda imobiliaria hibrido fii",
     "KNCA": "kinea credito agro fiagro",
     "VGIA": "valora cra fiagro agro",
-    "RZAG": "riza terrax fiagro agro",
+    "RZAG": "riza agro fiagro",
     "SNAG": "suno agro fiagro",
     "XPCA": "xp credito agricola fiagro",
     "RURA": "itau asset rural fiagro",

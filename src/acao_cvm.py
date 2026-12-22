@@ -443,18 +443,24 @@ def empresa(ticker: str) -> dict:
 
 
 # ------------------------------------------------------------------ quem tem na carteira
+POSSE = "POSS2"   # muda quando a leitura passa a guardar mais coisa: a tabela antiga é relida
+
+
 def _mes_aberto() -> str | None:
     """Mês mais novo cuja carteira já saiu do sigilo, se ainda não foi lido."""
     fim = (date.today() - timedelta(days=DIAS_SIGILO)).replace(day=1) - timedelta(days=1)
     c = _banco()
     try:
-        return None if c.execute("SELECT 1 FROM arquivo WHERE nome = ?", (f"POSSE{fim:%Y%m}",)).fetchone() else f"{fim:%Y%m}"
+        return None if c.execute("SELECT 1 FROM arquivo WHERE nome = ?", (f"{POSSE}{fim:%Y%m}",)).fetchone() else f"{fim:%Y%m}"
     finally:
         c.close()
 
 
 def _ler_posse(am: str) -> None:
-    """Posição de cada fundo em ações (pelo código) e em cotas de FII (pelo CNPJ do fundo comprado)."""
+    """Posição de cada fundo em ações (pelo código) e em cotas de FII, Fiagro e FI-Infra (pelo CNPJ do fundo comprado)."""
+    for tipo in ("FIAGRO", "FI-INFRA"):   # a CVM não marca estes dois no tipo do ativo: quem diz é a lista da B3
+        etf_cvm.completar_cnpjs(tipo)
+    listados = {x["cnpj"] for x in etf_cvm.fundos_b3().values() if x["tipo"] in ("FIAGRO", "FI-INFRA") and x.get("cnpj")}
     soma: dict = {}
     nomes, pl = {}, {}
     with _abrir(etf_cvm.URL_CDA.format(am=am)) as zf:
@@ -466,9 +472,9 @@ def _ler_posse(am: str) -> None:
                         continue
                     chave = (x["CD_ATIVO"] or "").strip().upper()
                 else:
-                    if x.get("TP_ATIVO") != "FI Imobiliário":
-                        continue
                     chave = fii_cvm._digitos(x[chave_em])
+                    if x.get("TP_ATIVO") != "FI Imobiliário" and chave not in listados:
+                        continue
                 valor = etf_cvm._n(x["VL_MERC_POS_FINAL"])
                 if chave and valor > 0:
                     f = fii_cvm._digitos(x["CNPJ_FUNDO_CLASSE"])
@@ -483,8 +489,8 @@ def _ler_posse(am: str) -> None:
         with c:
             c.execute("DELETE FROM posse")
             c.executemany("INSERT INTO posse VALUES (?,?,?,?,?)", [(k, f, nomes[f], v, pl.get(f)) for (k, f), v in soma.items()])
-            c.execute("DELETE FROM arquivo WHERE nome LIKE 'POSSE%'")
-            c.execute("INSERT INTO arquivo VALUES (?,?)", (f"POSSE{am}", time.time()))
+            c.execute("DELETE FROM arquivo WHERE nome LIKE 'POSS%'")
+            c.execute("INSERT INTO arquivo VALUES (?,?)", (f"{POSSE}{am}", time.time()))
     finally:
         c.close()
 
@@ -515,11 +521,13 @@ def quem_tem(ticker: str) -> dict:
     regs = fii_cvm.registros(ticker, isin, baixar=False) if isin else []
     if regs:
         cnpj = fii_cvm._digitos(regs[-1].get("cnpj"))
+    elif (etf_cvm.fundo_b3(ticker) or {}).get("classe") in ("fiagro", "fi_infra"):
+        cnpj = etf_cvm.cnpj(ticker)
     lendo = preparar()
     chave = cnpj or ticker
     c = _banco()
     try:
-        mes = c.execute("SELECT nome FROM arquivo WHERE nome LIKE 'POSSE%'").fetchone()
+        mes = c.execute("SELECT nome FROM arquivo WHERE nome LIKE ?", (POSSE + "%",)).fetchone()
         total, valor = c.execute("SELECT COUNT(*), SUM(valor) FROM posse WHERE chave = ?", (chave,)).fetchone()
         linhas = c.execute("SELECT cnpj, nome, valor, patrimonio FROM posse WHERE chave = ? AND patrimonio > 0 ORDER BY valor / patrimonio DESC LIMIT ?",
                            (chave, MAXIMO_FUNDOS)).fetchall()

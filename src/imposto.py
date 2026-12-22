@@ -756,7 +756,7 @@ def _eventos_da_carteira(tk: str) -> list[dict]:
         vistos.add(chave)
         evs.append({"tipo": "rendimento" if tipo.startswith("rendimento") else tipo, "tipo_original": tipo, "data_com": num(dcom),
                     "data_ex": num(dex) or num(dcom), "data_pagamento": num(dpag), "valor": float(valor),
-                    "fonte": "fundamentus" if str(fonte or "").lower().startswith("fundamentus") else str(fonte or "")})
+                    "fonte": "fundamentus" if str(fonte or "").lower().startswith(("fundamentus", "b3")) else str(fonte or "")})
     return evs
 
 
@@ -829,10 +829,12 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                         evs = [dict(zip(("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor", "fonte"), r)) for r in c.execute(
                             "SELECT tipo, tipo_original, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE ticker=? AND tipo IN "
                             "('dividendo','jcp','rendimento') AND valor > 0", (tk,))]
+                        from bolsa_eventos import sem_repetidos
+                        evs = sem_repetidos(evs)
                     except Exception:
                         evs = []
                     if any(e["fonte"] == "fundamentus" for e in evs):
-                        evs = [e for e in evs if e["fonte"] == "fundamentus"]  # o Yahoo junta tipos e repete o que já está aqui
+                        evs = [e for e in evs if e["fonte"] != "yahoo_div"]  # o Yahoo junta tipos e repete o que já está aqui
             if not evs:   # a memória da bolsa ainda não tem os proventos deste papel: usa os que o app já buscou para a carteira
                 evs = _eventos_da_carteira(tk)
                 if any(e["fonte"] == "fundamentus" for e in evs):
@@ -859,7 +861,7 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                 out.append({"ticker": tk, "tipo": e["tipo"], "data_com": dcs,
                             "pagamento": f"{str(pag)[:4]}-{str(pag)[4:6]}-{str(pag)[6:8]}", "estimado_pagamento": not e["data_pagamento"] or bool(e.get("pagamento_estimado")),
                             "quantidade": q, "valor_por_papel": e["valor"], "bruto": round(bruto, 2), "_bruto": bruto,
-                            "tipo_incerto": e["fonte"] != "fundamentus", "origem": _origem(origens.get(tk, []), dcs),
+                            "tipo_incerto": e["fonte"] not in ("fundamentus", "b3"), "origem": _origem(origens.get(tk, []), dcs),
                             "a_receber_31_12": e["tipo"] == "jcp" and pag > fim})
     finally:
         if c is not None:

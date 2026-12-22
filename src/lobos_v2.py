@@ -536,6 +536,7 @@ def memoria_b3(ticker: str) -> dict | None:
         "preco": preco,
         "preco_quando": quando,
         "preco_fonte": fonte_preco,
+        "ultimo_pregao": r.get("ultimo_pregao"),
         "dpa_12m": dpa12,
         "dy_12m": round(dpa12 / preco * 100, 2) if dpa12 and preco else r.get("dy_12m"),
         "dpa_medio_5a": round(dpa5, 6) if dpa5 is not None else None,
@@ -669,14 +670,18 @@ def filosofias_qualitativas() -> list[dict]:
 
 
 def avaliar_fundo(ticker: str, b3: dict | None, fundo: dict | None) -> dict:
-    """Lente de FII/Fiagro: preço contra o patrimônio (P/VP), constância dos rendimentos e patrimônio da cota no tempo."""
-    base = {"metodologia": "Fundo imobiliário / Fiagro (P/VP e constância)", "tipo": "matematica",
-            "referencia": "Informe mensal da CVM + cotações e proventos oficiais da B3."}
+    """Lente de FII, Fiagro e FI-Infra: preço contra o patrimônio (P/VP), constância dos rendimentos e patrimônio da cota no tempo."""
+    base = {"metodologia": "Fundo de bolsa (P/VP e constância)", "tipo": "matematica",
+            "referencia": "Informe do fundo na CVM + cotações e proventos da memória da B3."}
     fundo = fundo or {}
+    from datetime import date
     preco = (b3 or {}).get("preco")
+    # preço de meses atrás contra a cota de hoje não diz nada (HCRA11 parou de negociar em abril de 2025)
+    ult = str((b3 or {}).get("ultimo_pregao") or "")
+    parado = f"{ult[:4]}-{ult[4:6]}-{ult[6:]}" if len(ult) == 8 and (date.today() - date(int(ult[:4]), int(ult[4:6]), int(ult[6:]))).days > 45 else None
     if not preco and not fundo.get("ok"):
         return {**base, "status": "INDISPONIVEL", "motivo": fundo.get("motivo") or "Sem preço na memória da B3."}
-    pvp = round(preco / fundo["vp_cota"], 3) if preco and fundo.get("ok") and fundo.get("vp_cota") else None
+    pvp = round(preco / fundo["vp_cota"], 3) if preco and not parado and fundo.get("ok") and fundo.get("vp_cota") else None
     if pvp is None:
         faixa = None
     elif pvp < 0.9:
@@ -700,6 +705,7 @@ def avaliar_fundo(ticker: str, b3: dict | None, fundo: dict | None) -> dict:
         "preco": round(preco, 2) if preco else None,
         "vp_cota": round(fundo["vp_cota"], 2) if fundo.get("vp_cota") else None,
         "p_vp": pvp,
+        "parado_desde": parado,
         "faixa_p_vp": faixa,
         "variacao_vp_12m_pct": var,
         "dy_12m_pct": (b3 or {}).get("dy_12m"),
@@ -712,7 +718,8 @@ def avaliar_fundo(ticker: str, b3: dict | None, fundo: dict | None) -> dict:
         "nome_cvm": fundo.get("nome"),
         "informe": {k: fundo.get(k) for k in ("data", "cnpj", "isin", "administrador", "administrador_cnpj", "administrador_site",
                                                    "administrador_email", "inicio", "publico_alvo", "prazo", "exercicio",
-                                                   "gestao", "mandato", "patrimonio", "cotas")},
+                                                   "gestao", "mandato", "patrimonio", "cotas", "gestor", "custodiante", "auditor", "situacao",
+                                                   "classe_anbima")},
         "rendimentos_12m": (b3 or {}).get("dpa_12m"),
         "tipo_fundo": fundo.get("tipo"),
         "sinais": sinais,
@@ -720,7 +727,7 @@ def avaliar_fundo(ticker: str, b3: dict | None, fundo: dict | None) -> dict:
         "como_calculamos": {
             "formula": "P/VP = preço na B3 ÷ valor patrimonial da cota (CVM)",
             "substituicao": f"P/VP = {preco:.2f} ÷ {fundo['vp_cota']:.2f} = {pvp:.2f}" if pvp is not None else "Sem valor patrimonial oficial ligado a este papel.",
-            "limitacoes": "O valor patrimonial é o do último informe entregue à CVM (sai com cerca de 1 a 2 meses de atraso) e depende da avaliação dos ativos feita pelo próprio fundo.",
+            "limitacoes": "O valor patrimonial é o do último informe entregue à CVM (mensal, com 1 a 2 meses de atraso; no FI-Infra é diário) e depende da avaliação dos ativos feita pelo próprio fundo.",
         },
     }
 
@@ -829,7 +836,7 @@ def cruzar_lentes_empresa(ticker: str, classe: str = "acao_br", setor: str = "",
         from demonstracoes import garantir_origem_do_bdr
         garantir_origem_do_bdr(tk, db_path=db_path)
     b3 = memoria_b3(tk)
-    if classe in ("fii", "fiagro", "fip", "pendente"):
+    if classe in ("fii", "fiagro", "fi_infra", "fip", "pendente"):
         return _lentes_de_fundo(tk, ident, b3)
     demo = carregar_demonstracao(tk, db_path=db_path, preco_ref=(b3 or {}).get("preco"))
     if (b3 or {}).get("dy_12m") is not None:

@@ -26,6 +26,7 @@ URL_FII = "https://dados.cvm.gov.br/dados/FII/DOC/INF_MENSAL/DADOS/inf_mensal_fi
 URL_FIAGRO = "https://dados.cvm.gov.br/dados/FIAGRO/DOC/INF_MENSAL/DADOS/inf_mensal_fiagro_{am}.zip"
 URL_B3 = "https://sistemaswebb3-listados.b3.com.br/fundsListedProxy/Search/{metodo}/{pedido}"
 IDADE_MAX_DIAS = 7
+FIAGRO_DESDE = (2025, 5)   # primeiro informe próprio; antes o Fiagro entregava o de FII
 _CACHE: dict = {}
 _B3_FALHOU: dict[str, float] = {}
 
@@ -160,26 +161,72 @@ def _ler_fii(zp: str, ano: int, por_isin: dict) -> None:
         })
 
 
-def _ler_fiagro(zp: str, am: str, por_isin: dict) -> None:
+_CREDITO_AGRO = ("Titulos_Securitizacao", "Valor_Titulos_Credito", "Titulos_Divida_Corporativa", "Ativos_Financeiros_Emissao_IF", "Demais_Direitos_Creditorios")
+
+
+def classificar_fiagro(c: dict, anexo: str | None) -> dict:
+    """Tipo do Fiagro pela carteira declarada, com o mesmo corte de dois terços que a ANBIMA usa para FII.
+
+    A ANBIMA não tem essa divisão para Fiagro: o rótulo é conta do app. Sem carteira que chegue a um terço do patrimônio
+    (fundo novo ou só com valores a receber), fica só o anexo da Resolução CVM 175 que o fundo declara seguir."""
+    pl = _n(c.get("Patrimonio_Liquido"))
+    vazio = {"tipo": "Fiagro", "subtipo": anexo, "segmento": None, "rotulo": anexo or ""}
+    if not pl or pl <= 0:
+        return vazio
+    parte = lambda *ks: sum(_n(c.get(k)) or 0.0 for k in ks) / pl  # noqa: E731
+    terras, fundos, credito = parte("Imoveis_Rurais"), parte("Cotas_Fundos_Investimento"), parte(*_CREDITO_AGRO)
+    empresas = parte("Participacoes_Societarias", "Titulos_Participacoes_Societarias")
+    if terras + fundos + credito + empresas < 1 / 3:
+        return vazio
+    corte = 2 / 3
+    tipo = ("Terras" if terras > corte else "Participações" if empresas > corte else "Fundos" if fundos > corte
+            else "Crédito" if credito > corte or (credito > fundos and credito + fundos > corte) else "Multiestratégia")
+    return {"tipo": tipo, "subtipo": anexo, "segmento": None, "rotulo": tipo, "terras_pct": round(terras * 100, 1),
+            "credito_pct": round(credito * 100, 1), "fundos_pct": round(fundos * 100, 1), "empresas_pct": round(empresas * 100, 1)}
+
+
+def linhas_fiagro(zp: str, am: str) -> tuple[list[dict], set[str]]:
+    """(última versão de cada fundo no mês, CNPJs com mais de uma subclasse com cotas)."""
     with zipfile.ZipFile(zp) as zf:
-        linhas = _csv(zf, f"inf_mensal_fiagro_{am}.csv")
+        melhor: dict[str, dict] = {}
+        for c in _csv(zf, f"inf_mensal_fiagro_{am}.csv"):
+            k = _digitos(c.get("CNPJ_Classe"))
+            if k not in melhor or (_n(c.get("Versao")) or 1) >= (_n(melhor[k].get("Versao")) or 1):
+                melhor[k] = c
+        cotas: dict[str, set] = {}
+        for s in _csv(zf, f"inf_mensal_fiagro_subclasse_{am}.csv"):
+            if (_n(s.get("Numero_Cotas")) or 0) > 0:
+                cotas.setdefault(_digitos(s.get("CNPJ_Classe")), set()).add(s.get("Nome_Subclasse"))
+    return list(melhor.values()), {k for k, v in cotas.items() if len(v) > 1}
+
+
+def _ler_fiagro(zp: str, am: str, por_isin: dict) -> None:
+    linhas, varias = linhas_fiagro(zp, am)
     for c in linhas:
-        isin = (c.get("Codigo_ISIN") or "").strip().upper()
-        if not isin:
-            continue
+        # há Fiagro que não declara ISIN (AAGR11, BRFT11): fica guardado pelo CNPJ, que é como a B3 o liga ao código
+        isin = (c.get("Codigo_ISIN") or "").strip().upper() or "CNPJ" + _digitos(c.get("CNPJ_Classe"))
         # o Fiagro segue também o anexo da categoria em que mais investe (Resolução CVM 175, Anexo VI, art. 2º)
         anexos = set(re.findall(r"\b(II|III|IV)\b", (c.get("Regra_Anexo") or "").upper()))
         regra = {"II": "Direitos creditórios", "III": "Imobiliário", "IV": "Participações"}[anexos.pop()] if len(anexos) == 1 else None
+        # com mais de uma subclasse, ou uma cota só para o fundo inteiro, o valor declarado não é o da cota que negocia na bolsa
+        vp = None if _digitos(c.get("CNPJ_Classe")) in varias or (_n(c.get("Cotas_Emitidas")) or 0) <= 1 else _n(c.get("Valor_Patrimonial_Cotas"))
         por_isin.setdefault(isin, []).append({
             "tipo": "Fiagro",
-            "classificacao": {"tipo": "Fiagro", "subtipo": regra, "segmento": None, "rotulo": regra or ""},
+            "classificacao": classificar_fiagro(c, regra),
             "data": c.get("Data_Referencia"),
             "cnpj": c.get("CNPJ_Classe"),
             "nome": c.get("Nome_Classe"),
             "segmento": "Agronegócio",
             "administrador": c.get("Nome_Administrador"),
+            "administrador_cnpj": c.get("CNPJ_Administrador"),
+            "administrador_site": c.get("Site"),
+            "administrador_email": c.get("Email_Administrador"),
             "gestor": c.get("Nome_Gestor"),
-            "vp_cota": _n(c.get("Valor_Patrimonial_Cotas")),
+            "inicio": c.get("Data_Registro"),
+            "publico_alvo": c.get("Publico_Alvo"),
+            "exercicio": c.get("Encerramento_Exercicio_Social"),
+            "dy_mes": _n(c.get("Dividend_Yield_Mes")),
+            "vp_cota": vp or None,
             "patrimonio": _n(c.get("Patrimonio_Liquido")),
             "cotas": _n(c.get("Cotas_Emitidas")),
             "cotistas": _n(c.get("Numero_Cotistas")),
@@ -187,7 +234,7 @@ def _ler_fiagro(zp: str, am: str, por_isin: dict) -> None:
 
 
 def indice(baixar: bool = True) -> dict[str, list[dict]]:
-    """ISIN -> registros mensais (do mais velho ao mais novo) dos últimos ~2 anos de informes.
+    """ISIN -> registros mensais (do mais velho ao mais novo): FII dos últimos ~2 anos, Fiagro desde o primeiro informe próprio.
 
     baixar=False lê só os zips já em cache (busca/ficha sem rede).
     """
@@ -202,11 +249,9 @@ def indice(baixar: bool = True) -> dict[str, list[dict]]:
         zp = os.path.join(CACHE, f"inf_mensal_fii_{ano}.zip")
         if _tem(zp, URL_FII.format(ano=ano), None if ano < hoje.year else IDADE_MAX_DIAS):
             arquivos.append(("fii", str(ano), zp))
-    for i in range(1, 14):  # Fiagro sai um arquivo por mês; o do mês corrente ainda não existe
-        a, m = hoje.year, hoje.month - i
-        while m <= 0:
-            a, m = a - 1, m + 12
-        am = f"{a}{m:02d}"
+    for i in range(1, (hoje.year - FIAGRO_DESDE[0]) * 12 + hoje.month - FIAGRO_DESDE[1] + 1):  # o do mês corrente ainda não existe
+        a, m = divmod(hoje.year * 12 + hoje.month - 1 - i, 12)
+        am = f"{a}{m + 1:02d}"
         zp = os.path.join(CACHE, f"inf_mensal_fiagro_{am}.zip")
         if _tem(zp, URL_FIAGRO.format(am=am), None if i > 2 else IDADE_MAX_DIAS):
             arquivos.append(("fiagro", am, zp))
@@ -223,7 +268,7 @@ def indice(baixar: bool = True) -> dict[str, list[dict]]:
         except Exception:
             continue
     for v in por_isin.values():
-        v.sort(key=lambda r: r["data"] or "")
+        v.sort(key=lambda r: (r["data"] or "", r["tipo"]))   # no mês em que entregou os dois informes, o de Fiagro fica por último e vale
     _CACHE.update(chave=chave, indice=por_isin)
     return por_isin
 
@@ -262,9 +307,35 @@ def cnpj_b3(ticker: str, baixar: bool = True) -> str | None:
         return None
 
 
+def _cnpj_fiagro(ticker: str, baixar: bool) -> str | None:
+    import etf_cvm
+    f = etf_cvm.fundo_b3(ticker)
+    if not f or f["classe"] != "fiagro":
+        return None
+    return f.get("cnpj") or (etf_cvm.cnpj(ticker) if baixar else None)
+
+
+def _do_cnpj(todos: dict, cnpj: str) -> list[dict]:
+    if _CACHE.get("por_cnpj_de") is not todos:
+        por: dict[str, list] = {}
+        for v in todos.values():
+            for r in v:
+                por.setdefault(_digitos(r.get("cnpj")), []).append(r)
+        for v in por.values():
+            v.sort(key=lambda r: (r["data"] or "", r["tipo"]))
+        _CACHE.update(por_cnpj_de=todos, por_cnpj=por)
+    return _CACHE["por_cnpj"].get(cnpj, [])
+
+
 def registros(ticker: str, isin: str | None, baixar: bool = True) -> list[dict]:
-    """Informes mensais só do fundo dono do ticker. ISIN declarado por mais de um CNPJ sem desempate da B3 volta vazio."""
-    regs = indice(baixar=baixar).get(isin or "") or []
+    """Informes mensais só do fundo dono do ticker. ISIN declarado por mais de um CNPJ sem desempate da B3 volta vazio.
+
+    Fiagro é ligado pelo CNPJ que a B3 publica: KNCA11 declara à CVM um ISIN que não é o da bolsa, e VHFA11 trocou o dele."""
+    todos = indice(baixar=baixar)
+    dono = _cnpj_fiagro(ticker, baixar)
+    if dono:   # sem informe deste CNPJ, o ISIN levaria ao fundo de outro
+        return _do_cnpj(todos, dono)
+    regs = todos.get(isin or "") or []
     if len({_digitos(r.get("cnpj")) for r in regs}) < 2:
         return regs
     dono = cnpj_b3(ticker, baixar)
@@ -467,11 +538,20 @@ def dados_fundo(ticker: str, baixar: bool = True) -> dict:
 
     baixar=False lê só os zips já em cache (quem decide classe na busca não pode ir à rede).
     """
+    import etf_cvm
+    listado = etf_cvm.fundo_b3(ticker) or {}
+    if listado.get("classe") == "fi_infra":
+        import fi_infra
+        return fi_infra.dados(ticker, baixar)
     isin = isin_do_ticker(ticker)
     if not isin:
         return {"ok": False, "motivo": "Papel sem ISIN na memória da B3."}
     todos = indice(baixar=baixar).get(isin, [])
-    regs = [r for r in registros(ticker, isin, baixar) if r.get("vp_cota")]
+    do_fundo = registros(ticker, isin, baixar)
+    regs = [r for r in do_fundo if r.get("vp_cota")]
+    if do_fundo and do_fundo[-1]["tipo"] == "Fiagro" and not do_fundo[-1].get("vp_cota"):
+        return {"ok": False, "isin": isin, **do_fundo[-1], "nome": listado.get("nome") or do_fundo[-1].get("nome"),
+                "motivo": "O informe da CVM não traz valor patrimonial da cota negociada na bolsa: o fundo tem mais de uma subclasse ou declara o patrimônio como uma cota só. Por isso não há P/VP."}
     if todos and not regs and len({_digitos(r.get("cnpj")) for r in todos}) > 1:
         return {"ok": False, "isin": isin,
                 "motivo": "Mais de um fundo declarou este código à CVM e a B3 não confirmou o CNPJ do papel. Sem a confirmação, os dados ficam de fora."}
@@ -482,6 +562,10 @@ def dados_fundo(ticker: str, baixar: bool = True) -> dict:
     alvo = f"{int(ult['data'][:4]) - 1}{ult['data'][4:]}"
     antes = next((r for r in reversed(regs) if r["data"] <= alvo), None)
     var_vp = (ult["vp_cota"] / antes["vp_cota"] - 1) * 100 if antes and antes["vp_cota"] else None
+    if var_vp is not None and not -50 < var_vp < 100 and ult.get("patrimonio") and antes.get("patrimonio") and 0.6 < ult["patrimonio"] / antes["patrimonio"] < 1.6:
+        var_vp = None   # a cota mudou muito e o patrimônio não: foi desdobramento ou grupamento de cotas, não ganho nem perda
+    if ult["tipo"] == "Fiagro" and listado.get("nome"):
+        ult = {**ult, "nome": listado["nome"]}   # a CVM abrevia o nome até ficar ilegível ("CLASSE Ú. D. C. D. V. C. F.")
     return {"ok": True, "isin": isin, **ult, "vp_cota_12m_antes": antes["vp_cota"] if antes else None,
             "data_12m_antes": antes["data"] if antes else None, "variacao_vp_12m_pct": round(var_vp, 2) if var_vp is not None else None,
             "fonte": f"Informe mensal {ult['tipo']} da CVM ({ult['data'][:7]})"}

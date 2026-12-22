@@ -178,8 +178,8 @@ def _eventos(conn: sqlite3.Connection, linha: list[dict], ate: int | None = None
 
     - Vale o histórico da empresa inteira: o Fundamentus guarda os proventos de antes da troca de ticker no
       ticker novo (ITUB4 tem os do Itaú desde 1996).
-    - Proventos: o Fundamentus manda. O Yahoo ('yahoo_div') entra para quem o Fundamentus não cobre (Fiagro) e
-      para o período anterior ao primeiro registro do Fundamentus.
+    - Proventos: o Fundamentus manda e a B3 completa (Fiagro e FI-Infra). O Yahoo ('yahoo_div') entra para quem as duas
+      não cobrem, antes do primeiro registro do Fundamentus e depois do último.
     - O mesmo provento vindo de dois tickers da linha conta uma vez.
     - Troca de ticker com proporção diferente de 1:1 vira desdobramento no primeiro pregão do ticker novo
       (substitui o que o Yahoo tiver registrado perto dessa data com a mesma proporção).
@@ -193,15 +193,19 @@ def _eventos(conn: sqlite3.Connection, linha: list[dict], ate: int | None = None
             e = dict(e)
             e["ticker"] = tk
             brutos.append(e)
+    from bolsa_eventos import sem_repetidos
+    brutos = sem_repetidos(brutos)
     fund = sorted(e["data_ex"] for e in brutos if e["fonte"] == "fundamentus" and e["tipo"] in TIPOS_DINHEIRO)
     import bisect
 
-    def reserva_vale(dex: int) -> bool:
+    def reserva_vale(dex: int, mensal: bool) -> bool:
         """Provento do Yahoo só entra onde o Fundamentus não tem nada perto e está fora do período dele."""
         if not fund:
             return True
         d = _dt(dex)
-        if not (d < _dt(fund[0]) - timedelta(days=MARGEM_RESERVA_DIAS) or d > _dt(fund[-1]) + timedelta(days=MARGEM_DEPOIS_DIAS)):
+        # fundo paga todo mês: a folga de 45 dias engolia o primeiro rendimento depois que o Fundamentus parou
+        depois = MARGEM_RESERVA_DIAS if mensal else MARGEM_DEPOIS_DIAS
+        if not (d < _dt(fund[0]) - timedelta(days=MARGEM_RESERVA_DIAS) or d > _dt(fund[-1]) + timedelta(days=depois)):
             return False
         i = bisect.bisect_left(fund, dex)
         vizinhos = [fund[j] for j in (i - 1, i) if 0 <= j < len(fund)]
@@ -211,7 +215,7 @@ def _eventos(conn: sqlite3.Connection, linha: list[dict], ate: int | None = None
     outros = []
     for e in brutos:
         if e["tipo"] in TIPOS_DINHEIRO:
-            if e["fonte"] == "yahoo_div" and not reserva_vale(e["data_ex"]):
+            if e["fonte"] == "yahoo_div" and not reserva_vale(e["data_ex"], e["tipo"] == "rendimento"):
                 continue
             k = (e["data_ex"], e["tipo"], round(float(e["valor"] or 0), 6))
             por_chave.setdefault(k, {}).setdefault(e["ticker"], []).append(e)
@@ -306,7 +310,7 @@ def tem_proventos(cobertura: dict) -> bool:
     def ok(f):
         c = cobertura.get(f)
         return bool(c) and (c.get("status") if isinstance(c, dict) else "ok") == "ok"
-    return ok("fundamentus") or (ok("yahoo_div") and (cobertura.get("yahoo_div") or {}).get("eventos", 1) > 0)
+    return ok("fundamentus") or ok("b3") or (ok("yahoo_div") and (cobertura.get("yahoo_div") or {}).get("eventos", 1) > 0)
 
 
 def _pregoes(conn: sqlite3.Connection, linha: list[dict]) -> list[tuple]:
@@ -618,7 +622,7 @@ def precos_para_pagina(ticker: str) -> dict | None:
         "a": [round(x, 4) for x in s["ajustado_total"]],
         "proventos": provs,
         "desdobramentos": desd,
-        "fonte": f"B3 (série histórica oficial) + {'' if bdr.eh_bdr(ticker) else 'Fundamentus + '}Yahoo, guardados no seu computador",
+        "fonte": f"B3 (série histórica oficial{' e proventos' if 'b3' in s['cobertura'] else ''}) + {'' if bdr.eh_bdr(ticker) else 'Fundamentus + '}Yahoo, guardados no seu computador",
         "avisos_memoria": avisos,
     }
     try:
@@ -778,6 +782,7 @@ def renda_por_ano(ticker: str, conn: sqlite3.Connection | None = None) -> dict:
         "dy_12m": round(soma12 / c[-1] * 100, 2) if c and c[-1] else None,
         "dy_medio_5a": round(sum(dys) / len(dys), 2) if dys else None,
         "preco": c[-1] if c else None,
+        "ultimo_pregao": datas[-1] if datas else None,
         "a_receber": a_receber,
         "provisionados": sorted(provisionados, key=lambda x: x["pagamento"]),
         "cobertura": s["cobertura"],
@@ -989,7 +994,7 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
         cdi = _fluxo_corrigido(conn, "cdi", sim["fluxos"], fim)
         ipca = _fluxo_corrigido(conn, "ipca", sim["fluxos"], fim)
         avisos = []
-        if not cobertura & {"fundamentus", "yahoo_div"}:
+        if not cobertura & {"fundamentus", "yahoo_div", "b3"}:
             from fii_cvm import classe_pelo_local
             avisos.append("Nenhuma fonte registra proventos deste ETF: o resultado vem só da variação da cota."
                           if classe_pelo_local(tk)["classe"] == "etf" else
@@ -1263,7 +1268,7 @@ DY_SUSPEITO = 30.0      # DY de 12 meses acima disso: confira antes de acreditar
 def _calcular_ranking(conn: sqlite3.Connection) -> list:
     tks = [r[0] for r in conn.execute(
         """SELECT c.ticker FROM cobertura_evento c JOIN ativo_b3 a ON a.ticker = c.ticker
-           WHERE c.fonte IN ('fundamentus', 'yahoo_div') AND c.status = 'ok' AND c.eventos > 0
+           WHERE c.fonte IN ('fundamentus', 'yahoo_div', 'b3') AND c.status = 'ok' AND c.eventos > 0
            GROUP BY c.ticker""")]
     meta = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT ticker, nome, codbdi FROM ativo_b3")}
     # liquidez dos últimos 60 pregões: fundo que quase não negocia tem preço (e DY) que não quer dizer nada

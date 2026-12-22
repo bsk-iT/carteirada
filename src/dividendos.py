@@ -101,7 +101,7 @@ UNIVERSO_B3_DIVIDENDOS: list[dict] = [
     # Fiagros B3
     {"ticker": "KNCA11", "nome": "Kinea Crédito Agro Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
     {"ticker": "VGIA11", "nome": "Valora CRA Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
-    {"ticker": "RZAG11", "nome": "Riza Terrax Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
+    {"ticker": "RZAG11", "nome": "Riza Agro Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
     {"ticker": "SNAG11", "nome": "Suno Agro Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
     {"ticker": "XPCA11", "nome": "XP Crédito Agrícola Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
     {"ticker": "RURA11", "nome": "Itaú Asset Rural Fiagro", "classe": "fiagro", "setor_nome": "Fiagro"},
@@ -779,10 +779,11 @@ def _eventos_fundamentus_carteira(conn) -> tuple[list[dict], dict[str, str]]:
         try:
             marcas = ",".join("?" * len(inicio))
             linhas = bc.execute(
-                f"SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor FROM evento "
-                f"WHERE fonte = 'fundamentus' AND valor > 0 AND tipo IN ('dividendo','jcp','rendimento') AND ticker IN ({marcas})",
+                f"SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor, fonte FROM evento "
+                f"WHERE fonte IN ('fundamentus', 'b3') AND valor > 0 AND tipo IN ('dividendo','jcp','rendimento') AND ticker IN ({marcas})",
                 list(inicio),
             ).fetchall()
+            linhas = _um_por_provento(linhas)
         finally:
             bc.close()
     except Exception:
@@ -794,11 +795,22 @@ def _eventos_fundamentus_carteira(conn) -> tuple[list[dict], dict[str, str]]:
         if (d_com or d_ex or "") < inicio.get(e["ticker"], corte_padrao):
             continue
         out.append({"ticker": e["ticker"], "tipo": e["tipo"], "data_com": d_com, "data_ex": d_ex,
-                    "data_pagamento": _iso_int(e["data_pagamento"]), "valor": float(e["valor"])})
+                    "data_pagamento": _iso_int(e["data_pagamento"]), "valor": float(e["valor"]),
+                    "fonte": FONTE_B3 if e["fonte"] == "b3" else "Fundamentus"})
     return out, inicio
 
 
+def _um_por_provento(linhas) -> list:
+    """Fundamentus e B3 publicam o mesmo rendimento de Fiagro: conta uma vez por papel."""
+    from bolsa_eventos import sem_repetidos
+    por_papel: dict[str, list] = {}
+    for e in linhas:
+        por_papel.setdefault(e["ticker"], []).append(e)
+    return [e for evs in por_papel.values() for e in sem_repetidos(evs)]
+
+
 FONTE_RESERVA = "Memória da bolsa (Yahoo)"
+FONTE_B3 = "B3 (proventos do fundo)"
 
 
 def _eventos_reserva_carteira(inicio: dict[str, str]) -> tuple[list[dict], set[str]]:
@@ -860,6 +872,7 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     # Dois pagamentos do mesmo tipo nas mesmas datas (a empresa paga dois JCP no mesmo dia, de valores diferentes) são
     # dois proventos: cada um entra como uma parcela. Sem isso o segundo regravava o primeiro e a aba perdia um deles.
     parcelas: dict[tuple, int] = {}
+    ids_b3: set[int] = set()
 
     def _parcela(tk: str, tp: str, e: dict) -> int:
         k = (tk, tp, e.get("data_com") or "", e.get("data_ex") or "", e.get("data_pagamento") or "")
@@ -876,13 +889,21 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
             ticker=tk, tipo_evento=tp, valor_por_ativo=e["valor"],
             data_com=e["data_com"], data_ex=e["data_ex"], data_pagamento=e["data_pagamento"],
             status="PAGO" if pago else "PAGAMENTO_ANUNCIADO",
-            evidencia_pagamento=(f"Fundamentus: pagamento publicado para {e['data_pagamento']}" if pago else ""),
-            fonte="Fundamentus", db_path=db_path,
+            evidencia_pagamento=(f"{e['fonte']}: pagamento publicado para {e['data_pagamento']}" if pago else ""),
+            fonte=e["fonte"], db_path=db_path,
         )
         if r.get("ok"):
             salvos += 1
+            if e["fonte"] == FONTE_B3:
+                ids_b3.add(r["id"])
         if e["data_ex"]:
             ex_fund.setdefault(tk, []).append(date.fromisoformat(e["data_ex"]))
+    if fund:
+        # o que veio da B3 e depois chegou pelo Fundamentus, com data ou pagamento diferente, sai: senão conta duas vezes
+        with conectar(db_path) as conn:
+            for r in conn.execute("SELECT id, ticker FROM proventos WHERE fonte = ?", (FONTE_B3,)).fetchall():
+                if r["ticker"].upper() in inicio and r["id"] not in ids_b3:
+                    conn.execute("DELETE FROM proventos WHERE id = ?", (r["id"],))
 
     # Reserva do Yahoo pela memória da bolsa: cobre o que vem depois do último registro do Fundamentus. Antes, bastava
     # o Fundamentus ter um provento antigo do papel para o Yahoo inteiro ser descartado, e um Fiagro que ele parou de
@@ -1382,11 +1403,12 @@ def _calendario_mes(mes: str, escopo: str, db_path: str | None = None) -> dict:
             bc.row_factory = sqlite3.Row
             a, b = int(ini.replace("-", "")), int(fim.replace("-", ""))
             linhas = bc.execute(
-                "SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor FROM evento WHERE fonte='fundamentus' AND valor > 0 "
+                "SELECT ticker, tipo, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE fonte IN ('fundamentus', 'b3') AND valor > 0 "
                 "AND tipo IN ('dividendo','jcp','rendimento') AND ((data_com BETWEEN ? AND ?) OR (data_pagamento BETWEEN ? AND ?))",
                 (a, b, a, b),
             ).fetchall()
             bc.close()
+            linhas = _um_por_provento(linhas)
         except Exception:
             linhas = []
         for e in linhas:

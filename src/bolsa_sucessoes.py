@@ -42,6 +42,7 @@ SUCESSOES: list[tuple[str, str, float, str]] = [
     ("EMBR3", "EMBJ3", 1.0, "Embraer troca de ticker (2025)"),
     ("ELET3", "AXIA3", 1.0, "Eletrobras vira Axia Energia (2025)"),
     ("ELET6", "AXIA6", 1.0, "Eletrobras vira Axia Energia (2025)"),
+    ("RAIZ4", "RAIZ55", 1.0, "Raízen: a preferencial vira PNA e passa a ser cotada por lote de 100 (2026)"),
 ]
 
 GAP_MAX_DIAS = 10

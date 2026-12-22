@@ -104,6 +104,27 @@ class TestITR(unittest.TestCase):
         self.assertEqual((ttm["receita"], ttm["lucro_liquido"], ttm["ate"]), (500000, 50000, "4T25"))
         self.assertIsNone(self.d.ttm_oficial([x for x in tri if x["periodo"] != "2025T2"]))  # buraco: não inventa 12 meses
 
+    def test_ttm_nao_soma_lucro_com_e_sem_minoritarios(self):
+        tri = [{**t, "lucro_total": t["lucro_liquido"], "lucro_dividido": 0} for t in self._tri().values()]
+        self.assertEqual(self.d.ttm_oficial(tri)["lucro_liquido"], 50000)
+        tri[0].update(lucro_liquido=tri[0]["lucro_liquido"] - 1000, lucro_dividido=1)   # só este trimestre separou os minoritários
+        ttm = self.d.ttm_oficial(tri)
+        self.assertEqual(ttm["lucro_liquido"], 50000)
+        self.assertIn("minoritários", ttm["fonte"])
+        for t in tri:
+            t["lucro_dividido"] = 1   # todos separaram, e em três os minoritários ficaram com zero
+        self.assertEqual(self.d.ttm_oficial(tri)["lucro_liquido"], 49000)
+
+    def test_quarto_trimestre_usa_a_mesma_base_de_lucro(self):
+        from db import conectar
+        base = {"receita": 1, "lucro_bruto": 1, "ebit": 1}
+        for anual_dividido, nove_dividido, esperado in ((1, 1, 4), (1, 0, 10), (0, 1, 10)):
+            with self.subTest(anual=anual_dividido, nove=nove_dividido), conectar() as c:
+                c.execute("UPDATE demonstracoes SET lucro_liquido = ?, lucro_total = 40, lucro_dividido = ? WHERE tipo_periodo = 'anual'",
+                          (34 if anual_dividido else 40, anual_dividido))
+                self.d._derivar_q4(c, "TEST3", 2025, {**base, "lucro_liquido": 30, "lucro_total": 30, "lucro_dividido": bool(nove_dividido)}, {}, "x")
+                self.assertEqual(c.execute("SELECT lucro_liquido FROM demonstracoes WHERE periodo = '2025T4'").fetchone()[0], esperado)
+
     def test_carregar_demonstracao_usa_oficial_e_refaz_indices(self):
         r = self.d.carregar_demonstracao("TEST3")
         self.assertEqual(r["ttm"]["ate"], "4T25")

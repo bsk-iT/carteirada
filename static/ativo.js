@@ -10,8 +10,10 @@
   const meses = (m) => { const v = Math.max(1, Math.round(m || 0)); return v === 1 ? "1 mês" : v + " meses"; };
   const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", fip: "FIP", etf: "ETF", bdr: "BDR", cripto: "Cripto",
     exterior: "Exterior", renda_fixa: "Renda fixa", outros: "Outro" };
-  const RISCO = { BAIXO: "Baixo", ATENCAO: "Atenção", MODERADO: "Moderado", ALTO: "Alto", CRITICO: "Crítico" };
+  const RISCO = { BAIXO_RISCO_OBSERVADO: "Baixo", ATENCAO: "Atenção", ALTO_RISCO: "Alto" };
   const risco = (v) => RISCO[v] || v || "—";
+  // textos do servidor chegam com ponto decimal; ponto seguido de três dígitos é milhar e fica
+  const txt = (s) => e(String(s ?? "").replace(/\b0\.(?=\d)|(\d)\.(?=\d)(?!\d{3}(?!\d))/g, (m) => m.slice(0, -1) + ","));
   const dataBR = (s) => (s ? s.slice(0, 10).split("-").reverse().join("/") : "—");
   const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const compacto = (v) => {
@@ -92,9 +94,10 @@
 
   // ------------------------------------------------------------ casca
   const ABAS = [
-    ["resumo", "Resumo"], ["indicadores", "Indicadores"], ["resultados", "Resultados"], ["dividendos", "Dividendos"],
-    ["bola", "Bola de neve"], ["estrategias", "Estratégias"], ["lobos", "Lobos"], ["crises", "Crises"], ["concorrentes", "Concorrentes"],
+    ["resumo", "Resumo"], ["indicadores", "Indicadores"], ["resultados", "Resultados"], ["balancos", "Balanços"], ["dividendos", "Dividendos"], ["analise", "Análise"],
+    ["bola", "Simulação"], ["estrategias", "Estratégias"], ["lobos", "Lobos"], ["crises", "Crises"], ["concorrentes", "Concorrentes"],
   ];
+  const SO_ACAO = ["balancos", "analise"]; // balanço na CVM e pregão na B3: só empresa brasileira tem os dois
 
   const SEM_BALANCO = ["fi_infra", "indice", "cripto", "moeda"];
   const semBalanco = () => SEM_BALANCO.includes((((S.raiox || {}).visao_geral || {}).classe || "").toLowerCase());
@@ -111,7 +114,8 @@
     if (!S.raiox?.ok || ["pendente", "fip"].includes(classe())) return [["resumo", "Resumo"]];
     if (classe() === "fii") return ABAS_FII;
     if (classe() === "etf") return abasDoEtf();
-    return semBalanco() ? ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k)) : ABAS;
+    if (semBalanco()) return ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k));
+    return classe() === "acao_br" ? ABAS : ABAS.filter(([k]) => !SO_ACAO.includes(k));
   }
   function pintarAbas() {
     const box = document.querySelector("#subnav .at-abas");
@@ -302,7 +306,8 @@
         <p>O tipo segue a regra da ANBIMA: mais de dois terços do patrimônio em imóveis é tijolo; em títulos, papel; sem concentração, multiestratégia. A ANBIMA olha o objetivo do regulamento; aqui a conta usa a carteira do último informe da CVM, então pode haver diferença.</p>
         <p>“Fundos” é quem tem mais de dois terços em cotas de outros FIIs: o informe não diz se esses FIIs têm imóveis ou títulos. A soma pode passar de 100% quando o fundo tem dívida.</p>
         <p>O segmento é declarado pelo administrador à CVM. “Multicategoria” é o fundo com imóveis de mais de um segmento.</p>
-        ${(f.sinais || []).map(s => `<p>${e(s)}</p>`).join("")}</details></section>`;
+        ${(f.sinais || []).map(s => `<p>${e(s)}</p>`).join("")}</details></section><div class="fii-conteudo sem-escolha" id="fii-quem-tem"></div>`;
+      window.Acao.quemTem($("fii-quem-tem"), S.tk);
       if ($("fii-carteira")) $("fii-carteira").onclick = () => irParaAba("carteira");
       return;
     }
@@ -310,7 +315,7 @@
       if (!S.hist) { c.innerHTML = carregandoHtml("o período de simulação"); return; }
       const base = S.hist.precos?.total_desde;
       if (!base) { c.innerHTML = erroHtml({erro: "Faltam valores de rendimentos para simular o reinvestimento."}); return; }
-      c.innerHTML = `<h2>Bola de neve</h2><p class="muted">Dados de reinvestimento desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
+      c.innerHTML = `<h2>Simulação</h2><p class="muted">Dados de reinvestimento desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
       window.BolaDeNeve.montar($("bn-root"), S.tk, base);
       return;
     }
@@ -349,7 +354,7 @@
   function renderAba() {
     const c = $("at-corpo");
     if (!c) return;
-    queueMicrotask(montarRentabilidade); // o cartão de preço é texto; o gráfico interativo entra depois que ele existe
+    queueMicrotask(() => { montarRentabilidade(); montarGraficos(); }); // a aba é texto; o gráfico interativo entra depois que ela existe
     c.setAttribute("aria-labelledby", "at-tab-" + S.aba);
     if (!S.raiox) { c.innerHTML = carregandoHtml("o ativo"); return; }
     if (!S.raiox.ok) { c.innerHTML = erroHtml(S.raiox); return; }
@@ -363,9 +368,12 @@
     const f = {
       resumo: abaResumo, indicadores: abaIndicadores, resultados: abaResultados, dividendos: abaDividendos,
       estrategias: abaEstrategias, lobos: abaLobos, crises: abaCrises, concorrentes: abaConcorrentes,
-      bola: () => '<div id="bn-root"></div>',
+      bola: () => '<h2>Simulação</h2><p class="muted">Simulação histórica, não uma projeção.</p><div id="bn-root"></div>', balancos: () => '<div class="fii-conteudo sem-escolha"></div>', analise: () => '<div class="fii-conteudo sem-escolha"></div>',
     }[S.aba];
     c.innerHTML = f ? f() : "";
+    if (S.aba === "balancos") window.Acao.balancos(c.firstElementChild, S.tk);
+    if (S.aba === "analise") window.FiiAnalise.montar(c.firstElementChild, S.tk);
+    if ($("ac-empresa")) { window.Acao.empresa($("ac-empresa"), S.tk); window.Acao.quemTem($("ac-quem-tem"), S.tk); }
     if (S.aba === "bola" && window.BolaDeNeve) window.BolaDeNeve.montar($("bn-root"), S.tk);
   }
 
@@ -378,83 +386,29 @@
   const erroHtml = (d) => `<div class="card"><p class="neg">${e(d.erro || "Não encontrado.")}</p></div>`;
   const kpi = (rot, v, sub, c = "") => `<div class="at-kpi"><span>${rot}</span><strong class="num ${c}">${v}</strong>${sub ? `<small>${sub}</small>` : ""}</div>`;
 
-  // ------------------------------------------------------------ gráficos (SVG + HTML, sem biblioteca)
-  const CH = {}; // id -> dados para o hover
+  // ------------------------------------------------------------ gráficos: a aba deixa o lugar marcado e montarGraficos desenha
+  const GRAFICOS = {};
+  function montarGraficos() {
+    document.querySelectorAll("#at-corpo [data-at-graf]").forEach((el) => window.Grafico.montar(el, GRAFICOS[el.dataset.atGraf]));
+  }
+  const lugarGraf = (id, o, c = "") => { GRAFICOS[id] = o; return `<div class="${c}" data-at-graf="${id}"></div>`; };
 
-  function reduzir(xs, ys, max = 700) {
-    if (xs.length <= max) return [xs, ys];
-    const passo = Math.ceil(xs.length / max), ox = [], oy = [];
-    for (let i = 0; i < xs.length; i += passo) { ox.push(xs[i]); oy.push(ys[i]); }
-    if (ox[ox.length - 1] !== xs[xs.length - 1]) { ox.push(xs[xs.length - 1]); oy.push(ys[ys.length - 1]); }
-    return [ox, oy];
+  function grafPreco(datas, vals) {
+    const em = new Map(datas.map((d, i) => [d, vals[i]]));
+    const longo = (new Date(datas.at(-1)) - new Date(datas[0])) / 864e5 > 400;
+    return lugarGraf("preco", { x: datas, titulo: dataBR, eixoX: (s) => (longo ? s.slice(5, 7) + "/" + s.slice(0, 4) : s.slice(8, 10) + "/" + s.slice(5, 7)),
+      altura: 260, fmt: (v) => n(v), aria: `Cotação de ${S.tk}`, nota: (d) => `${pct((em.get(d) / vals[0] - 1) * 100)} no período`,
+      series: [{ id: "cotacao", nome: "Cotação", cor: vals.at(-1) >= vals[0] ? "var(--up)" : "var(--down)", v: vals, area: true }] });
   }
 
-  function grafLinha(id, datas, vals, { altura = 260, fmt = (v) => n(v), comparar = null } = {}) {
-    if (!datas.length) return '<p class="muted">Sem preços para este período.</p>';
-    const [xs, ys] = reduzir(datas, vals);
-    let ys2 = null;
-    if (comparar) ys2 = reduzir(datas, comparar)[1];
-    const todos = ys2 ? ys.concat(ys2.filter((v) => v != null)) : ys;
-    let lo = Math.min(...todos), hi = Math.max(...todos);
-    const pad = (hi - lo) * 0.06 || hi * 0.02 || 1;
-    lo -= pad; hi += pad;
-    const W = 1000, H = 100;
-    const X = (i) => (i / Math.max(1, xs.length - 1)) * W;
-    const Y = (v) => H - ((v - lo) / (hi - lo)) * H;
-    const path = (arr) => arr.map((v, i) => (v == null ? "" : `${i === 0 || arr[i - 1] == null ? "M" : "L"}${X(i).toFixed(1)},${Y(v).toFixed(2)}`)).join("");
-    const sobe = ys[ys.length - 1] >= ys[0];
-    const cor = sobe ? "var(--up)" : "var(--down)";
-    const linhas = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${f * H}" y2="${f * H}" class="ch-grid"/>`).join("");
-    const rotY = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span class="ch-y" style="top:${f * 100}%">${fmt(hi - f * (hi - lo))}</span>`).join("");
-    const longo = (new Date(xs[xs.length - 1]) - new Date(xs[0])) / 864e5 > 400;
-    const fx = (s) => (longo ? s.slice(5, 7) + "/" + s.slice(0, 4) : s.slice(8, 10) + "/" + s.slice(5, 7));
-    const rotX = [0, 0.25, 0.5, 0.75, 1].map((f) => { const i = Math.round(f * (xs.length - 1)); return `<span class="ch-x ${f === 0 ? "ini" : f === 1 ? "fim" : ""}" style="left:${f * 100}%">${fx(xs[i])}</span>`; }).join("");
-    CH[id] = { xs, ys, ys2, lo, hi, fmt };
-    return `
-      <div class="ch-linha" data-ch="${id}" style="height:${altura}px">
-        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="ch-svg">
-          ${linhas}
-          <path d="${path(ys)}L${W},${H}L0,${H}Z" class="ch-area" style="fill:${cor}"/>
-          ${ys2 ? `<path d="${path(ys2)}" class="ch-comp" vector-effect="non-scaling-stroke"/>` : ""}
-          <path d="${path(ys)}" class="ch-path" style="stroke:${cor}" vector-effect="non-scaling-stroke"/>
-        </svg>
-        ${rotY}${rotX}
-        <i class="ch-cruz"></i><i class="ch-ponto" style="background:${cor}"></i>
-        <div class="ch-tip"></div>
-      </div>`;
-  }
-
-  // barras: rotulos[], series [{nome, vals[], cor}]
-  function grafBarras(id, rotulos, series, { altura = 220, fmt = compacto, destaque = null, sub = null, subNome = "" } = {}) {
+  // barras: rotulos[], series [{nome, vals[], cor}]; `sub` aparece embaixo de cada rótulo e no balão
+  function grafBarras(id, rotulos, series, { altura = 220, fmt = compacto, sub = null, subNome = "" } = {}) {
     if (!rotulos.length) return '<p class="muted">Sem dados.</p>';
-    const vals = series.flatMap((s) => s.vals.filter((v) => v != null));
-    const hi = Math.max(0, ...vals), lo = Math.min(0, ...vals);
-    const amp = hi - lo || 1;
-    const zero = (hi / amp) * 100; // % do topo até o zero
-    CH[id] = { rotulos, series, fmt, sub, subNome };
-    const leg = series.length > 1 ? `<div class="ch-leg">${series.map((s) => `<span><i style="background:${typeof s.cor === "function" ? "var(--up)" : s.cor}"></i>${e(s.nome)}</span>`).join("")}</div>` : "";
-    return `${leg}
-      <div class="ch-barras ${sub ? "com-sub" : ""}" data-chb="${id}" style="height:${altura}px">
-        <div class="chb-zero" style="top:${zero}%"></div>
-        ${rotulos.map((r, i) => `
-          <div class="chb-col ${destaque === i ? "on" : ""}" data-i="${i}">
-            <div class="chb-area">${series.map((s) => {
-              const v = s.vals[i];
-              if (v == null) return `<div class="chb-bar vazio"></div>`;
-              const h = (Math.abs(v) / amp) * 100;
-              const top = v >= 0 ? zero - h : zero;
-              const cor = typeof s.cor === "function" ? s.cor(v) : s.cor;
-              return `<div class="chb-bar"><i style="top:${top}%;height:${Math.max(h, 0.6)}%;background:${cor}"></i></div>`;
-            }).join("")}</div>
-            <span class="chb-rot">${e(r)}</span>${sub ? `<span class="chb-sub num">${e(sub[i] ?? "")}</span>` : ""}
-          </div>`).join("")}
-      </div>
-      <div class="chb-leitura" id="chbl-${id}">${leituraBarra(id, rotulos.length - 1)}</div>`;
-  }
-  function leituraBarra(id, i) {
-    const c = CH[id];
-    if (!c) return "";
-    return `<strong>${e(c.rotulos[i])}</strong>${c.series.map((s) => ` · ${e(s.nome)} <span class="num ${s.vals[i] < 0 ? "neg" : ""}">${s.vals[i] == null ? "—" : c.fmt(s.vals[i])}</span>`).join("")}${c.sub && c.sub[i] ? ` · ${e(c.subNome)} <span class="num">${e(c.sub[i])}</span>` : ""}`;
+    const em = new Map(rotulos.map((r, i) => [r, sub?.[i]]));
+    return lugarGraf(id, { x: rotulos, barras: true, altura, fmt, fmtEixo: (v) => fmt(v).replace("R$ ", "").replace(/,0+(?!\d)/, ""),
+      aria: series.map((s) => s.nome).join(" e "), parciais: new Set(rotulos.filter((r) => r.endsWith("*"))),
+      ...(sub ? { eixoX: (r) => `${r}\n${em.get(r) || ""}`, nota: (r) => (em.get(r) ? `${subNome}: ${em.get(r)}` : "") } : {}),
+      series: series.map((s) => ({ id: s.nome, nome: s.nome, cor: s.cor, v: s.vals })) }, sub ? "gr-com-sub" : "");
   }
 
   function sparkline(vals) {
@@ -465,42 +419,6 @@
     const cor = v[v.length - 1] >= v[0] ? "var(--up)" : "var(--down)";
     return `<svg class="spark" viewBox="0 0 80 22"><polyline points="${pts}" style="stroke:${cor}"/></svg>`;
   }
-
-  document.addEventListener("mousemove", (ev) => {
-    const el = ev.target.closest(".ch-linha");
-    if (el) {
-      const c = CH[el.dataset.ch];
-      if (!c) return;
-      const r = el.getBoundingClientRect();
-      const f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
-      const i = Math.round(f * (c.xs.length - 1));
-      const x = (i / Math.max(1, c.xs.length - 1)) * 100;
-      const y = (1 - (c.ys[i] - c.lo) / (c.hi - c.lo)) * 100;
-      el.classList.add("hover");
-      el.querySelector(".ch-cruz").style.left = x + "%";
-      const p = el.querySelector(".ch-ponto");
-      p.style.left = x + "%"; p.style.top = y + "%";
-      const var0 = (c.ys[i] / c.ys[0] - 1) * 100;
-      const tip = el.querySelector(".ch-tip");
-      tip.innerHTML = `<span>${dataBR(c.xs[i])}</span><strong class="num">${c.fmt(c.ys[i])}</strong><em class="num ${cls(var0)}">${pct(var0)} no período</em>`;
-      tip.style.left = x + "%";
-      tip.classList.toggle("esq", x > 70);
-      return;
-    }
-    const col = ev.target.closest(".chb-col");
-    if (col) {
-      const box = col.closest(".ch-barras");
-      const id = box.dataset.chb;
-      box.querySelectorAll(".chb-col.on").forEach((x) => x.classList.remove("on"));
-      col.classList.add("on");
-      const l = $("chbl-" + id);
-      if (l) l.innerHTML = leituraBarra(id, +col.dataset.i);
-    }
-  });
-  document.addEventListener("mouseout", (ev) => {
-    const el = ev.target.closest && ev.target.closest(".ch-linha");
-    if (el && !el.contains(ev.relatedTarget)) el.classList.remove("hover");
-  });
 
   // ------------------------------------------------------------ preço (período + simulação)
   const PERIODOS = [["1M", 1], ["6M", 6], ["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
@@ -516,7 +434,7 @@
     const el = $("at-rent"), p = S.hist?.precos;
     if (!el || !p) return;
     window.Rentabilidade.montar(el, { ticker: S.tk, t: p.t, a: p.a, desde: p.total_desde || p.t[0],
-      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], risco: ["fii", "etf"].includes(classe()),
+      meses: PERIODOS.find((x) => x[0] === S.periodo)[1], risco: ["fii", "etf", "acao_br"].includes(classe()),
       padrao: ["CDI", classe() === "fii" ? "IFIX" : S.raiox?.visao_geral?.setor === "Renda fixa" ? "IMAB" : "IBOV"] });
   }
 
@@ -556,7 +474,7 @@
             <div class="seg" role="group" aria-label="Período">${PERIODOS.map(([k]) => `<button class="seg-btn ${k === S.periodo ? "on" : ""}" aria-pressed="${k === S.periodo}" data-per="${k}">${k}</button>`).join("")}</div>
           </div>
         </div>
-        ${rent ? '<div id="at-rent" class="sem-escolha"></div>' : grafLinha("preco", t, c, { fmt: (v) => n(v) })}
+        ${rent ? '<div id="at-rent" class="sem-escolha"></div>' : grafPreco(t, c)}
         <div class="sim">
           <div class="sim-tit">R$ 1.000 de ${desde} a ${dataBR(t.at(-1))}</div>
           ${coberto ? sim("Reinvestindo proventos", comProv, "", true) : ""}
@@ -625,14 +543,14 @@
         <div class="card">
           <div class="card-head-row"><h3>Lobos</h3><button class="link-btn" data-ir="lobos">Ver análise →</button></div>
           <div class="at-selos">${lobos.map(([nm, ok]) => `<div class="at-selo ${ok ? "ok" : ""}" title="${ok == null ? "Sem o dado necessário ou método que não se aplica a esta classe" : ok ? "Aprova no preço atual" : "Não aprova no preço atual"}"><span>${ok == null ? "n/d" : ok ? "✓" : "✗"}</span>${nm}</div>`).join("")}</div>
-          <p class="muted">${lobos.some(([, v]) => v != null) ? `${sl.convergencias || 0} de ${lobos.filter(([, v]) => v != null).length} metodologias aprovam o preço atual.` : "Sem dados de mercado para aplicar os selos aqui (não é reprovação). A análise completa usa as demonstrações disponíveis: Ver análise →"}</p>
+          <p class="muted">${lobos.some(([, v]) => v != null) ? `${lobos.filter(([, v]) => v).length} de ${lobos.filter(([, v]) => v != null).length} metodologias aprovam o preço atual.` : "Sem dados de mercado para aplicar os selos aqui (não é reprovação). A análise completa usa as demonstrações disponíveis: Ver análise →"}</p>
         </div>
       </div>` : ""}
       <div class="at-grid2">
         <div class="card">
           <div class="card-head-row"><h3>Dividendos</h3><button class="link-btn" data-ir="dividendos">Ver proventos →</button></div>
           ${dyAnos.length ? grafBarras("res-dy", dyAnos.map((x) => String(x.ano) + (x.parcial ? "*" : "")), [{ nome: "Dividend yield", vals: dyAnos.map((x) => x.dy), cor: "var(--amber)" }], { altura: 120, fmt: (v) => n(v, 1) + "%" }) : ""}
-          <p>Risco de armadilha: ${semBaseTrap(trap) ? '<span class="tag">Dados insuficientes</span>' : `<span class="tag ${trap.nivel_risco === "BAIXO" ? "tag-ok" : trap.nivel_risco === "ALTO" ? "tag-crit" : "tag-hot"}">${e(risco(trap.nivel_risco))}</span>`}
+          <p>Risco de armadilha: ${semBaseTrap(trap) ? '<span class="tag">Dados insuficientes</span>' : `<span class="tag ${trap.nivel_risco === "BAIXO_RISCO_OBSERVADO" ? "tag-ok" : trap.nivel_risco === "ALTO_RISCO" ? "tag-crit" : "tag-hot"}">${e(risco(trap.nivel_risco))}</span>`}
           ${mesesPaga.length ? `<span class="muted"> · costuma ter data-ex em ${mesesPaga.join(", ")}</span>` : ""}</p>
         </div>
         <div class="card">
@@ -646,6 +564,7 @@
             : `<p class="muted">${S.crises && !S.crises.ok ? e(S.crises.erro) : "Buscando o histórico longo…"}</p>`}
         </div>
       </div>
+      ${classe() === "acao_br" ? '<div class="fii-conteudo sem-escolha" id="ac-empresa"></div><div class="fii-conteudo sem-escolha" id="ac-quem-tem"></div>' : ""}
       ${(d.descobertas_recentes || []).length ? `<div class="card"><h3>O radar notou</h3>${d.descobertas_recentes.filter((s, i, a) => a.findIndex((x) => x.titulo === s.titulo) === i).map((s) => `<div class="alert-item"><strong>${e(s.titulo)}</strong> — ${e((s.contexto || {}).o_que_aconteceu || "")}</div>`).join("")}</div>` : ""}
     `;
   }
@@ -668,7 +587,7 @@
     receita: ["Receita", "mon", ""],
     lucro: ["Lucro líquido", "mon", ""],
     ebitda: ["EBITDA", "mon", ""],
-    fcl: ["Caixa livre", "mon", "Caixa das operações menos investimentos"],
+    fcl: ["Caixa livre", "mon", "Caixa das operações menos o gasto com imobilizado, intangível e concessões"],
     divida_bruta: ["Dívida bruta", "mon", ""],
   };
   const fmtMet = (v, t) => (v == null ? "—" : t === "x" ? n(v, 2) : t === "pct" ? n(v, 1) + "%" : t === "brl" ? n(v, 2) : compacto(v));
@@ -686,7 +605,8 @@
     // [rótulo, valor, sub, chave do histórico (clicável)]
     const tile = (rot, v, sub, hk, c = "") => `<button class="ind-tile ${hk ? "tem-hist" : ""} ${hk && hk === S.indSel ? "on" : ""}" ${hk ? `data-ind="${hk}"` : "disabled"}>
         <span>${rot}</span><strong class="num ${c}">${v}</strong><small>${sub || "&nbsp;"}</small>${hk ? '<em>ver histórico</em>' : ""}</button>`;
-    const grupo = (tit, tiles) => `<div class="ind-grupo"><h4>${tit}</h4><div class="ind-tiles">${tiles.join("")}</div></div>`;
+    const grupo = (tit, tiles) => (tiles.some(Boolean) ? `<div class="ind-grupo"><h4>${tit}</h4><div class="ind-tiles">${tiles.filter(Boolean).join("")}</div></div>` : "");
+    const financeiro = (d.indicadores_sem_sentido || []).length > 0; // banco e seguradora não têm margem, dívida nem capital de giro como a indústria
     const p = (v, dd = 1) => (v != null ? n(v, dd) + "%" : "—");
     const anoRef = ult.ano ? `em ${ult.ano}` : "";
     const grupos = [
@@ -694,19 +614,19 @@
         tile("P/L", n(ind.pl, 2), setor("pl"), "pl"),
         tile("P/VP", n(ind.pvp, 2), setor("pvp", 2)),
         tile("Dividend yield 12m", p(ind.dy_pct, 2), setor("dy_pct", 1, "%"), "dy"),
-        tile("Earnings yield", p(ind.ebit_ev), "EBIT ÷ valor da firma"),
+        !financeiro && tile("Earnings yield", p(ind.ebit_ev), "EBIT ÷ valor da firma"),
         tile("Preço justo Graham", brl(val.graham_vi), val.graham_margem_pct != null ? `margem de segurança ${pct(val.graham_margem_pct, 0)}` : "", null, cls(val.graham_margem_pct)),
         tile("Preço-teto Bazin", brl(val.preco_teto_bazin), val.margem_bazin_pct != null ? `margem ${pct(val.margem_bazin_pct, 0)}` : "", null, cls(val.margem_bazin_pct)),
       ]),
       grupo("Rentabilidade", [
         tile("ROE", p(ind.roe), "lucro ÷ patrimônio"),
-        tile("ROIC", p(ind.roic), "retorno sobre capital investido"),
-        tile("Margem líquida", p(ind.margem_liquida), setor("margem_liquida", 1, "%"), "margem_liquida"),
-        tile("Margem bruta", p(ult.margem_bruta), anoRef, "margem_bruta"),
-        tile("Margem EBITDA", p(ult.margem_ebitda), anoRef, "margem_ebitda"),
+        !financeiro && tile("ROIC", p(ind.roic), "retorno sobre capital investido"),
+        !financeiro && tile("Margem líquida", p(ind.margem_liquida), setor("margem_liquida", 1, "%"), "margem_liquida"),
+        !financeiro && tile("Margem bruta", p(ult.margem_bruta), anoRef, "margem_bruta"),
+        !financeiro && tile("Margem EBITDA", p(ult.margem_ebitda), anoRef, "margem_ebitda"),
         tile("ROA", p(ult.roa), anoRef, "roa"),
       ]),
-      grupo("Endividamento", [
+      grupo("Endividamento", financeiro ? [] : [
         tile("Dívida / patrimônio", n(ind.div_pl, 2), ""),
         tile("Dívida bruta / EBITDA", n(ult.div_ebitda, 2), anoRef, "div_ebitda"),
         tile("Liquidez corrente", n(ind.liquidez_corrente, 2), "ativo ÷ passivo de curto prazo"),
@@ -725,10 +645,12 @@
       ]),
     ].join("");
 
-    if (!h.ok || !anos.length) return `<div class="ind-grupos">${grupos}</div><div class="card"><p class="muted">${e(h.erro || "Sem demonstrações anuais para esta empresa.")}</p></div>`;
+    const notaFin = financeiro ? '<p class="muted at-fonte">Banco e seguradora usam outro plano de contas. Margens, ROIC, dívida sobre patrimônio e liquidez corrente não se aplicam e ficam de fora.</p>' : "";
+    if (!h.ok || !anos.length) return `<div class="ind-grupos">${grupos}</div>${notaFin}<div class="card"><p class="muted">${e(h.erro || "Sem demonstrações anuais para esta empresa.")}</p></div>`;
 
     const janela = anos.slice(-12);
-    const sel = MET[S.indSel] ? S.indSel : "pl";
+    const temDado = (k) => janela.some((a) => a[k] != null);
+    const sel = MET[S.indSel] && temDado(S.indSel) ? S.indSel : Object.keys(MET).find(temDado) || "pl";
     const [selRot, selFmt, selExp] = MET[sel];
     const serieSel = janela.map((a) => a[sel]);
     const corSel = ["cresc_receita", "cresc_lucro", "lucro", "fcl"].includes(sel) ? (v) => (v >= 0 ? "var(--up)" : "var(--down)") : "var(--amber)";
@@ -741,10 +663,10 @@
         ${vs.map((v) => `<td class="num ${f === "pct" && (k.startsWith("cresc")) ? cls(v) : ""}">${fmtMet(v, f)}</td>`).join("")}</tr>`;
     }).join("");
     return `
-      <div class="ind-grupos">${grupos}</div>
+      <div class="ind-grupos">${grupos}</div>${notaFin}
       <div class="card">
         <div class="card-head-row"><h3>${selRot} por ano</h3><span class="muted">${e(selExp)}</span></div>
-        ${grafBarras("ind-sel", janela.map((a) => String(a.ano)), [{ nome: selRot, vals: serieSel, cor: corSel }], { altura: 200, fmt: (v) => fmtMet(v, selFmt), destaque: janela.length - 1 })}
+        ${grafBarras("ind-sel", janela.map((a) => String(a.ano)), [{ nome: selRot, vals: serieSel, cor: corSel }], { altura: 200, fmt: (v) => fmtMet(v, selFmt) })}
       </div>
       <div class="card">
         <div class="card-head-row"><h3>Histórico por ano</h3><span class="muted">Clique numa linha para ver no gráfico</span></div>
@@ -764,7 +686,7 @@
     if (!h.ok) return erroHtml(h);
     const tri = S.resModo === "tri";
     let base = tri ? h.trimestres.slice(-16) : h.anos.slice(-15);
-    if (tri) base = base.map((x) => ({ ...x, margem_liquida: x.receita ? (x.lucro / x.receita) * 100 : null }));
+    if (tri) base = base.map((x) => ({ ...x, margem_liquida: x.receita && !h.financeiro ? (x.lucro / x.receita) * 100 : null }));
     if (!base.length) return `<div class="card"><p class="muted">Sem demonstrações ${tri ? "trimestrais" : "anuais"} para ${e(S.tk)}.</p></div>`;
     const rot = base.map((x) => (tri ? x.rotulo : String(x.ano)));
     const verdeVermelho = (v) => (v >= 0 ? "var(--up)" : "var(--down)");
@@ -785,11 +707,11 @@
     const confTxt = conf.length ? ` Conferido com o ITR/DFP oficial da CVM: ${bate} de ${conf.length} trimestres batem (receita ±1%, lucro ±2%).${conf.filter((c) => !c.bate).map((c) => ` ${c.rotulo}: receita ${pct(c.div_receita_pct, 2)}, lucro ${c.div_lucro_pct == null ? "—" : pct(c.div_lucro_pct, 2)}.`).join("")}` : "";
     return `
       <div class="at-kpis">
-        ${t12 ? kpi(`Receita 12 meses · até ${t12.ate}`, "R$ " + compacto(t12.receita), v12("receita", "receita") != null ? `${pct(v12("receita", "receita"))} vs. ${ult.ano}` : "") :
+        ${(t12 || ult).receita == null ? "" : t12 ? kpi(`Receita 12 meses · até ${t12.ate}`, "R$ " + compacto(t12.receita), v12("receita", "receita") != null ? `${pct(v12("receita", "receita"))} vs. ${ult.ano}` : "") :
           kpi(`Receita ${tri ? ult.rotulo : ult.ano}`, "R$ " + compacto(ult.receita), varia("receita") != null ? `${pct(varia("receita"))} ${comp}` : "")}
         ${t12 ? kpi(`Lucro 12 meses · até ${t12.ate}`, "R$ " + compacto(t12.lucro), v12("lucro", "lucro") != null ? `${pct(v12("lucro", "lucro"))} vs. ${ult.ano}` : "", cls(t12.lucro)) :
           kpi(`Lucro ${tri ? ult.rotulo : ult.ano}`, "R$ " + compacto(ult.lucro), varia("lucro") != null ? `${pct(varia("lucro"))} ${comp}` : "", cls(ult.lucro))}
-        ${t12 ? kpi("Margem líquida · 12 meses", t12.receita ? n((t12.lucro / t12.receita) * 100, 1) + "%" : "—") : kpi("Margem líquida", ult.receita ? n((ult.lucro / ult.receita) * 100, 1) + "%" : "—")}
+        ${h.financeiro ? "" : t12 ? kpi("Margem líquida · 12 meses", t12.receita ? n((t12.lucro / t12.receita) * 100, 1) + "%" : "—") : kpi("Margem líquida", ult.receita ? n((ult.lucro / ult.receita) * 100, 1) + "%" : "—")}
         ${kpi("Receita · 5 anos", h.cagr.receita_5a != null ? pct(h.cagr.receita_5a) + " a.a." : "—", "crescimento médio", cls(h.cagr.receita_5a))}
         ${kpi("Lucro · 5 anos", h.cagr.lucro_5a != null ? pct(h.cagr.lucro_5a) + " a.a." : "—", "crescimento médio", cls(h.cagr.lucro_5a))}
       </div>
@@ -798,7 +720,7 @@
           <div class="seg">${RES_MET.map(([k, t]) => `<button class="seg-btn ${k === S.resMet ? "on" : ""}" data-res-met="${k}">${t}</button>`).join("")}</div>
           <div class="seg">${[["anual", "Anual"], ["tri", "Trimestral"]].map(([k, t]) => `<button class="seg-btn ${k === S.resModo ? "on" : ""}" data-res-modo="${k}">${t}</button>`).join("")}</div>
         </div>
-        ${grafBarras("res", rot, series, { altura: 260, fmt, destaque: rot.length - 1 })}
+        ${grafBarras("res", rot, series, { altura: 260, fmt })}
       </div>
       <div class="card">
         <div class="table-wrap"><table class="ind-tab">
@@ -832,25 +754,29 @@
     const mp = h.ok ? h.meses_pagamento : [];
     const maxM = Math.max(1, ...mp);
     const provs = h.ok ? h.proventos : [];
+    const umAno = new Date(); umAno.setFullYear(umAno.getFullYear() - 1);
+    const hojeIso = new Date().toLocaleDateString("sv-SE"), umAnoIso = umAno.toLocaleDateString("sv-SE");
+    const pago12 = provs.reduce((s, p) => s + (p.pagamento > umAnoIso && p.pagamento <= hojeIso ? p.valor : 0), 0);
+    const aPagar = provs.filter((p) => p.pagamento > hojeIso).sort((a, b) => a.pagamento.localeCompare(b.pagamento));
     const mostra = S.provTodos ? provs : provs.slice(0, 15);
     const nivel = d.ok ? d.nivel_risco : null;
-    const lista = (arr, c) => (arr || []).map((x) => `<li class="${c}">${e(typeof x === "string" ? x : x.descricao || JSON.stringify(x))}</li>`).join("");
+    const lista = (arr, c) => (arr || []).map((x) => `<li class="${c}">${txt(typeof x === "string" ? x : x.descricao || JSON.stringify(x))}</li>`).join("");
     const temCom = provs.some((p) => p.data_com), temPag = provs.some((p) => p.pagamento);
     const TIPO = { dividendo: "Dividendo", jcp: "JCP", juros_sobre_capital: "JCP", rendimento: "Rendimento", amortizacao: "Amortização", bonificacao: "Bonificação" };
     return `
       <div class="at-kpis"${etf ? ' style="--n:3"' : ""}>
-        ${etf ? kpi("Dividend yield 12m", dyEtf(), "proventos de 12 meses ÷ preço atual") : kpi("Dividend yield 12m", ind.dy_pct != null ? n(ind.dy_pct, 2) + "%" : "—")}
+        ${etf ? kpi("Dividend yield 12m", dyEtf(), "proventos de 12 meses ÷ preço atual") : kpi("Dividend yield 12m", ind.dy_pct != null ? n(ind.dy_pct, 2) + "%" : "—", pago12 ? `pela data ex; caíram na conta ${brl(pago12)}` : "pela data ex")}
         ${kpi("DY médio 5 anos", dyMedio != null ? n(dyMedio, 2) + "%" : "—", completos.length ? `${completos[0].ano}–${completos[completos.length - 1].ano}` : "")}
         ${etf ? "" : kpi("Payout", ult.payout != null ? n(ult.payout, 0) + "%" : "—", ult.ano ? `em ${ult.ano}` : "")}
-        ${etf ? kpi("Último provento", brl(provs[0].valor), `ex em ${dataBR(provs[0].data_ex)}`) : kpi("Dividendo por ação", brl(ult.dpa), ult.ano ? `em ${ult.ano}` : "")}
-        ${etf ? "" : kpi("Risco de armadilha", semBaseTrap(d) ? "Dados insuficientes" : e(risco(nivel)), d.ok && d.dy_recorrente_estimado != null ? `DY recorrente ${n(d.dy_recorrente_estimado, 1)}%` : "", nivel === "BAIXO" ? "pos" : nivel === "ALTO" ? "neg" : "")}
+        ${etf ? kpi("Último provento", brl(provs[0].valor), `ex em ${dataBR(provs[0].data_ex)}`) : kpi(`Dividendo por ${un}`, brl(ult.dpa ?? dyAnos.find((x) => x.ano === ult.ano)?.valor), ult.ano ? `em ${ult.ano}` : "")}
+        ${etf ? "" : kpi("Risco de armadilha", semBaseTrap(d) ? "Dados insuficientes" : e(risco(nivel)), d.ok && d.dy_recorrente_estimado != null ? `DY recorrente ${n(d.dy_recorrente_estimado, 1)}%` : "", nivel === "BAIXO_RISCO_OBSERVADO" ? "pos" : nivel === "ALTO_RISCO" ? "neg" : "")}
       </div>
       <div class="at-grid2 at-grid-dv">
         <div class="card">
           <div class="card-head-row"><h3>Proventos por ano</h3><span class="muted">R$ por ${un} · ${anoCorr}* parcial</span></div>
           ${grafBarras("dv-anos", dyAnos.map((x) => String(x.ano) + (x.parcial ? "*" : "")), [
             { nome: `Por ${un}`, vals: dyAnos.map((x) => x.valor), cor: "var(--amber)" },
-          ], { altura: 200, fmt: (v) => "R$ " + n(v, 2), destaque: dyAnos.length - 1, sub: dyAnos.map((x) => (x.dy != null ? n(x.dy, 1) + "%" : "")), subNome: "Dividend yield" })}
+          ], { altura: 200, fmt: (v) => "R$ " + n(v, 2), sub: dyAnos.map((x) => (x.dy != null ? n(x.dy, 1) + "%" : "")), subNome: "Dividend yield" })}
           <p class="muted at-fonte">Embaixo de cada ano: dividend yield (proventos do ano ÷ preço de fechamento do ano).</p>
         </div>
         <div class="card">
@@ -859,6 +785,10 @@
           <p class="muted">${mp.some(Boolean) ? `Mais comum: ${MESES.filter((_, i) => mp[i] === maxM).join(", ")}. Número = quantas vezes teve data-ex naquele mês.` : "Sem proventos nos últimos 5 anos."}</p>
         </div>
       </div>
+      ${aPagar.length ? `<div class="card"><div class="card-head-row"><h3>Próximos pagamentos</h3><span class="muted">já anunciados</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Tipo</th><th class="num">Data com</th><th class="num">Pagamento</th><th class="num">Valor por ${un}</th></tr></thead>
+        <tbody>${aPagar.map((p) => `<tr><td>${e(TIPO[(p.tipo || "").toLowerCase()] || p.tipo || "Provento")}</td><td class="num">${dataBR(p.data_com)}</td><td class="num">${dataBR(p.pagamento)}</td><td class="num">${brl(p.valor)}</td></tr>`).join("")}</tbody></table></div>
+        <p class="muted at-fonte">Recebe quem tinha o papel no fim da data com.</p></div>` : ""}
       <div class="card">
         <div class="card-head-row"><h3>Histórico de proventos</h3><span class="muted">${provs.length} pagamentos · ${e(h.proventos_fonte || "")}</span></div>
         <div class="table-wrap"><table>
@@ -881,7 +811,7 @@
     const por = (v) => d.estrategias.filter((x) => x.veredito === v);
     const card = (x, c) => `<div class="es-card ${c}">
         <div class="es-top"><strong>${e(x.nome)}</strong><span class="muted">${e(x.autor || "")}</span></div>
-        <p>${e(x.motivo)}</p>
+        <p>${txt(x.motivo)}</p>
         ${x.criterios.length ? `<div class="es-crit">${x.criterios.slice(0, 5).map((k) => `<span>${e(k)}</span>`).join("")}</div>` : ""}
       </div>`;
     const secao = (tit, arr, c, sub = "") => (arr.length ? `<div class="es-secao"><h3>${tit} <span class="muted">${arr.length}</span></h3>${sub ? `<p class="muted">${sub}</p>` : ""}<div class="es-grid">${arr.map((x) => card(x, c)).join("")}</div></div>` : "");
@@ -939,15 +869,15 @@
     crescimento_lpa_pct: ["Crescimento do LPA", "pct0"], earnings_yield_pct: ["Earnings yield", "pct0"], f_score: ["F-Score", "n0"], z_score: ["Z-Score", "n2"],
     dy_pct: ["Dividend yield", "pct0"], liquidez_corrente: ["Liquidez corrente", "n2"],
     p_vp: ["P/VP", "n2"], vp_cota: ["Patrimônio por cota", "brl"], preco: ["Preço", "brl"], preco_teto_12m: ["Teto pelos últimos 12 meses", "brl"],
-    dividend_yield_pct: ["Dividend yield", "pct0"], dy_12m_pct: ["DY 12 meses", "pct0"], dy_medio_5a_pct: ["DY médio 5 anos", "pct0"],
+    dividend_yield_pct: ["DY na régua do teto", "pct0"], dy_12m_pct: ["DY 12 meses", "pct0"], dy_medio_5a_pct: ["DY médio 5 anos", "pct0"],
     variacao_vp_12m_pct: ["Patrimônio da cota em 12m", "pct0"], anos_pagando_seguidos: ["Anos seguidos pagando", "n0"],
-    pagamentos_ultimo_ano: ["Pagamentos no último ano", "n0"], cotistas: ["Cotistas", "n0"],
+    pagamentos_ultimo_ano: ["Pagamentos no último ano", "n0"], cotistas: ["Cotistas", "n0"], owner_earnings: ["Caixa do dono, 12 meses", "mon"],
   };
   const ROT_ORIGEM = { lpa: "LPA", vpa: "VPA", pl: "P/L", pvp: "P/VP", roe: "ROE", roa: "ROA", roic: "ROIC", ebit: "EBIT", ev: "Valor da firma",
     market_cap: "Valor de mercado", margem_liquida: "Margem líquida", margem_bruta: "Margem bruta", margem_operacional: "Margem operacional",
     liquidez_corrente: "Liquidez corrente", div_pl: "Dívida/PL", fcf: "Fluxo de caixa livre", eps_growth_yoy: "Crescimento do LPA",
     lucros_retidos: "Lucros retidos", acoes_emitidas: "Quantidade de ações", close: "Preço" };
-  const fmt = (v, t) => (v == null ? null : t === "brl" ? brl(v) : t === "pct" ? pct(v) : t === "pct0" ? n(v, 1) + "%" : t === "n0" ? n(v, 0) : n(v, 2));
+  const fmt = (v, t) => (v == null ? null : t === "brl" ? brl(v) : t === "pct" ? pct(v) : t === "pct0" ? n(v, 1) + "%" : t === "n0" ? n(v, 0) : t === "mon" ? "R$ " + compacto(v) : n(v, 2));
 
   function origemHtml(o) {
     if (!o) return "";
@@ -971,23 +901,23 @@
       <p class="muted at-aviso">${e(d.aviso || "")}</p>
       <div class="lobos-grid">${ms.map((m) => {
         const nums = Object.entries(ROT).map(([k, [rot, t]]) => [rot, fmt(m[k], t)]).filter(([, v]) => v != null).slice(0, 8);
-        const evid = (m.evidencias || m.criterios_defensivo || []).slice(0, 4).map((x) => typeof x === "string" ? x : `${x.criterio || ""}${x.atendido != null ? (x.atendido ? " ✓" : " ✗") : ""}`);
+        const evid = (m.evidencias || m.criterios_defensivo || []).slice(0, 4).map((x) => typeof x === "string" ? x : `${x.criterio || ""}${x.passou != null ? (x.passou ? " ✓" : " ✗") : ""}${x.valor != null ? ` (${n(x.valor)})` : ""}`);
         return `<div class="lobo-card">
           <div class="card-head-row"><h4>${e(m.metodologia)}</h4><span class="tag ${st(m.status)}">${e((m.status || "").toLowerCase())}</span></div>
-          ${m.resumo ? `<p>${e(m.resumo)}</p>` : ""}
+          ${m.resumo || m.zona ? `<p>${txt(m.resumo || m.zona)}</p>` : ""}
           ${nums.length ? `<div class="lb-nums">${nums.map(([r, v]) => `<div><span>${r}</span><strong class="num">${v}</strong></div>`).join("")}</div>` : ""}
-          ${m.motivo ? `<p class="muted">${e(m.motivo)}</p>` : ""}
-          ${evid.length ? `<ul class="lb-evid">${evid.map((x) => `<li>${e(x)}</li>`).join("")}</ul>` : ""}
+          ${m.motivo ? `<p class="muted">${txt(m.motivo)}</p>` : ""}
+          ${evid.length ? `<ul class="lb-evid">${evid.map((x) => `<li>${txt(x)}</li>`).join("")}</ul>` : ""}
           ${(m.sinais || []).length ? `<ul class="lb-evid lb-sinais">${m.sinais.map((x) => `<li>${e(x)}</li>`).join("")}</ul>` : ""}
           ${m.como_calculamos && m.como_calculamos.formula ? `<code>${e(m.como_calculamos.formula)}</code>` : ""}
-          ${m.como_calculamos && m.como_calculamos.substituicao ? `<code class="lb-conta">${e(m.como_calculamos.substituicao)}</code>` : ""}
+          ${m.como_calculamos && m.como_calculamos.substituicao ? `<code class="lb-conta">${txt(m.como_calculamos.substituicao)}</code>` : ""}
           ${m.como_calculamos && m.como_calculamos.limitacoes ? `<p class="muted lb-lim">${e(m.como_calculamos.limitacoes)}</p>` : ""}
           <p class="muted lb-ref">${e(m.fonte || m.referencia || "")}</p>
         </div>`;
       }).join("")}</div>
       ${naoSe.length ? `<div class="card lb-nao"><h4>Não se aplicam a este papel</h4><ul class="lb-evid">${naoSe.map((m) => `<li><b>${e(m.metodologia)}</b>: ${e(m.motivo || "")}</li>`).join("")}</ul></div>` : ""}
       ${origemHtml(d.origem_dados)}
-      ${(d.divergencias || []).length ? `<div class="card"><h3>Onde os lobos discordam</h3>${d.divergencias.map((x) => `<div class="alert-item">${e(typeof x === "string" ? x : x.descricao || JSON.stringify(x))}</div>`).join("")}</div>` : ""}`;
+      ${(d.divergencias || []).length ? `<div class="card"><h3>Onde os lobos discordam</h3>${d.divergencias.map((x) => `<div class="alert-item">${txt(typeof x === "string" ? x : x.descricao || JSON.stringify(x))}</div>`).join("")}</div>` : ""}`;
   }
 
   // ------------------------------------------------------------ concorrentes

@@ -41,6 +41,8 @@ def _buscar_b3(tk: str) -> None:
         if q is None:
             _B3_SEM_NEGOCIO.add(tk)
         else:
+            from bolsa_historica import fator_cotacao
+            q["ultimo"] /= fator_cotacao(tk)
             _B3_SEM_NEGOCIO.discard(tk)
     except Exception:
         q = None

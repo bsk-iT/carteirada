@@ -397,7 +397,10 @@ class GerenciadorRotinas:
             return sincronizar()
         if nome == "balancos_cvm":
             from demonstracoes import sincronizar_balancos_mercado
-            return sincronizar_balancos_mercado()
+            r = sincronizar_balancos_mercado()
+            import acao_cvm
+            acao_cvm.preparar()   # histórico longo e posição dos fundos, em segundo plano
+            return r
         if nome == "tesouro":
             from tesouro import sincronizar as sincronizar_tesouro
             return sincronizar_tesouro()

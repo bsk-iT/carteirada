@@ -63,8 +63,9 @@ def buscar_b3_oficial(ticker: str) -> dict | None:
             return None
         var = qtn.get("prcFlcn") or 0.0
         dt_tm = (d.get("Msg") or {}).get("dtTm") or agora_iso()
+        from bolsa_historica import fator_cotacao
         return {
-            "preco": float(price),
+            "preco": float(price) / fator_cotacao(ticker),
             "variacao_pct": round(float(var), 2),
             "moeda": "BRL",
             "fonte": "B3 Oficial (atraso ~15 min)",
@@ -91,14 +92,16 @@ def buscar_tradingview_lote(tickers: list[str]) -> dict[str, dict]:
             data=body,
             extra_headers={"Content-Type": "application/json"},
         )
+        from bolsa_historica import fator_cotacao, variacao_oficial
         now_brt = datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT")
         for row in d.get("data") or []:
             tk = row.get("s", "").split(":")[-1].upper()
             vals = row.get("d") or []
             if len(vals) >= 2 and vals[0] is not None:
+                preco = float(vals[0]) / fator_cotacao(tk)
                 out[tk] = {
-                    "preco": float(vals[0]),
-                    "variacao_pct": round(float(vals[1] or 0.0), 2),
+                    "preco": preco,
+                    "variacao_pct": variacao_oficial(tk, preco, round(float(vals[1] or 0.0), 2)),
                     "moeda": "BRL",
                     "fonte": "TradingView B3 (atraso ~15 min)",
                     "horario": now_brt,
@@ -229,6 +232,7 @@ def atualizar_cotacoes_pregao() -> dict:
     """
     if not em_pregao():
         return {"ok": True, "pulado": "fora do pregão"}
+    from bolsa_historica import fator_cotacao
     from pregao_ao_vivo import consultar_cotacao
     with conectar() as conn:
         ativos = conn.execute("SELECT DISTINCT ticker, classe FROM ativos WHERE classe != 'renda_fixa'").fetchall()
@@ -245,6 +249,7 @@ def atualizar_cotacoes_pregao() -> dict:
         if not q or not q.get("ultimo"):
             falhas.append(tk)
             continue
+        q["ultimo"] /= fator_cotacao(tk)
         if atuais.get(tk) is not None and abs(float(atuais[tk]) - q["ultimo"]) < 1e-9:
             continue
         mudaram.append((tk, q))
@@ -297,6 +302,7 @@ def atualizar_cotacoes() -> dict:
             "SELECT DISTINCT ticker, classe FROM ativos WHERE classe != 'renda_fixa'"
         ).fetchall()
 
+    from bolsa_historica import fator_cotacao
     b3_tickers = [r["ticker"].upper() for r in ativos if _eh_ativo_b3(r["ticker"], r["classe"])]
     tv_cache = buscar_tradingview_lote(b3_tickers)
 
@@ -317,6 +323,9 @@ def atualizar_cotacoes() -> dict:
             pub = buscar_tradingview_eua(tk) or buscar_yahoo(tk)
 
         api = buscar_brapi(tk, brapi_token) if (brapi_token and _eh_ativo_b3(tk, cls)) else None
+        for x in (pub if _eh_ativo_b3(tk, cls) and "Yahoo" in (pub or {}).get("fonte", "") else None, api):
+            if x and x.get("preco"):   # as outras fontes já saem por ação
+                x["preco"] /= fator_cotacao(tk)
         resultados.append((tk, pub, api))
 
     now = agora_iso()

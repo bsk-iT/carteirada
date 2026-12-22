@@ -869,41 +869,6 @@ form.form-polido .pill-btn, .form-actions .pill-btn { height: 36px; padding: 0 1
 #tab-ativo .card-head-row { gap: 12px; flex-wrap: wrap; }
 .at-fonte { font-size: 12px; margin: 10px 0 0; }
 
-/* linha */
-.ch-linha { position: relative; margin: 14px 54px 26px 0; cursor: crosshair; }
-.ch-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.ch-grid { stroke: var(--line); stroke-width: 0.4; vector-effect: non-scaling-stroke; }
-.ch-path { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
-.ch-comp { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }
-.ch-area { opacity: 0.07; }
-.ch-y { position: absolute; right: -54px; width: 48px; transform: translateY(-50%); font-family: var(--font-board); font-size: 12px; color: var(--muted); }
-.ch-x { position: absolute; bottom: -22px; transform: translateX(-50%); font-family: var(--font-board); font-size: 12px; color: var(--muted); white-space: nowrap; }
-.ch-x.ini { transform: none; } .ch-x.fim { transform: translateX(-100%); }
-.ch-cruz, .ch-ponto, .ch-tip { position: absolute; opacity: 0; pointer-events: none; transition: opacity .12s; }
-.ch-linha.hover .ch-cruz, .ch-linha.hover .ch-ponto, .ch-linha.hover .ch-tip { opacity: 1; }
-.ch-cruz { top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
-.ch-ponto { width: 8px; height: 8px; margin: -4px 0 0 -4px; border: 2px solid var(--bg); }
-.ch-tip { top: 6px; transform: translate(10px, 0); background: var(--surface-3); border: 1px solid var(--line-strong); padding: 6px 9px; display: flex; flex-direction: column; gap: 2px; white-space: nowrap; z-index: 2; }
-.ch-tip.esq { transform: translate(calc(-100% - 10px), 0); }
-.ch-tip span { font-family: var(--font-board); font-size: 12px; color: var(--muted); }
-.ch-tip strong { font-size: 15px; font-weight: 500; }
-.ch-tip em { font-style: normal; font-size: 12px; }
-
-/* barras */
-.ch-leg { display: flex; gap: 14px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
-.ch-leg i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
-.ch-barras { position: relative; display: flex; gap: 4px; margin: 12px 0 26px; }
-.chb-zero { position: absolute; left: 0; right: 0; height: 1px; background: var(--line-strong); }
-.chb-col { flex: 1 1 0; min-width: 0; position: relative; display: flex; flex-direction: column; cursor: default; }
-.chb-area { flex: 1; display: flex; gap: 2px; padding: 0 12%; }
-.chb-col:hover .chb-area, .chb-col.on .chb-area { background: var(--surface-2); }
-.chb-bar { flex: 1; position: relative; }
-.chb-bar i { position: absolute; left: 0; right: 0; opacity: 0.85; transition: opacity .15s; }
-.chb-col.on .chb-bar i, .chb-col:hover .chb-bar i { opacity: 1; }
-.chb-rot { position: absolute; bottom: -20px; left: 0; right: 0; text-align: center; font-family: var(--font-board); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
-.chb-col.on .chb-rot { color: var(--amber); }
-.chb-leitura { font-size: 13px; color: var(--text-2); min-height: 18px; }
-.chb-leitura strong { font-family: var(--font-board); color: var(--amber); font-weight: 500; }
 
 /* simulação R$ 1.000 */
 .sim { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line); border: 1px solid var(--line); }
@@ -974,7 +939,7 @@ form.form-polido .pill-btn, .form-actions .pill-btn { height: 36px; padding: 0 1
 .es-crit { display: flex; flex-wrap: wrap; gap: 4px; }
 .es-crit span { font-family: var(--font-board); font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 1px 6px; }
 .es-aloc { margin-top: 6px; }
-@media (max-width: 760px) { .ch-linha { margin-right: 0; } .ch-y { display: none; } .dv-meses { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 760px) { .dv-meses { grid-template-columns: repeat(4, 1fr); } }
 
 .sim-item strong, .sim-item small { text-align: left !important; }
 .at-kpis.k8 { display: grid; grid-template-columns: repeat(4, 1fr); }
@@ -983,8 +948,6 @@ form.form-polido .pill-btn, .form-actions .pill-btn { height: 36px; padding: 0 1
 .ind-tab td.num, .ind-tab th.num { text-align: right !important; }
 .ind-tile > strong { text-align: left !important; }
 .spark polyline { stroke: var(--amber) !important; }
-.ch-barras.com-sub { margin-bottom: 42px; }
-.chb-sub { position: absolute; bottom: -36px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--text-2); white-space: nowrap; }
 
 /* atalhos de teclado */
 .atalhos { position: fixed; inset: 0; z-index: 9999; background: var(--shade); display: grid; place-items: center; animation: toastIn 160ms cubic-bezier(.2,.75,.25,1); }

@@ -12,6 +12,7 @@ Critérios sem dados suficientes ficam em `indisponiveis` e nunca distorcem a po
 from lobos import consolidar_carteira
 from classes_carteira import classe_de_risco
 from demonstracoes import carregar_demonstracao
+from identidade import SETORES_BESST, SETORES_CANONICOS
 
 
 def _e(
@@ -374,8 +375,7 @@ def identificar_estrategia_carteira(db_path: str | None = None) -> dict:
     hhi = float(cart["markowitz"]["hhi_por_emissor"] or 0.0)
     qtd_ativos = len(itens)
 
-    setores_perenes_ids = {"bancos", "energia_eletrica", "saneamento", "seguradoras", "telecom"}
-    perenes_pct = sum(float(it.get("peso_pct") or 0.0) for it in itens if it.get("setor_id") in setores_perenes_ids)
+    perenes_pct = sum(float(it.get("peso_pct") or 0.0) for it in itens if it.get("setor_id") in SETORES_BESST)
 
     # Medias ponderadas de valuation/qualidade/dividendos das acoes com demonstracoes disponiveis
     w_pl = w_pvp = w_roic = w_roe = w_dy = 0.0
@@ -725,7 +725,6 @@ def _exec_dividend_bazin(universo: list[dict], params: dict) -> dict:
 
 
 def _exec_acumulacao_barsi(universo: list[dict], params: dict) -> dict:
-    perenes = {"bancos", "energia_eletrica", "saneamento", "seguradoras", "telecom"}
     dy_min = float(params.get("dy_min", 6.0))
     req = ["setor_id", "dy_pct"]
     reb = {"modo": "acumulacao_via_aportes", "permitir_vendas": False, "banda_pct": 0.0}
@@ -740,8 +739,8 @@ def _exec_acumulacao_barsi(universo: list[dict], params: dict) -> dict:
             exc.append({"ticker": tk, "motivo": "Setor ou DY ausentes"})
             continue
         avaliaveis += 1
-        if setor not in perenes:
-            exc.append({"ticker": tk, "motivo": f"Setor '{setor}' fora do escopo BESST"})
+        if setor not in SETORES_BESST:
+            exc.append({"ticker": tk, "motivo": f"{SETORES_CANONICOS.get(setor, (setor,))[0]} não é setor perene (bancos, energia, saneamento, seguros e telecom)"})
             continue
         if dy >= dy_min:
             sel.append((tk, dy))
@@ -756,7 +755,7 @@ def _exec_acumulacao_barsi(universo: list[dict], params: dict) -> dict:
 
 def _exec_magic_formula(universo: list[dict], params: dict) -> dict:
     top_n = int(params.get("top_n", 20))
-    excl_setores = {"bancos", "seguradoras", "energia_eletrica", "saneamento"}
+    from lobos_v2 import FORA_DA_MAGIC as excl_setores
     req = ["ebit_ev", "roic"]
     reb = {"modo": "pesos_iguais_ranking_anual", "permitir_vendas": True, "banda_pct": 5.0}
     elegiveis, exc, falt = [], [], []
@@ -764,11 +763,9 @@ def _exec_magic_formula(universo: list[dict], params: dict) -> dict:
         tk = a["ticker"]
         setor = (a.get("setor_id") or "").lower()
         if setor in excl_setores:
-            exc.append({"ticker": tk, "motivo": f"Setor '{setor}' excluído pela Magic Formula"})
+            exc.append({"ticker": tk, "motivo": f"{SETORES_CANONICOS.get(setor, (setor,))[0]}: a Magic Formula exclui o setor"})
             continue
         ey = a.get("ebit_ev")
-        if ey is None and a.get("pl") and a["pl"] > 0:
-            ey = 100.0 / float(a["pl"])
         roic = a.get("roic")
         if ey is None or roic is None:
             falt.append(tk)

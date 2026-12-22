@@ -28,6 +28,8 @@ SETORES_CANONICOS = {
     "tecnologia": ("Tecnologia e Software", "Tecnologia", "Crescimento / Tech"),
     "telecom": ("Telecomunicações", "Comunicações", "Infraestrutura Recorrente"),
     "construcao_imobiliario": ("Construção e Imobiliário", "Consumo Cíclico", "Sensível a Juros"),
+    "educacao": ("Educação", "Consumo Cíclico", "Mercado Doméstico"),
+    "quimicos": ("Químicos e Petroquímicos", "Materiais Básicos", "Exportador de Commodities"),
     "agronegocio": ("Agronegócio", "Consumo Não Cíclico", "Commodities Agrícolas"),
     "fii_papel_credito": ("FII / Fiagro de Papel e Crédito", "Fundos Imobiliários", "Recebíveis / Crédito"),
     "fii_tijolo": ("FII de Tijolo (Logística / Lajes / Shopping)", "Fundos Imobiliários", "Imóveis Físicos"),
@@ -39,6 +41,33 @@ SETORES_CANONICOS = {
 }
 
 SETORES_FINANCEIROS = {"bancos", "seguradoras", "servicos_financeiros", "fii_papel_credito", "fii_tijolo"}
+SETORES_BESST = {"bancos", "energia_eletrica", "saneamento", "seguradoras", "telecom"}   # os "perenes" de Barsi
+
+# Setor de atividade do cadastro da CVM -> setor do app. A ordem importa: "Saneamento, Serv. Água e Gás" antes de "gás".
+_SETOR_DA_CVM = (
+    ("saneamento", "saneamento"), ("energia elétrica", "energia_eletrica"), ("petróleo", "petroleo_gas"), ("papel e celulose", "papel_celulose"),
+    ("embalagens", "papel_celulose"), ("extração mineral", "mineracao_siderurgia"), ("siderurgia", "mineracao_siderurgia"),
+    ("bancos", "bancos"), ("intermediação financeira", "bancos"), ("seguradoras", "seguradoras"), ("bolsas de valores", "servicos_financeiros"),
+    ("telecomunicações", "telecom"), ("comunicação e informática", "tecnologia"), ("educação", "educacao"), ("petroquímicos", "quimicos"),
+    ("serviços médicos", "saude_farma"), ("farmacêutico", "saude_farma"), ("agricultura", "agronegocio"), ("alimentos", "alimentos_bebidas"),
+    ("bebidas", "alimentos_bebidas"), ("transporte e logística", "aviacao_transporte"), ("const", "construcao_imobiliario"),
+    ("crédito imobiliário", "construcao_imobiliario"), ("equip", "industria_bens_capital"), ("comércio", "varejo_consumo"),
+    ("têxtil", "varejo_consumo"), ("lazer", "varejo_consumo"), ("hospedagem", "varejo_consumo"),
+)
+# onde o setor declarado à CVM não descreve o negócio: shoppings declaram comércio, corretoras não são seguradoras
+_SETOR_CORRIGIDO = {"ALOS": "construcao_imobiliario", "IGTI": "construcao_imobiliario", "NATU": "varejo_consumo", "WIZC": "outros", "QUAL": "outros",
+                    "RAIZ": "petroleo_gas"}
+
+
+def _setor_oficial(ticker: str, raiz: str) -> str | None:
+    if raiz in _SETOR_CORRIGIDO:
+        return _SETOR_CORRIGIDO[raiz]
+    try:
+        from demonstracoes import setor_cvm
+        declarado = (setor_cvm(ticker) or "").lower()
+    except Exception:
+        return None
+    return next((sid for trecho, sid in _SETOR_DA_CVM if trecho in declarado), None)
 
 # Registro curado de emissores (CNPJ, CVM, bolsa, pais, moeda, setor canonico)
 # Permite que PETR3 e PETR4 apontem para o mesmo emissor_id ('BR_PETROBRAS')
@@ -742,7 +771,8 @@ def identificar_ativo(
         bolsa, pais, moeda = "US", "US", "USD"
         emissor_id = f"US_{raiz}"
 
-    sid, precisa_conf = normalizar_setor(setor_informado, classe=classe)
+    oficial = _setor_oficial(tk, raiz) if classe == "acao_br" else None
+    sid, precisa_conf = (oficial, False) if oficial else normalizar_setor(setor_informado, classe=classe)
     setor_nome, subsetor, cat_op = SETORES_CANONICOS[sid]
     return {
         "ativo_id": f"{bolsa}:{tk}",

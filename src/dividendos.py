@@ -2007,6 +2007,9 @@ def detectar_dividend_trap(
                 import bolsa_ajuste
                 mem = bolsa_ajuste.renda_por_ano(tk)
                 if mem.get("ok") and bolsa_ajuste.tem_proventos(mem.get("cobertura") or {}):
+                    from lobos_v2 import memoria_b3
+                    dy_div = (memoria_b3(tk) or mem).get("dy_12m", dy_div)   # no preço de agora, como o resto da ficha
+                    dy_hist = mem.get("dy_medio_5a") or dy_hist   # a média das varreduras diárias não é histórico
                     completos = [a for a in mem["anos"] if not a["parcial"]]
                     anos_prov = len(completos)
                     if len(completos) >= 3:

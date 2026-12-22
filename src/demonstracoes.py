@@ -32,7 +32,7 @@ COLS_CONTABEIS = [
     "market_cap_basic",                   # 1
     "total_revenue_ttm",                  # 2
     "gross_profit_ttm",                   # 3
-    "operating_income_ttm",               # 4  (EBIT)
+    "oper_income_ttm",                    # 4  (EBIT)
     "net_income_ttm",                     # 5
     "cash_f_operating_activities_ttm",    # 6  (FCO)
     "capital_expenditures_ttm",           # 7  (Capex)
@@ -47,8 +47,8 @@ COLS_CONTABEIS = [
     "total_equity_fq",                    # 16 (PL)
     "retained_earnings_fq",               # 17 (Lucros Retidos)
     "total_shares_outstanding_fundamental", # 18
-    "dividends_paid_ttm",                 # 19
-    "dividend_yield_recent",              # 20
+    "total_cash_dividends_paid_ttm",      # 19
+    "dividends_yield_current",            # 20
     "return_on_equity",                   # 21
     "return_on_invested_capital",         # 22
     "return_on_assets",                   # 23
@@ -252,6 +252,34 @@ def _completar_ttm(ttm: dict, anteriores: list[dict], extras: dict) -> dict:
 IR_CSLL = 0.34  # alíquota nominal usada no ROIC (NOPAT = EBIT × (1 − 34%))
 
 
+def _desdobramentos(tk: str) -> list[tuple[str, float]]:
+    """(data ex, fator) conferidos pela memória da B3. Sem a memória: lista vazia."""
+    try:
+        import bolsa_ajuste
+        s = bolsa_ajuste.serie(tk)
+        if not s.get("ok"):
+            return []
+        return [(f"{str(e['data_ex'])[:4]}-{str(e['data_ex'])[4:6]}-{str(e['data_ex'])[6:]}", float(e["fator"])) for e in s["eventos"]
+                if e["tipo"] in bolsa_ajuste.TIPOS_DESDOBRAMENTO and e["fator"] and not e.get("futuro")]
+    except Exception:
+        return []
+
+
+def _crescimento_12m(trimestrais: list[dict]) -> dict:
+    """Receita e lucro por ação dos últimos 12 meses contra os 12 anteriores. Precisa de oito trimestres seguidos."""
+    tri = sorted((t for t in trimestrais if t.get("tipo_periodo") == "trimestral"), key=lambda t: str(t["periodo"]), reverse=True)
+    agora, antes = ttm_oficial(tri), ttm_oficial(tri[4:])
+    if not agora or not antes or int(antes["ate"][2:]) != int(agora["ate"][2:]) - 1 or antes["ate"][0] != agora["ate"][0]:
+        return {}
+    out = {}
+    if agora["receita"] is not None and antes["receita"] and antes["receita"] > 0:
+        out["rev_growth_yoy"] = (agora["receita"] / antes["receita"] - 1) * 100
+    lucros, _ = _lucros_mesma_base([{"lucro_total": None, "lucro_dividido": None, **t} for t in tri[:8]])
+    if None not in lucros and agora["acoes_emitidas"] and antes["acoes_emitidas"] and sum(lucros[4:]) > 0:
+        out["eps_growth_yoy"] = (sum(lucros[:4]) / agora["acoes_emitidas"] / (sum(lucros[4:]) / antes["acoes_emitidas"]) - 1) * 100
+    return out
+
+
 def _derivar_da_cvm(tk: str, ttm: dict | None, anteriores: list[dict], extras: dict, preco_ref: float | None) -> tuple[dict | None, dict]:
     """Quando a fonte de mercado não manda os números, calcula pelo balanço oficial da CVM + preço da B3.
 
@@ -266,12 +294,13 @@ def _derivar_da_cvm(tk: str, ttm: dict | None, anteriores: list[dict], extras: d
     der = dict(t.get("derivados") or {})
     if t.get("ativo_total") is None or t.get("lucro_liquido") is None or t.get("patrimonio_liquido") is None:
         for campo in ("receita", "lucro_bruto", "ebit", "lucro_liquido", "fco", "capex", "ativo_total", "ativo_circulante",
-                      "passivo_circulante", "passivo_total", "divida_total", "divida_lp", "caixa", "patrimonio_liquido", "lucros_retidos"):
+                      "passivo_circulante", "passivo_total", "divida_total", "divida_lp", "caixa", "patrimonio_liquido", "pl_controladores",
+                      "lucros_retidos", "lucro_dividido"):
             if t.get(campo) is None and a0.get(campo) is not None:
                 t[campo] = a0[campo]
                 der[campo] = f"balanço anual de {a0['periodo']} (CVM)"
     # ações: a contagem do TradingView é por classe; a da CVM é a empresa inteira (o que as contas por ação pedem)
-    if a0.get("acoes_emitidas"):
+    if a0.get("acoes_emitidas") and not t.get("acoes_da_cvm"):
         if t.get("acoes_emitidas") != a0["acoes_emitidas"]:
             der["acoes_emitidas"] = f"composição do capital {a0['periodo']} (CVM, todas as classes, sem tesouraria)"
         t["acoes_emitidas"] = a0["acoes_emitidas"]
@@ -286,15 +315,21 @@ def _derivar_da_cvm(tk: str, ttm: dict | None, anteriores: list[dict], extras: d
             e[k] = v
             feitos[k] = como
 
-    preco = e.get("close") or preco_ref
-    por("close", preco_ref, "último fechamento na memória da B3")
+    antigos = {}
+    if preco_ref:   # o preço guardado com os índices é do dia da coleta: tudo que depende dele é refeito
+        antigos = {k: e.pop(k) for k in ("close", "pl", "pvp", "market_cap", "ev") if e.get(k) is not None}
+        por("close", preco_ref, "preço atual")
+    preco = e.get("close")
     acoes = t.get("acoes_emitidas")
     mult = acoes_por_papel(tk)
     ll, pl_, at, rec = t.get("lucro_liquido"), t.get("patrimonio_liquido"), t.get("ativo_total"), t.get("receita")
     ebit, div, cx = t.get("ebit"), t.get("divida_total"), t.get("caixa")
     sd = lambda a, b: (a / b) if (a is not None and b not in (None, 0)) else None
     lpa = sd(ll, acoes) * mult if sd(ll, acoes) is not None else None
-    vpa = sd(pl_, acoes) * mult if sd(pl_, acoes) is not None else None
+    # P/VP e ROE são do acionista da empresa. Sem a divisão do lucro, o ROE usa lucro e patrimônio totais
+    pl_ctrl = t.get("pl_controladores") if t.get("pl_controladores") is not None else pl_
+    pl_roe = pl_ctrl if t.get("lucro_dividido") or pl_ctrl == pl_ else pl_
+    vpa = sd(pl_ctrl, acoes) * mult if sd(pl_ctrl, acoes) is not None else None
     unid = f" × {mult} ações por unit" if mult > 1 else ""
     por("lpa", lpa, f"lucro líquido ÷ ações{unid}")
     por("vpa", vpa, f"patrimônio líquido ÷ ações{unid}")
@@ -305,7 +340,7 @@ def _derivar_da_cvm(tk: str, ttm: dict | None, anteriores: list[dict], extras: d
         por("market_cap", mc, f"preço × ações{(' ÷ ' + str(mult)) if mult > 1 else ''}")
         if mc is not None and div is not None:
             por("ev", mc + div - (cx or 0.0), "valor de mercado + dívida − caixa")
-    por("roe", sd(ll, pl_) * 100 if sd(ll, pl_) is not None else None, "lucro líquido ÷ patrimônio")
+    por("roe", ll / pl_roe * 100 if ll is not None and pl_roe and pl_roe > 0 else None, "lucro líquido ÷ patrimônio")
     por("roa", sd(ll, at) * 100 if sd(ll, at) is not None else None, "lucro líquido ÷ ativo total")
     por("margem_liquida", sd(ll, rec) * 100 if sd(ll, rec) is not None else None, "lucro líquido ÷ receita")
     por("margem_bruta", sd(t.get("lucro_bruto"), rec) * 100 if sd(t.get("lucro_bruto"), rec) is not None else None, "lucro bruto ÷ receita")
@@ -317,13 +352,27 @@ def _derivar_da_cvm(tk: str, ttm: dict | None, anteriores: list[dict], extras: d
     cap_inv = (pl_ or 0.0) + (div or 0.0) - (cx or 0.0)
     if ebit is not None and cap_inv > 0:
         por("roic", ebit * (1 - IR_CSLL) / cap_inv * 100, "EBIT × (1 − 34%) ÷ (patrimônio + dívida − caixa)")
+    for k, v in _crescimento_12m(anteriores).items():
+        por(k, v, "12 meses contra os 12 anteriores (CVM)")
     if a1.get("lucro_liquido") and a0.get("lucro_liquido") is not None and a1.get("acoes_emitidas") and a0.get("acoes_emitidas"):
         l0, l1 = a0["lucro_liquido"] / a0["acoes_emitidas"], a1["lucro_liquido"] / a1["acoes_emitidas"]
         if l1 > 0:
             por("eps_growth_yoy", (l0 / l1 - 1) * 100, f"LPA {a0['periodo']} ÷ LPA {a1['periodo']} − 1")
+    for k, v in antigos.items():
+        e.setdefault(k, v)
     if feitos:
         e["derivados_cvm"] = feitos
     return t, e
+
+
+def por_mil_acoes(lucro: float | None, acoes: float | None, patrimonio: float | None = None) -> bool:
+    """Santander e outros entregam ações em milhares e lucro por mil ações, então um campo não desmente o outro.
+
+    Lucro bilionário com menos de 100 milhões de ações e mais de R$ 100 por ação só acontece por essa escala;
+    patrimônio bilionário com mais de R$ 500 por ação, também.
+    """
+    return bool(acoes and abs(acoes) < 1e8 and (lucro and abs(lucro) >= 1e9 and abs(lucro / acoes) >= 100
+                                               or patrimonio and patrimonio >= 1e9 and patrimonio / acoes >= 500))
 
 
 def carregar_demonstracao(ticker: str, db_path: str | None = None, preco_ref: float | None = None) -> dict:
@@ -344,8 +393,20 @@ def carregar_demonstracao(ticker: str, db_path: str | None = None, preco_ref: fl
     extras = json.loads(ext_row["valor"]) if ext_row else {}
     ttm = None
     anteriores = []
+    anual = {r["periodo"]: r["acoes_emitidas"] for r in rows if r["tipo_periodo"] == "anual" and r["acoes_emitidas"]}
+    splits = _desdobramentos(tk) if anual else []
     for r in rows:
         d = dict(r)
+        if por_mil_acoes(d.get("lucro_liquido"), d.get("acoes_emitidas"), d.get("patrimonio_liquido")):
+            d["acoes_emitidas"] *= 1000
+        if d["tipo_periodo"] == "trimestral" and d.get("acoes_emitidas") and anual:
+            ref = anual[max(anual)]   # o formulário trimestral às vezes vem em milhares e o anual em unidades
+            if 0.0003 < d["acoes_emitidas"] / ref < 0.003:
+                d["acoes_emitidas"] *= 1000
+        if d["tipo_periodo"] != "ttm" and d.get("acoes_emitidas"):   # base de ações de hoje, a mesma do preço
+            for dia, fator in splits:
+                if dia > (d.get("data_referencia") or ""):
+                    d["acoes_emitidas"] *= fator
         if d["tipo_periodo"] == "ttm" and ttm is None:
             ttm = d
         else:
@@ -357,6 +418,7 @@ def carregar_demonstracao(ticker: str, db_path: str | None = None, preco_ref: fl
     oficial = ttm_oficial(anteriores)
     conferencia = None
     if oficial:
+        oficial["acoes_da_cvm"] = bool(oficial.get("acoes_emitidas"))
         if ttm:
             conferencia = {"fonte": ttm.get("fonte"), "receita": ttm.get("receita"), "lucro_liquido": ttm.get("lucro_liquido")}
             for k in ("receita", "lucro_liquido"):
@@ -405,7 +467,7 @@ def carregar_demonstracao(ticker: str, db_path: str | None = None, preco_ref: fl
 
 # índices que o terceiro calcula sobre os números dele; com balanço oficial, são refeitos sobre o oficial
 _INDICES_TERCEIRO = ("div_pl", "fcf", "liquidez_corrente", "lpa", "margem_bruta", "margem_liquida", "margem_operacional",
-                     "pl", "pvp", "roa", "roe", "roic", "ev", "eps_growth_yoy")
+                     "pl", "pvp", "roa", "roe", "roic", "ev", "eps_growth_yoy", "rev_growth_yoy")
 
 
 def _baixar_cvm(url: str, destino: str, idade_max_dias: float | None = None) -> bool:
@@ -428,6 +490,10 @@ def _baixar_cvm(url: str, destino: str, idade_max_dias: float | None = None) -> 
 
 
 _FCA_CACHE: dict = {}
+# Estas empresas entregam o cadastro da CVM sem o código de negociação (campo vazio, "N/A" ou número interno).
+_SEM_CODIGO_NA_CVM = {"CSNA3": "33042730000104", "CMIN3": "08902291000115", "AMAR3": "61189288000189", "MBRF3": "03853896000140",
+                      "WDCN3": "05917486000140", "BPAC3": "30306294000145", "BPAC5": "30306294000145", "BPAC11": "30306294000145",
+                      "RAIZ55": "33453598000123", "RAIZ53": "33453598000123", "RAIZ44": "33453598000123"}
 
 
 def mapa_ticker_cnpj() -> dict[str, str]:
@@ -452,9 +518,17 @@ def mapa_ticker_cnpj() -> dict[str, str]:
         return _FCA_CACHE["mapa"]
     mapa: dict[str, str] = {}
     units: dict[str, int] = {}
+    ordinarias: dict[str, int] = {}
+    setores: dict[str, str] = {}
     for a, zp in arquivos:  # ano mais novo por último: vence
         try:
             with zipfile.ZipFile(zp) as zf:
+                geral = f"fca_cia_aberta_geral_{a}.csv"
+                if geral in zf.namelist():
+                    with zf.open(geral) as fh:
+                        for row in csv.DictReader(io.TextIOWrapper(fh, encoding="latin1"), delimiter=";"):
+                            if row.get("Setor_Atividade"):
+                                setores[re.sub(r"\D+", "", row.get("CNPJ_Companhia") or "")] = row["Setor_Atividade"].strip()
                 nome = f"fca_cia_aberta_valor_mobiliario_{a}.csv"
                 if nome not in zf.namelist():
                     continue
@@ -468,16 +542,47 @@ def mapa_ticker_cnpj() -> dict[str, str]:
                                 n = _acoes_na_unit(row.get("Composicao_BDR_Unit") or "")
                                 if n:
                                     units[tk] = n
+                                    ordinarias[tk] = _ordinarias_no_texto(row.get("Composicao_BDR_Unit") or "")
         except Exception:
             continue
-    _FCA_CACHE.update(chave=chave, mapa=mapa, units=units)
+    if mapa:
+        for tk, cnpj in _SEM_CODIGO_NA_CVM.items():
+            mapa.setdefault(tk, cnpj)
+        units.setdefault("BPAC11", 3)   # 1 ON e 2 PNA
+        ordinarias.setdefault("BPAC11", 1)
+        units.setdefault("RAIZ44", 2)   # 1 ON e 1 PNA
+        ordinarias.setdefault("RAIZ44", 1)
+        for tk in units:                # quem cadastra só a unit também negocia as ações que a formam
+            for n in ("3", "4"):
+                mapa.setdefault(tk[:4] + n, mapa[tk])
+    _FCA_CACHE.update(chave=chave, mapa=mapa, units=units, ordinarias=ordinarias, setores=setores)
     return mapa
+
+
+def setor_cvm(ticker: str) -> str | None:
+    """Setor de atividade que a empresa declarou no cadastro da CVM."""
+    if not _FCA_CACHE:
+        mapa_ticker_cnpj()
+    return _FCA_CACHE.get("setores", {}).get(_FCA_CACHE.get("mapa", {}).get(ticker.strip().upper(), ""))
 
 
 def _acoes_na_unit(texto: str) -> int:
     """'1 ON / 2 PN' -> 3; '1 KLBN3 + 4 KLBN4' -> 5. Recibos de subscrição não são ações e ficam de fora."""
     nums = re.findall(r"(\d+)\s*(?:a[cç][oõ]es?\b|a[cç][aã]o\b|ON\b|PN[A-Z]?S?\b|[A-Z]{4}\d\b)", texto, flags=re.I)
     return sum(int(n) for n in nums)
+
+
+def _ordinarias_no_texto(texto: str) -> int:
+    return sum(int(n) for n in re.findall(r"(\d+)\s*(?:ON\b|a[cç][aãoõ]+(?:es)?\s+ordin|[A-Z]{4}3\b)", texto, flags=re.I))
+
+
+def ordinarias_na_unit(ticker: str) -> int:
+    """Quantas das ações da unit são ordinárias; o resto é preferencial."""
+    try:
+        mapa_ticker_cnpj()
+    except Exception:
+        return 0
+    return int((_FCA_CACHE.get("ordinarias") or {}).get(ticker.strip().upper()) or 0)
 
 
 def acoes_por_papel(ticker: str) -> int:
@@ -529,20 +634,21 @@ def garantir_demonstracao(ticker: str, db_path: str | None = None) -> bool:
     """
     tk = ticker.strip().upper()
     with conectar(db_path) as conn:
-        if conn.execute("SELECT 1 FROM demonstracoes WHERE UPPER(ticker) = ? LIMIT 1", (tk,)).fetchone():
+        tem = conn.execute("SELECT SUM(tipo_periodo = 'anual' OR COALESCE(moeda, 'BRL') != 'BRL') AS completo, COUNT(*) AS n FROM demonstracoes WHERE UPPER(ticker) = ?", (tk,)).fetchone()
+        if tem["completo"]:
             return True
         r = conn.execute("SELECT valor FROM config WHERE chave = ?", (f"demo_tentativa_{tk}",)).fetchone()
         hoje = agora_iso()[:10]
         if r and r["valor"] == hoje:
-            return False
+            return bool(tem["n"])
         conn.execute("INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
                      (f"demo_tentativa_{tk}", hoje))
     if not eh_companhia_listada(tk):
-        return False
+        return bool(tem["n"])
     try:
         atualizar_demonstracoes([(tk, "acao_br")], db_path=db_path)
     except Exception:
-        return False
+        return bool(tem["n"])
     with conectar(db_path) as conn:
         return bool(conn.execute("SELECT 1 FROM demonstracoes WHERE UPPER(ticker) = ? LIMIT 1", (tk,)).fetchone())
 
@@ -560,8 +666,25 @@ _CONTA_POR_NOME = {
     "ativo_circulante": ("1", 1, r"^ativo circulante"),
     "caixa": ("1", None, r"^caixa e equivalentes de caixa"),
     "fco": ("6", 1, r"atividades operacionais"),
-    "capex": ("6", 1, r"atividades de investimento"),
 }
+
+
+_CAPEX = re.compile(r"imobiliz|intang[ií]ve|ativos? (de |do )?contrat|ativo contratual|concess[aã]o (de )?servi|(de|da) concess[aã]o|biol[oó]gic"
+                    r"|propriedades? para investimento", re.I)
+_COMPRA = re.compile(r"aquisi|adi[cç]|acr[eé]scimo|compra", re.I)
+_NAO_CAPEX = re.compile(r"venda|vendid|aliena|baixa|receb|reembols|ganho|obriga|fornecedor|subven|indeniza|parcela|financeir|distrato|revers", re.I)
+
+
+def _investimento_em_bens(vals: dict, nomes: dict) -> float | None:
+    """Capex: o que saiu para imobilizado, intangível, concessão, propriedade de renda e ativo biológico.
+
+    A conta 6.02 inteira não serve: mistura compra de empresas e aplicações financeiras. Sem linha identificada: None.
+    """
+    achadas = [cd for cd in vals if cd.startswith("6.02.") and _CAPEX.search(nomes.get(cd) or "")
+               and (_COMPRA.search(nomes[cd]) or not _NAO_CAPEX.search(nomes[cd]))]
+    linhas = [vals[cd] for cd in achadas if not any(cd.startswith(pai + ".") for pai in achadas)]
+    total = sum(linhas) if linhas else 0
+    return total if total < 0 else None   # linha existente e zerada costuma ser modelo não preenchido
 
 
 def contas_padrao(vals: dict, nomes: dict) -> dict:
@@ -579,24 +702,34 @@ def contas_padrao(vals: dict, nomes: dict) -> dict:
     # P/L, LPA e ROE são do acionista da empresa: lucro atribuído aos controladores (sem a parte dos minoritários)
     cd_l = next((cd for cd in vals if cd.startswith("3.") and cd.count(".") == 1
                  and re.search(_CONTA_POR_NOME["lucro_liquido"][2], (nomes.get(cd) or "").lower())), None)
+    out["lucro_total"], out["lucro_dividido"] = vals[cd_l] if cd_l else None, False
     if cd_l:
         ctrl = next((vals[cd] for cd in vals if cd.startswith(cd_l + ".") and cd.count(".") == 2
-                     and re.search(r"atribu[ií]do a s[oó]cios da (empresa )?controladora|(?<!n[aã]o )controladores", (nomes.get(cd) or "").lower())
+                     and re.search(r"atribu[ií]do a(?:os)? s[oó]cios da (empresa )?controladora|(?<!n[aã]o )controladores", (nomes.get(cd) or "").lower())
                      and not re.search(r"n[aã]o[ -]controlador", (nomes.get(cd) or "").lower())), None)
-        if ctrl is not None:
-            out["lucro_liquido"] = ctrl
-    for campo, cd in (("fco", "6.01"), ("capex", "6.02")):   # DFC tem o mesmo código em todos os planos
-        if out.get(campo) is None and vals.get(cd) is not None:
-            out[campo] = vals[cd]
+        # muita empresa sem minoritário entrega a divisão do lucro zerada: zero ali só vale se os minoritários ficaram com tudo
+        minoritarios = next((vals[cd] for cd in vals if cd.startswith(cd_l + ".") and cd.count(".") == 2
+                             and re.search(r"n[aã]o[ -]controlador", (nomes.get(cd) or "").lower())), None)
+        if ctrl or (ctrl == 0 and (not vals[cd_l] or minoritarios)):
+            out["lucro_liquido"], out["lucro_dividido"] = ctrl, True
+    if out["fco"] is None:   # DFC tem o mesmo código em todos os planos
+        out["fco"] = vals.get("6.01")
+    out["capex"] = _investimento_em_bens(vals, nomes)
     out["ativo_total"] = vals.get("1")
     rec = vals.get("3.01")
     out["receita"] = rec if rec not in (None, 0) else None   # holding/seguradora com 3.01 zerada: receita não se aplica
-    # dívida bruta: empréstimos e financiamentos no circulante e no não circulante (banco não tem esta conta)
-    div = [v for cd, v in vals.items() if cd.startswith(("2.01.", "2.02.")) and cd.count(".") == 2
-           and re.search(r"^empr[eé]stimos e financiamentos", (nomes.get(cd) or "").lower())]
-    out["divida_total"] = sum(div) if div else None
-    lp = [v for cd, v in vals.items() if cd.startswith("2.02.") and cd.count(".") == 2
-          and re.search(r"^empr[eé]stimos e financiamentos", (nomes.get(cd) or "").lower())]
+    # dívida bruta: empréstimos, financiamentos e debêntures no circulante e no não circulante (banco não tem esta conta).
+    # Allos e WDC deixam a linha padrão zerada e põem a dívida dentro de "Outras obrigações"
+    dividas = {}
+    for prazo in ("2.01.", "2.02."):
+        contas = {cd: v for cd, v in vals.items() if cd.startswith(prazo) and re.search(r"^empr[eé]stimos,? .*financiamentos", (nomes.get(cd) or "").lower())}
+        if contas and not any(contas.values()):   # sem linha que junte tudo naquele prazo, soma as que vierem separadas
+            contas = {cd: v for cd, v in vals.items() if v and cd.startswith(prazo)
+                      and re.search(r"^(empr[eé]stimos|financiamentos|deb[eê]ntures)\b", (nomes.get(cd) or "").lower())} or contas
+        dividas.update(contas)
+    dividas = {cd: v for cd, v in dividas.items() if not any(cd.startswith(pai + ".") for pai in dividas)}
+    out["divida_total"] = sum(dividas.values()) if dividas else None
+    lp = [v for cd, v in dividas.items() if cd.startswith("2.02.")]
     out["divida_lp"] = sum(lp) if lp else None
     pl_cd = next((cd for cd in vals if cd.startswith("2.") and cd.count(".") == 1
                   and re.search(r"^patrim[oô]nio l[ií]quido", (nomes.get(cd) or "").lower())), None)
@@ -604,6 +737,9 @@ def contas_padrao(vals: dict, nomes: dict) -> dict:
           and re.search(r"^reservas de lucros|^lucros/preju[ií]zos acumulados|^lucros ou preju[ií]zos acumulados", (nomes.get(cd) or "").lower())]
     out["lucros_retidos"] = sum(lr) if lr else None
     at, pl = out["ativo_total"], out["patrimonio_liquido"]
+    minoritarios = next((v for cd, v in vals.items() if pl_cd and cd.startswith(pl_cd + ".") and cd.count(".") == 2
+                         and re.search(r"n[aã]o[ -]controlador", (nomes.get(cd) or "").lower())), None)
+    out["pl_controladores"] = pl - (minoritarios or 0) if pl is not None else None
     out["passivo_total"] = (at - pl) if at is not None and pl is not None else None
     return out
 
@@ -648,16 +784,21 @@ def _parse_csv_cvm(zf: zipfile.ZipFile, nome_csv: str, alvo_keys: set[str], ano_
 
 
 def _parse_composicao(zf: zipfile.ZipFile, ano: int) -> dict[str, float]:
-    """Ações em circulação (integralizadas menos tesouraria) por CNPJ, versão mais recente do DFP do ano."""
-    nome = f"dfp_cia_aberta_composicao_capital_{ano}.csv"
+    """Ações em circulação no fim do exercício, por CNPJ."""
+    return {cnpj: v for (cnpj, _), v in _composicao(zf, "dfp", ano).items()}
+
+
+def _composicao(zf: zipfile.ZipFile, doc: str, ano: int) -> dict[tuple[str, str], float]:
+    """(CNPJ, data) -> ações integralizadas menos tesouraria, na versão mais recente do documento."""
+    nome = f"{doc}_cia_aberta_composicao_capital_{ano}.csv"
     if nome not in zf.namelist():
         return {}
-    melhor: dict[str, tuple[int, float]] = {}
+    melhor: dict[tuple[str, str], tuple[int, float]] = {}
     with zf.open(nome) as fh:
         for row in csv.DictReader(io.TextIOWrapper(fh, encoding="latin1"), delimiter=";"):
             if not (row.get("DT_REFER") or "").startswith(str(ano)):
                 continue
-            cnpj = re.sub(r"\D+", "", row.get("CNPJ_CIA") or "")
+            chave = (re.sub(r"\D+", "", row.get("CNPJ_CIA") or ""), row["DT_REFER"])
             try:
                 ver = int(row.get("VERSAO") or 1)
                 tot = float(row.get("QT_ACAO_TOTAL_CAP_INTEGR") or 0)
@@ -666,15 +807,19 @@ def _parse_composicao(zf: zipfile.ZipFile, ano: int) -> dict[str, float]:
                 continue
             if tot <= 0:
                 continue
-            if cnpj not in melhor or ver >= melhor[cnpj][0]:
-                melhor[cnpj] = (ver, tot - tes)
+            if chave not in melhor or ver >= melhor[chave][0]:
+                melhor[chave] = (ver, tot - tes)
     return {k: v for k, (_, v) in melhor.items()}
 
 
 def _lpa_oficial(zf: zipfile.ZipFile, ano: int, cnpjs: set[str]) -> dict[str, float]:
     """Lucro básico por ação declarado na DRE (ON, ou PN se a ON vier zerada), em reais."""
-    nome = f"dfp_cia_aberta_DRE_con_{ano}.csv"
-    if nome not in zf.namelist():
+    con = _lpa_na_dre(zf, f"dfp_cia_aberta_DRE_con_{ano}.csv", cnpjs)
+    return {**_lpa_na_dre(zf, f"dfp_cia_aberta_DRE_ind_{ano}.csv", cnpjs - set(con)), **con}
+
+
+def _lpa_na_dre(zf: zipfile.ZipFile, nome: str, cnpjs: set[str]) -> dict[str, float]:
+    if not cnpjs or nome not in zf.namelist():
         return {}
     out: dict[str, tuple[int, float]] = {}
     with zf.open(nome) as fh:
@@ -804,12 +949,18 @@ def coletar_cvm_dfp(anos: list[int] | None = None, limite_anos: int = 5, db_path
         salvos_ano = 0
         try:
             with zipfile.ZipFile(zip_path, "r") as zf:
-                bpa = _parse_csv_cvm(zf, f"dfp_cia_aberta_BPA_con_{ano}.csv", alvo_keys, ano)
-                bpp = _parse_csv_cvm(zf, f"dfp_cia_aberta_BPP_con_{ano}.csv", alvo_keys, ano)
-                dre = _parse_csv_cvm(zf, f"dfp_cia_aberta_DRE_con_{ano}.csv", alvo_keys, ano)
-                dfc = _parse_csv_cvm(zf, f"dfp_cia_aberta_DFC_MI_con_{ano}.csv", alvo_keys, ano)
-                if not dfc:
-                    dfc = _parse_csv_cvm(zf, f"dfp_cia_aberta_DFC_MD_con_{ano}.csv", alvo_keys, ano)
+                def ler(base: str, chaves: set[str]) -> list[dict]:
+                    bpa, bpp, dre, dfc, direto = (_parse_csv_cvm(zf, f"dfp_cia_aberta_{t}_{base}_{ano}.csv", chaves, ano)
+                                                  for t in ("BPA", "BPP", "DRE", "DFC_MI", "DFC_MD"))
+                    return [bpa, bpp, dre, {**direto, **dfc}]
+
+                bpa, bpp, dre, dfc = ler("con", alvo_keys)
+                # a TIM entrega o consolidado inteiro zerado quando não consolida ninguém: vale o individual
+                com_consolidado = {tk for ek in {*bpa, *bpp, *dre} if any((*bpa.get(ek, {}).values(), *dre.get(ek, {}).values())) for tk in mapa[ek]}
+                so_individual = {ek for ek, tks in mapa.items() if not com_consolidado & set(tks)}
+                if so_individual:   # empresa sem controladas (Sanepar) não publica consolidado
+                    for con, ind in zip((bpa, bpp, dre, dfc), ler("ind", so_individual)):
+                        con.update(ind)
         except Exception:
             por_exercicio[str(ano)] = 0
             continue
@@ -837,8 +988,8 @@ def coletar_cvm_dfp(anos: list[int] | None = None, limite_anos: int = 5, db_path
                             receita, lucro_bruto, ebit, lucro_liquido, fco, capex, depreciacao,
                             ativo_total, ativo_circulante, passivo_circulante, passivo_total,
                             divida_total, divida_lp, caixa, patrimonio_liquido, lucros_retidos,
-                            acoes_emitidas, dividendos_pagos, valor_mercado, fonte, status, atualizado_em
-                        ) VALUES (?, ?, 'anual', ?, 'BRL', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, 'OBSERVADO', ?)
+                            acoes_emitidas, dividendos_pagos, valor_mercado, fonte, status, atualizado_em, lucro_total, lucro_dividido, pl_controladores
+                        ) VALUES (?, ?, 'anual', ?, 'BRL', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, 'OBSERVADO', ?, ?, ?, ?)
                         ON CONFLICT(ticker, periodo, tipo_periodo) DO UPDATE SET
                             receita = excluded.receita, lucro_bruto = excluded.lucro_bruto,
                             ebit = excluded.ebit, lucro_liquido = excluded.lucro_liquido,
@@ -847,14 +998,14 @@ def coletar_cvm_dfp(anos: list[int] | None = None, limite_anos: int = 5, db_path
                             passivo_circulante = excluded.passivo_circulante, passivo_total = excluded.passivo_total,
                             divida_total = excluded.divida_total, divida_lp = excluded.divida_lp,
                             caixa = excluded.caixa, patrimonio_liquido = excluded.patrimonio_liquido,
-                            lucros_retidos = excluded.lucros_retidos,
-                            fonte = excluded.fonte, status = excluded.status, atualizado_em = excluded.atualizado_em
+                            lucros_retidos = excluded.lucros_retidos, lucro_total = excluded.lucro_total, lucro_dividido = excluded.lucro_dividido,
+                            pl_controladores = excluded.pl_controladores, fonte = excluded.fonte, status = excluded.status, atualizado_em = excluded.atualizado_em
                         """,
                         (
                             tk, str(ano), f"{ano}-12-31",
                             rec, lb, ebit, ll, fco, capex,
                             at, ac, pc, pt, div_tot, div_lp, caixa, pl, lr,
-                            f"CVM Dados Abertos (DFP {ano} Consolidado)", now,
+                            f"CVM Dados Abertos (DFP {ano} {'Individual' if ek in so_individual else 'Consolidado'})", now, c["lucro_total"], c["lucro_dividido"], c["pl_controladores"],
                         ),
                     )
                     salvos_ano += 1
@@ -871,8 +1022,7 @@ def coletar_cvm_dfp(anos: list[int] | None = None, limite_anos: int = 5, db_path
 # ------------------------------------------------------------------ ITR (trimestral oficial da CVM)
 # Contas de fluxo (somam no tempo) e de estoque (foto na data do balanço).
 _FLUXO_DRE = {"receita": ("3.01",), "lucro_bruto": ("3.03",), "ebit": ("3.05",), "lucro_liquido": ("3.11", "3.09")}
-_FLUXO_DFC = {"fco": ("6.01",), "capex": ("6.02",)}
-_CAMPOS_FLUXO = tuple(_FLUXO_DRE) + tuple(_FLUXO_DFC)
+_CAMPOS_FLUXO = (*_FLUXO_DRE, "fco", "capex")
 
 
 def _itr_versoes(zf: zipfile.ZipFile, ano: int) -> dict[tuple[str, str], tuple[int, str]]:
@@ -894,16 +1044,19 @@ def _itr_versoes(zf: zipfile.ZipFile, ano: int) -> dict[tuple[str, str], tuple[i
 
 
 def _itr_ler(zf: zipfile.ZipFile, nome: str, alvo_keys: set[str], versoes: dict) -> dict:
-    """{entidade: {DT_REFER: {"tri": {conta: v}, "acum": {conta: v}, "foto": {conta: v}}}}
+    """{entidade: {DT_REFER: {"tri": {conta: v}, "acum": {conta: v}, "foto": {conta: v}, "antes": {conta: v}}}}
 
-    Só o exercício corrente (ORDEM_EXERC = ÚLTIMO) da última versão. Na DRE o ITR traz o trimestre isolado
+    Última versão, exercício corrente (ORDEM_EXERC = ÚLTIMO); "antes" são os mesmos meses do ano anterior como a empresa
+    os reapresenta agora, a única base que combina com o DFP quando ela vendeu ou separou um negócio. Na DRE o ITR traz o trimestre isolado
     (início no 1º dia do trimestre) e o acumulado do ano (início em 1º de janeiro); no 1º trimestre os dois coincidem."""
     out: dict = {}
     if nome not in zf.namelist():
         return out
     with zf.open(nome) as fh:
         for row in csv.DictReader(io.TextIOWrapper(fh, encoding="latin1"), delimiter=";"):
-            if (row.get("ORDEM_EXERC") or "").strip().upper() != "ÚLTIMO":
+            antes = (row.get("ORDEM_EXERC") or "").strip().upper() != "ÚLTIMO"
+            ini = (row.get("DT_INI_EXERC") or "").strip()
+            if antes and not ini.endswith("-01-01"):
                 continue
             cnpj = re.sub(r"\D+", "", row.get("CNPJ_CIA") or "")
             cvm = (row.get("CD_CVM") or "").strip().lstrip("0")
@@ -911,6 +1064,8 @@ def _itr_ler(zf: zipfile.ZipFile, nome: str, alvo_keys: set[str], versoes: dict)
             if not ek:
                 continue
             ref = (row.get("DT_REFER") or "").strip()
+            if antes and (row.get("DT_FIM_EXERC") or "").strip() != f"{int(ref[:4]) - 1}{ref[4:]}":
+                continue
             try:
                 ver = int(row.get("VERSAO") or 1)
                 val = float((row.get("VL_CONTA") or "0").replace(",", "."))
@@ -922,10 +1077,11 @@ def _itr_ler(zf: zipfile.ZipFile, nome: str, alvo_keys: set[str], versoes: dict)
             if (row.get("ESCALA_MOEDA") or "").strip().upper() == "MIL" and not cd.startswith("3.99"):
                 val *= 1000.0
             _EK_CNPJ[ek] = cnpj
-            ini = (row.get("DT_INI_EXERC") or "").strip()
-            slot = out.setdefault(ek, {}).setdefault(ref, {"tri": {}, "acum": {}, "foto": {}, "nomes": {}})
+            slot = out.setdefault(ek, {}).setdefault(ref, {"tri": {}, "acum": {}, "foto": {}, "antes": {}, "nomes": {}})
             slot["nomes"][cd] = (row.get("DS_CONTA") or "").strip()
-            if not ini:
+            if antes:
+                slot["antes"][cd] = val
+            elif not ini:
                 slot["foto"][cd] = val
             elif ini[:4] == ref[:4]:
                 if ini[5:] == "01-01":
@@ -960,10 +1116,10 @@ def _itr_seguro(db_path, extras) -> dict:
 
 
 def descobrir_anos_cvm_itr() -> list[int]:
-    """Ano corrente (se a CVM já publicou) e o anterior, que dá os 9 meses para derivar o 4º trimestre."""
+    """Três anos: oito trimestres seguidos para comparar 12 meses com os 12 anteriores, e os 9 meses que dão cada 4º trimestre."""
     from datetime import date
     ano = date.today().year
-    return [ano - 1, ano]
+    return [ano - 2, ano - 1, ano]
 
 
 def coletar_cvm_itr(anos: list[int] | None = None, db_path: str | None = None, tickers_extras: list[str] | None = None,
@@ -995,6 +1151,7 @@ def coletar_cvm_itr(anos: list[int] | None = None, db_path: str | None = None, t
         try:
             with zipfile.ZipFile(zp) as zf:
                 versoes = _itr_versoes(zf, ano)
+                composicao = _composicao(zf, "itr", ano)
                 dados = {}
                 for tipo in ("con", "ind"):
                     partes = {k: _itr_ler(zf, f"itr_cia_aberta_{k}_{tipo}_{ano}.csv", alvo_keys, versoes)
@@ -1002,6 +1159,8 @@ def coletar_cvm_itr(anos: list[int] | None = None, db_path: str | None = None, t
                     for ek in set().union(*[set(v) for v in partes.values()]):
                         if ek in dados:
                             continue  # já veio do consolidado
+                        if tipo == "con" and not any(v for t in ("DRE", "BPA") for s in partes[t].get(ek, {}).values() for k in ("acum", "tri", "foto") for v in s[k].values()):
+                            continue  # consolidado entregue em branco
                         dados[ek] = (tipo, partes)
         except (zipfile.BadZipFile, OSError):
             por_ano[str(ano)] = 0
@@ -1029,7 +1188,7 @@ def coletar_cvm_itr(anos: list[int] | None = None, db_path: str | None = None, t
                     c_dre = contas_padrao(base_dre, nomes) if base_dre else {}
                     c_foto = contas_padrao({**ca, **cp}, nomes)
                     c_fc = contas_padrao(f_acum, nomes) if f_acum else {}
-                    linha = {k: c_dre.get(k) for k in ("receita", "lucro_bruto", "ebit", "lucro_liquido")}
+                    linha = {k: c_dre.get(k) for k in ("receita", "lucro_bruto", "ebit", "lucro_liquido", "lucro_total", "lucro_dividido")}
                     for k in ("fco", "capex"):
                         v = c_fc.get(k)
                         if v is not None and q > 1:
@@ -1037,8 +1196,9 @@ def coletar_cvm_itr(anos: list[int] | None = None, db_path: str | None = None, t
                         linha[k] = v
                     acum_ant = {k: c_fc.get(k) for k in ("fco", "capex")}
                     linha.update({k: c_foto.get(k) for k in ("ativo_total", "ativo_circulante", "caixa", "passivo_circulante",
-                                                             "patrimonio_liquido", "passivo_total", "divida_lp", "divida_total", "lucros_retidos")})
+                                                             "patrimonio_liquido", "pl_controladores", "passivo_total", "divida_lp", "divida_total", "lucros_retidos")})
                     ver, receb = versoes.get((_EK_CNPJ.get(ek, ""), ref), (1, ""))
+                    linha["acoes_emitidas"] = composicao.get((_EK_CNPJ.get(ek, ""), ref))
                     fonte = (f"CVM Dados Abertos (ITR {q}T{ano} {'Consolidado' if tipo == 'con' else 'Individual'}, "
                              f"versão {ver}{', entregue em ' + receb[8:10] + '/' + receb[5:7] + '/' + receb[:4] if receb else ''})")
                     for tk in mapa.get(ek, []):
@@ -1052,6 +1212,12 @@ def coletar_cvm_itr(anos: list[int] | None = None, db_path: str | None = None, t
                     f9 = contas_padrao((dfc.get(set9) or {}).get("acum") or {}, nm9)
                     for tk in mapa.get(ek, []):
                         n_ano += _derivar_q4(conn, tk, ano, acum9, f9, now)
+                    # com os nove meses do ano anterior reapresentados, refaz o 4º trimestre dele na base do DFP
+                    if any((dre[set9].get("antes") or {}).values()):   # a coluna também pode vir em branco (TIM)
+                        antes9 = contas_padrao(dre[set9]["antes"], nm9)
+                        fa9 = contas_padrao((dfc.get(set9) or {}).get("antes") or {}, nm9)
+                        for tk in mapa.get(ek, []):
+                            _derivar_q4(conn, tk, ano - 1, antes9, fa9, now)
         por_ano[str(ano)] = n_ano
         salvos += n_ano
     return {"ok": True, "salvos": salvos, "por_ano": por_ano, "em": now}
@@ -1065,21 +1231,31 @@ def _gravar_trimestre(conn, tk: str, periodo: str, ref: str, l: dict, fonte: str
             receita, lucro_bruto, ebit, lucro_liquido, fco, capex, depreciacao,
             ativo_total, ativo_circulante, passivo_circulante, passivo_total,
             divida_total, divida_lp, caixa, patrimonio_liquido, lucros_retidos,
-            acoes_emitidas, dividendos_pagos, valor_mercado, fonte, status, atualizado_em
-        ) VALUES (?, ?, 'trimestral', ?, 'BRL', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, 'OBSERVADO', ?)
+            acoes_emitidas, dividendos_pagos, valor_mercado, fonte, status, atualizado_em, lucro_total, lucro_dividido, pl_controladores
+        ) VALUES (?, ?, 'trimestral', ?, 'BRL', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'OBSERVADO', ?, ?, ?, ?)
         ON CONFLICT(ticker, periodo, tipo_periodo) DO UPDATE SET
             data_referencia = excluded.data_referencia, receita = excluded.receita, lucro_bruto = excluded.lucro_bruto,
             ebit = excluded.ebit, lucro_liquido = excluded.lucro_liquido, fco = excluded.fco, capex = excluded.capex,
             ativo_total = excluded.ativo_total, ativo_circulante = excluded.ativo_circulante,
             passivo_circulante = excluded.passivo_circulante, passivo_total = excluded.passivo_total,
             divida_total = excluded.divida_total, divida_lp = excluded.divida_lp, caixa = excluded.caixa,
-            patrimonio_liquido = excluded.patrimonio_liquido, lucros_retidos = excluded.lucros_retidos,
+            patrimonio_liquido = excluded.patrimonio_liquido, lucros_retidos = excluded.lucros_retidos, lucro_total = excluded.lucro_total,
+            lucro_dividido = excluded.lucro_dividido, acoes_emitidas = excluded.acoes_emitidas, pl_controladores = excluded.pl_controladores,
             fonte = excluded.fonte, status = excluded.status, atualizado_em = excluded.atualizado_em
         """,
         (tk, periodo, ref, l.get("receita"), l.get("lucro_bruto"), l.get("ebit"), l.get("lucro_liquido"), l.get("fco"), l.get("capex"),
          l.get("ativo_total"), l.get("ativo_circulante"), l.get("passivo_circulante"), l.get("passivo_total"),
-         l.get("divida_total"), l.get("divida_lp"), l.get("caixa"), l.get("patrimonio_liquido"), l.get("lucros_retidos"), fonte, now),
+         l.get("divida_total"), l.get("divida_lp"), l.get("caixa"), l.get("patrimonio_liquido"), l.get("lucros_retidos"), l.get("acoes_emitidas"), fonte, now, l.get("lucro_total"), l.get("lucro_dividido"), l.get("pl_controladores")),
     )
+
+
+def _lucros_mesma_base(linhas: list) -> tuple[list, bool]:
+    """Lucro dos controladores de cada período, ou o total em todos quando algum não separou os minoritários.
+
+    Klabin separa num trimestre e no outro não: somar um lucro sem minoritários com outro que os inclui não dá nenhum dos dois.
+    """
+    mistura = all(x["lucro_total"] is not None for x in linhas) and len({bool(x["lucro_dividido"]) for x in linhas}) == 2
+    return [x["lucro_total" if mistura else "lucro_liquido"] for x in linhas], mistura
 
 
 def _derivar_q4(conn, tk: str, ano: int, acum9: dict, f9: dict, now: str) -> int:
@@ -1091,11 +1267,18 @@ def _derivar_q4(conn, tk: str, ano: int, acum9: dict, f9: dict, now: str) -> int
     for k in ("receita", "lucro_bruto", "ebit", "lucro_liquido"):
         v9 = acum9.get(k)
         l[k] = (a[k] - v9) if a[k] is not None and v9 is not None else None
+    if acum9.get("lucro_total") is not None and a["lucro_total"] is not None:
+        l["lucro_total"] = a["lucro_total"] - acum9["lucro_total"]
+        l["lucro_dividido"] = bool(a["lucro_dividido"] and acum9["lucro_dividido"])
+        if _lucros_mesma_base([a, acum9])[1]:
+            l["lucro_liquido"] = l["lucro_total"]
+    if (l["receita"] or 0) < 0:   # o DFP saiu numa base e o ITR noutra (negócio separado no meio do ano): a diferença não é um trimestre
+        l = {}
     for k in ("fco", "capex"):
         v9 = f9.get(k)
-        l[k] = (a[k] - v9) if a[k] is not None and v9 is not None else None
+        l[k] = (a[k] - v9) if a[k] is not None and v9 is not None and l.get("lucro_liquido") is not None else None
     for k in ("ativo_total", "ativo_circulante", "passivo_circulante", "passivo_total", "divida_total", "divida_lp", "caixa",
-              "patrimonio_liquido", "lucros_retidos"):
+              "patrimonio_liquido", "pl_controladores", "lucros_retidos", "acoes_emitidas"):
         l[k] = a[k]
     _gravar_trimestre(conn, tk, f"{ano}T4", f"{ano}-12-31", l, f"CVM: DFP {ano} − 9 meses do ITR {ano} (4º trimestre derivado)", now)
     return 1
@@ -1113,13 +1296,18 @@ def ttm_oficial(trimestrais: list[dict]) -> dict | None:
     if [idx(t["periodo"]) for t in seq] != [idx(seq[0]["periodo"]) - i for i in range(4)]:
         return None
     out = {k: seq[0].get(k) for k in ("ativo_total", "ativo_circulante", "passivo_circulante", "passivo_total", "divida_total",
-                                      "divida_lp", "caixa", "patrimonio_liquido", "lucros_retidos")}
+                                      "divida_lp", "caixa", "patrimonio_liquido", "pl_controladores", "lucros_retidos", "acoes_emitidas")}
     for k in _CAMPOS_FLUXO:
         vals = [t.get(k) for t in seq]
         out[k] = sum(vals) if all(v is not None for v in vals) else None
+    lucros, com_minoritarios = _lucros_mesma_base([{"lucro_total": None, "lucro_dividido": None, **t} for t in seq])
+    if com_minoritarios:
+        out["lucro_liquido"] = sum(lucros)
+    out["lucro_dividido"] = all(t.get("lucro_dividido") for t in seq)
     p = seq[0]["periodo"]
     out.update(ticker=seq[0]["ticker"], periodo="TTM", tipo_periodo="ttm", moeda="BRL", data_referencia=seq[0]["data_referencia"],
-               ate=f"{p[-1]}T{p[2:4]}", fonte=f"CVM: soma dos trimestres {', '.join(t['periodo'][-1] + 'T' + t['periodo'][2:4] for t in reversed(seq))}")
+               ate=f"{p[-1]}T{p[2:4]}", fonte=f"CVM: soma dos trimestres {', '.join(t['periodo'][-1] + 'T' + t['periodo'][2:4] for t in reversed(seq))}"
+                     + ("; lucro com a parte dos minoritários, que a empresa não separou em todos os trimestres" if com_minoritarios else ""))
     return out
 
 
@@ -1144,13 +1332,13 @@ def sincronizar_balancos_mercado(db_path: str | None = None) -> dict:
         return {"ok": True, "salvos": 0, "aviso": "memória da B3 ainda vazia; tenta de novo na próxima rodada"}
     ano = date.today().year
     cache_dir = os.path.join(BASE_DIR, "data", "cvm_cache")
-    for a in (ano - 1, ano):   # garante os arquivos (ano corrente rebaixa se tiver mais de 3 dias)
+    for a in descobrir_anos_cvm_itr():   # garante os arquivos (ano corrente rebaixa se tiver mais de 3 dias)
         _baixar_cvm(f"https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/itr_cia_aberta_{a}.zip",
                     os.path.join(cache_dir, f"itr_cia_aberta_{a}.zip"), idade_max_dias=3 if a == ano else 40)
     assinatura = json.dumps(sorted(
         (f, os.path.getsize(os.path.join(cache_dir, f)), int(os.path.getmtime(os.path.join(cache_dir, f))))
         for f in os.listdir(cache_dir) if f.startswith(("itr_cia_aberta_", "dfp_cia_aberta_")) and f.endswith(".zip")
-    ) + [len(mapa)])
+    ) + [len(mapa), "contas-5"])   # o sufixo muda quando a leitura das contas muda, para refazer o que já foi gravado
     with conectar(db_path) as conn:
         r = conn.execute("SELECT valor FROM config WHERE chave = 'balancos_mercado_assinatura'").fetchone()
     if r and r["valor"] == assinatura:

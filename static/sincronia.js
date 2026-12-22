@@ -180,7 +180,7 @@
       const mostrar = xs.slice(0, 8);
       el.hidden = false;
       el.innerHTML = `<div class="st-titulo">Achei ${xs.length} empresas que parecem ter trocado de ticker</div>
-        <p class="st-nota">Se for a mesma empresa, o histórico de preço e de proventos do ticker antigo passa a contar no novo (anos seguidos pagando, bola de neve). Confira o nome e o preço na troca.</p>
+        <p class="st-nota">Se for a mesma empresa, o histórico de preço e de proventos do ticker antigo passa a contar no novo (anos seguidos pagando, simulação). Confira o nome e o preço na troca.</p>
         ${mostrar.map((x) => `<div class="st-linha" data-a="${escT(x.antigo)}" data-n="${escT(x.novo)}">
           <span class="st-par"><b>${escT(x.antigo)}</b> → <b>${escT(x.novo)}</b> <em>${dataBr(x.data)}</em></span>
           <span class="st-nome">${escT(x.nota)}</span>

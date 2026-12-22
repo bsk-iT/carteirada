@@ -1,5 +1,7 @@
 /* Gráfico interativo, seletor de benchmarks e cabeçalho que ordena (graficos.js, rentabilidade.js). */
 .gr-tela { position: relative; margin: 14px 68px 30px 0; cursor: crosshair; touch-action: pan-y; }
+.gr-tela.barras { container-type: inline-size; }
+@container (max-width: 640px) { .gr-x.denso { display: none; } }
 .gr-tela:focus-visible { outline: 2px solid var(--amber); outline-offset: 6px; }
 .gr-tela svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .gr-tela path, .gr-tela line { vector-effect: non-scaling-stroke; }
@@ -16,6 +18,8 @@
 .gr-y, .gr-x { position: absolute; font-family: var(--font-board); font-size: 12px; color: var(--text-2); white-space: nowrap; pointer-events: none; }
 .gr-y { left: calc(100% + 8px); transform: translateY(-50%); }
 .gr-x { bottom: -24px; transform: translateX(-50%); }
+.gr-com-sub .gr-tela { margin-bottom: 48px; }
+.gr-com-sub .gr-x { bottom: -42px; white-space: pre; text-align: center; line-height: 1.4; }
 .gr-x.ini { transform: none; }
 .gr-x.fim { transform: translateX(-100%); }
 .gr-vazio { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
@@ -75,6 +79,19 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 .fii-pares tbody th small { display: block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 12px; font-weight: 400; }
 .fii-pares tbody .link-btn { font-weight: 600; min-height: 28px; }
 .fii-pares :is(.fii-pares-eu, .fii-pares-med) :is(th, td) { background: var(--surface-2); font-weight: 600; }
+
+.bl-tab th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.bl-tab .ind-linha.on th { background: var(--surface-2); }
+.bl-tab .bl-grupo th { padding-top: 16px; font-weight: 650; color: var(--text); }
+.bl-tab .bl-grupo span { position: sticky; left: 12px; }
+.bl-tab .link-btn { white-space: nowrap; min-height: 28px; text-align: left; }
+.ac-tem table { width: 100%; min-width: 0; table-layout: fixed; }
+.ac-tem tbody th { white-space: normal; overflow-wrap: anywhere; }
+.ac-tem tbody th small { max-width: 100%; }
+.ac-tem thead th:nth-child(2) { width: 88px; }
+.ac-tem thead th:nth-child(3) { width: 124px; }
+.bl-demos { flex-wrap: wrap; margin: 12px 0; }
+.bl-raiz td { font-weight: 650; }
 
 /* z-index abaixo do menu e das janelas; a pastilha de sincronia ocupa o canto, por isso ele fica acima dela */
 .ir-topo {

@@ -647,6 +647,9 @@ def _migrar_v2(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    _garantir_coluna(conn, "demonstracoes", "lucro_total", "REAL")   # com a parte dos minoritários
+    _garantir_coluna(conn, "demonstracoes", "lucro_dividido", "INTEGER")   # 1 = a empresa informou a parte de cada um
+    _garantir_coluna(conn, "demonstracoes", "pl_controladores", "REAL")   # patrimônio sem a parte dos minoritários: é o do P/VP
     cols_msig = {r["name"] for r in conn.execute("PRAGMA table_info(mercado_sinais)").fetchall()}
     if "ativo" not in cols_msig:
         conn.execute("ALTER TABLE mercado_sinais ADD COLUMN ativo INTEGER NOT NULL DEFAULT 1")

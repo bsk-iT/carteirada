@@ -103,7 +103,7 @@
       </tr>${sub}`;
     }).join("");
     return `<div class="fii-a-tabela-wrap"><table class="fii-a-tabela">
-      <caption>Comparativo na janela comum de cada série (retorno total do fundo, com reinvestimento)</caption>
+      <caption>Comparativo na janela comum de cada série (retorno total de ${e(d.ticker)}, com reinvestimento)</caption>
       <thead><tr><th scope="col">Série</th><th scope="col">Janela</th><th scope="col">Retorno</th><th scope="col">Retorno real</th><th scope="col">CAGR</th><th scope="col">Volatilidade</th><th scope="col">Melhor ano</th><th scope="col">Pior ano</th><th scope="col">Sharpe</th><th scope="col">Sortino</th><th scope="col">Ulcer</th><th scope="col">Drawdown máximo</th><th scope="col">Recuperação</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
   }
@@ -240,10 +240,10 @@
             <strong>O índice escolhido vira a régua da página</strong>
             <p>Ao trocar, ${e(tk)} passa a ser comparado com ele em:</p>
             <ul><li>Acumulação, Quedas e Janelas móveis: a segunda linha dos gráficos.</li>
-              <li>Distribuição dos retornos: quantas vezes o fundo ganhou do índice.</li>
+              <li>Distribuição dos retornos: quantas vezes ${e(tk)} ganhou do índice.</li>
               <li>Risco e correlação: correlação e beta.</li>
               <li>Mapa mensal: o número de baixo, a diferença e o percentual.</li></ul>
-            <p>Os números do próprio fundo não mudam. CDI, IPCA, IFIX e Ibovespa ficam sempre no comparativo; outro índice entra como linha extra.</p>
+            <p>Os números de ${e(tk)} não mudam. CDI, IPCA, IFIX e Ibovespa ficam sempre no comparativo; outro índice entra como linha extra.</p>
             <p>Em Outros índices, marque quantos quiser: eles entram como linhas a mais nos gráficos, no comparativo e na correlação, sem mudar a régua.</p>
             <p>De e Até mudam o período de tudo.</p>
           </div>

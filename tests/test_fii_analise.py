@@ -72,6 +72,16 @@ class TestContrato(Base):
         self.assertAlmostEqual(r["preco"]["retorno_comparavel_pct"], 100 * (self.c[-1] / self.c[504] - 1), delta=0.01)
         self.assertTrue(any("comparável a partir de" in x for x in r["lacunas"]))
 
+    def test_preco_antigo_arredondado_para_zero_sai_da_analise(self):
+        self.pagina["c"] = [0.0] * 300 + self.c[300:]
+        self.pagina["a"] = [0.0] * 300 + self.a[300:]
+        r = F.analise("PETR4", indice="CDI")
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["periodo"]["preco_inicio"], self.datas[300])
+        self.assertTrue(any("abaixo de R$ 0,01" in x for x in r["lacunas"]))
+        self.pagina["c"] = self.pagina["a"] = [0.001, 0.009] * (len(self.datas) // 2)
+        self.assertIn("sem precisão", F.analise("PETR4", indice="CDI")["erro"])
+
     def test_desde_depois_do_total_desde(self):
         r = F.analise("HGLG11", "CDI", desde=self.datas[1512])
         self.assertTrue(r["ok"], r)

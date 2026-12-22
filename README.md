@@ -95,7 +95,7 @@ O Carteirada junta num programa só o que o investidor costuma abrir em cinco ab
 - **Início:** patrimônio com gráfico, camadas da carteira (renda variável, exterior e renda fixa), maiores posições, o que pode acontecer com a sua carteira agora e as notícias do dia.
 - **Carteira:** posições por classe, compras e vendas, proventos recebidos e a receber, imposto e metas. O extrato da B3 (Área do Investidor) entra por planilha e a carteira é montada a partir dele.
 - **Oportunidades:** descobertas do dia e radar de dividendos.
-- **Mercado:** a B3 inteira para explorar, as pagadoras da bolsa, a lente dos lobos e as crises com os documentos da época. Cada ativo tem página própria com resumo, indicadores, resultados, dividendos, bola de neve, estratégias, lobos, crises e concorrentes.
+- **Mercado:** a B3 inteira para explorar, as pagadoras da bolsa, a lente dos lobos e as crises com os documentos da época. Cada ativo tem página própria com resumo, indicadores, resultados, dividendos, simulação, estratégias, lobos, crises e concorrentes.
 - **Trader:** representação de estudo do pregão, inspirada na antiga corbeille (o pregão de viva-voz): negócio a negócio com o atraso da B3, gráfico técnico, opções, backtest e replay. Não é plataforma para operar.
 - **Estratégias:** 24 métodos (All Weather, Permanent Portfolio, Dividend Growth, GARP e outros) comparados com a sua carteira regra por regra, criador de regras próprias e carteiras de teste.
 - **Alertas:** avisos no app, por e-mail e no WhatsApp, e uma porta para o seu próprio robô consultar a carteira.

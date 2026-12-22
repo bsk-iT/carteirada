@@ -323,10 +323,18 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     datas_all = [str(x)[:10] for x in p["t"]]
     c_all = [float(x) for x in p.get("c") or []]
     a_all = [float(x) for x in p.get("a") or []]
+    lacunas: list[str] = []
+    if len(datas_all) == len(c_all) == len(a_all):
+        # antes do Real o preço ajustado cai a frações de centavo; com 4 casas, o arredondamento vira retorno falso
+        corte = max((i + 1 for i, par in enumerate(zip(c_all, a_all)) if min(par) < 0.01), default=0)
+        if corte == len(datas_all):
+            return {"ok": False, "erro": f"O preço ajustado de {tk} fica abaixo de R$ 0,01, sem precisão para calcular retorno."}
+        if corte:
+            datas_all, c_all, a_all = datas_all[corte:], c_all[corte:], a_all[corte:]
+            lacunas.append(f"A análise começa em {_br(datas_all[0])}: antes disso o preço ajustado fica abaixo de R$ 0,01, "
+                           "sem precisão para calcular retorno.")
     if not (len(datas_all) == len(c_all) == len(a_all)) or min(c_all + a_all) <= 0:
         return {"ok": False, "erro": f"Série local de {tk} veio incompleta (datas/preço/retorno total desencontrados)."}
-
-    lacunas: list[str] = []
     if "total_desde" not in p:
         total_desde = _data(datas_all[0])
         if not p.get("proventos"):
@@ -504,7 +512,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
                       "inicio": datas[0], "fim": fim_real, "motivo": None}
         if fim_real < datas[-1]:
             lacunas.append(f"Retorno real e IPCA vão até {_br(fim_real)} (último IPCA publicado); "
-                           f"o fundo segue até {_br(datas[-1])} no bloco nominal.")
+                           f"{tk} segue até {_br(datas[-1])} no bloco nominal.")
     else:
         lacunas.append("Retorno real: sem IPCA cobrindo a janela total; o bloco real fica indisponível.")
 

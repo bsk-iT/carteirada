@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
-        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|etf|graficos|rentabilidade)\.(css|js)", p):
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|etf|graficos|rentabilidade)\.(css|js)", p):
             mime = "text/css" if p.endswith(".css") else "application/javascript"
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
@@ -757,6 +757,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(composicao(tk, (qs.get("trimestre") or [""])[0]))
             from fii_rendimentos import rendimentos
             return self._send_json(rendimentos(tk))
+        if p in ("/api/acao/empresa", "/api/acao/balancos", "/api/acao/demonstrativo", "/api/acao/quem-tem"):
+            tk = (qs.get("ticker") or [""])[0].strip().upper()
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk):
+                return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
+            import acao_cvm
+            if p == "/api/acao/demonstrativo":
+                return self._send_json(acao_cvm.demonstrativo(tk, (qs.get("doc") or [""])[0], (qs.get("ref") or [""])[0]))
+            return self._send_json({"empresa": acao_cvm.empresa, "balancos": acao_cvm.balancos, "quem-tem": acao_cvm.quem_tem}[p.rsplit("/", 1)[1]](tk))
         if p in ("/api/etf/ficha", "/api/etf/carteira", "/api/etf/similares"):
             tk = (qs.get("ticker") or [""])[0].strip().upper()
             if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk):

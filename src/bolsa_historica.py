@@ -129,6 +129,8 @@ def conectar(caminho: str | None = None) -> sqlite3.Connection:
             PRIMARY KEY (ticker, data)
         );
         CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
+        -- papel cotado por lote (Raízen: preço de 100 ações). Só guarda quem tem fator diferente de 1
+        CREATE TABLE IF NOT EXISTS fator_cotacao (ticker TEXT PRIMARY KEY, fator INTEGER NOT NULL);
         -- dias em que a B3 marcou o papel como "ex-provento" (ED, EJ, ER, EDJ...): prova que houve provento
         -- mesmo onde nenhuma fonte guardou o valor (anos 80 e 90)
         CREATE TABLE IF NOT EXISTS marca_ex (ticker TEXT NOT NULL, data INTEGER NOT NULL, marca TEXT, PRIMARY KEY (ticker, data)) WITHOUT ROWID;
@@ -178,8 +180,55 @@ def interpretar_linha(linha: str) -> tuple | None:
         int(linha[147:152]), float(int(linha[152:170])),
         int(linha[170:188]) / 100.0 / _divisor_moeda(d),
         # metadados do ativo
-        linha[27:39].strip(), linha[39:49].strip(), linha[10:12], linha[230:242].strip(),
+        linha[27:39].strip(), linha[39:49].strip(), linha[10:12], linha[230:242].strip(), fator,
     )
+
+
+_FATORES: dict = {"em": 0.0, "mapa": {}}
+
+
+def fator_cotacao(ticker: str) -> int:
+    """Quantas ações o preço anunciado na bolsa representa. Quase sempre 1; as fontes de cotação não dividem pelo lote."""
+    if time.time() - _FATORES["em"] > 600 and os.path.isfile(caminho_banco()):
+        try:
+            conn = conectar()
+            try:
+                _FATORES["mapa"] = {r[0]: r[1] for r in conn.execute("SELECT ticker, fator FROM fator_cotacao")}
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+        _FATORES["em"] = time.time()
+    return _FATORES["mapa"].get(ticker.strip().upper(), 1)
+
+
+_EX_HOJE: dict = {"em": 0.0, "dia": None, "mapa": {}}
+
+
+def variacao_oficial(ticker: str, preco: float | None, variacao: float | None) -> float | None:
+    """Variação do dia como a B3 publica: no dia em que o papel fica ex, o provento sai do fechamento anterior.
+
+    `variacao` é a de fontes que comparam com o fechamento cheio; PETR4 ex de R$ 1,04 mostrava −1,9% num dia de +0,6%.
+    JCP sai líquido do imposto de 17,5%.
+    """
+    if not preco or variacao is None or not os.path.isfile(caminho_banco()):
+        return variacao
+    from preco import sessao_b3
+    dia = int(sessao_b3()["dia"].strftime("%Y%m%d"))
+    if _EX_HOJE["dia"] != dia or time.time() - _EX_HOJE["em"] > 600:
+        try:
+            conn = conectar()
+            try:
+                linhas = conn.execute("""SELECT ticker, fonte, SUM(CASE WHEN tipo = 'jcp' THEN valor * 0.825 ELSE valor END) FROM evento WHERE data_ex = ? AND valor > 0
+                    AND tipo IN ('dividendo', 'jcp', 'rendimento', 'amortizacao') GROUP BY ticker, fonte ORDER BY fonte = 'fundamentus'""", (dia,)).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            linhas = []
+        _EX_HOJE.update(em=time.time(), dia=dia, mapa={r[0]: r[2] for r in linhas})   # o mesmo provento vem de duas fontes: vale o Fundamentus
+    provento = _EX_HOJE["mapa"].get(ticker.strip().upper())
+    base = preco / (1 + variacao / 100) - provento if provento and variacao > -100 else 0
+    return round((preco / base - 1) * 100, 2) if base > 0 else variacao
 
 
 def marca_provento(especificacao: str) -> str | None:
@@ -226,7 +275,7 @@ def importar_marcas(caminho_zip: str, conn: sqlite3.Connection) -> int:
 
 def importar_arquivo(caminho_zip: str, conn: sqlite3.Connection, ao_progresso=None) -> dict:
     """Lê um ZIP COTAHIST (anual ou diário) e grava os pregões à vista. Retorna estatísticas."""
-    regs, meta, pares, marcas, bonus = [], {}, {}, [], []
+    regs, meta, pares, marcas, bonus, fatores = [], {}, {}, [], [], {}
     linhas = 0
     with zipfile.ZipFile(caminho_zip) as z:
         nome = z.namelist()[0]
@@ -246,11 +295,13 @@ def importar_arquivo(caminho_zip: str, conn: sqlite3.Connection, ao_progresso=No
                 m = meta.get(tk)
                 if m is None:
                     meta[tk] = [r[10], r[11], r[12], r[13], d, d]
+                    fatores[tk] = r[14]
                 else:
                     if d < m[4]:
                         m[4] = d
                     if d >= m[5]:
                         m[5] = d
+                        fatores[tk] = r[14]
                         m[0], m[1], m[2] = r[10], r[11], r[12]
                         if r[13]:
                             m[3] = r[13]
@@ -264,6 +315,12 @@ def importar_arquivo(caminho_zip: str, conn: sqlite3.Connection, ao_progresso=No
                 if ao_progresso and linhas % 50000 == 0:
                     ao_progresso(linhas)
     with conn:
+        # arquivo antigo reimportado não apaga o fator de hoje
+        atual = {r[0]: r[1] for r in conn.execute("SELECT ticker, ultimo_pregao FROM ativo_b3")}
+        novos = [(tk, f) for tk, f in fatores.items() if meta[tk][5] >= (atual.get(tk) or 0)]
+        conn.executemany("DELETE FROM fator_cotacao WHERE ticker = ?", [(tk,) for tk, f in novos if f == 1])
+        conn.executemany("INSERT OR REPLACE INTO fator_cotacao VALUES (?,?)", [(tk, f) for tk, f in novos if f != 1])
+        _FATORES["em"] = 0.0
         conn.executemany("INSERT OR REPLACE INTO pregao VALUES (?,?,?,?,?,?,?,?,?,?)", regs)
         conn.executemany(
             """INSERT INTO ativo_b3 (ticker, nome, especificacao, codbdi, isin, primeiro_pregao, ultimo_pregao)

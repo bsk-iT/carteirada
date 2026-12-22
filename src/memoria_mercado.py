@@ -39,7 +39,8 @@ TV_COLUMNS = [
     "net_margin", "operating_margin", "debt_to_equity",
     "current_ratio", "earnings_per_share_basic_ttm",
     "earnings_per_share_diluted_yoy_growth_ttm", "total_revenue_yoy_growth_ttm",
-    "free_cash_flow_ttm", "dividends_per_share_fq",
+    "free_cash_flow_ttm", "dividends_per_share_fq", "ebit_ttm", "enterprise_value_current",
+    "net_income_ttm", "total_equity_fq",
 ]
 
 # Equivalências e apelidos conhecidos do mercado brasileiro (enriquecem a busca local)
@@ -190,7 +191,7 @@ def classificar_instrumento_b3(ticker: str, tipo_tv: str, subtipo_tv: str, desc:
 
     if tp == "dr" or re.search(r"(32|33|34|35|39)$", t):
         return "bdr", "BDR"
-    if t.endswith("11") and _eh_unit_cvm(t):
+    if st == "unit" or t.endswith("11") and _eh_unit_cvm(t):
         return "acao_br", "UNIT"
     if st == "etf" or " etf" in f" {dl}" or "ishares" in dl or "it now" in dl or "index fundo" in dl:
         return "etf", "ETF"
@@ -337,7 +338,7 @@ def sincronizar_memoria_mercado(
             r["ticker"]: dict(r)
             for r in conn.execute(
                 """
-                SELECT f.ticker, f.pl, f.pvp, f.dy_pct, f.roe, f.roic, f.margem_liquida, f.div_pl, f.graham_margem_pct
+                SELECT f.ticker, f.pl, f.pvp, f.dy_pct, f.roe, f.roic, f.margem_liquida, f.div_pl, f.graham_margem_pct, f.fonte
                 FROM mercado_fundamentos_historicos f
                 INNER JOIN (
                     SELECT ticker, MAX(data_ref) AS md FROM mercado_fundamentos_historicos WHERE data_ref < ? GROUP BY ticker
@@ -355,6 +356,9 @@ def sincronizar_memoria_mercado(
     rows_ev = []
     rows_radar_cache = []
 
+    from bolsa_historica import fator_cotacao, variacao_oficial
+    from identidade import identificar_ativo
+    from radar_inteligente import indicadores_da_b3
     import etf_cvm
     try:
         etf_cvm.fundos_b3(baixar=registros_override is None)
@@ -385,6 +389,10 @@ def sincronizar_memoria_mercado(
             if ev["classe"] in ("acao_br", "bdr"):
                 classe, subtipo = ev["classe"], ev["subtipo"]
         setor = _traduzir_setor(str(r.get("sector") or ""), classe, desc_norm)
+        if classe == "acao_br":   # o TradingView põe locadora e construtora em "Financeiro"; vale o cadastro da CVM
+            ident = identificar_ativo(tk, nome=desc, classe=classe, setor_informado=setor)
+            if ident["setor_id"] != "outros":
+                setor = ident["setor_nome"]
         subsetor = str(r.get("industry") or "").strip()
         cnpj = str(r.get("cnpj") or "").strip()
         apelido = APELIDOS_PREFIXO.get(tk[:4], "")
@@ -405,6 +413,11 @@ def sincronizar_memoria_mercado(
         rsi14 = _f(r.get("RSI"))
         sma50 = _f(r.get("SMA50"))
         sma200 = _f(r.get("SMA200"))
+        lote = fator_cotacao(tk)
+        if lote > 1:   # preço anunciado por lote: tudo no app é por ação
+            preco, max52, min52, sma50, sma200 = (v / lote if v is not None else None for v in (preco, max52, min52, sma50, sma200))
+        if registros_override is None:
+            var_pct = variacao_oficial(tk, preco, var_pct)
 
         if preco is None or preco <= 0:
             st_neg = "SEM_PRECO"
@@ -457,6 +470,14 @@ def sincronizar_memoria_mercado(
         cresc_l = _f(r.get("earnings_per_share_diluted_yoy_growth_ttm") if "earnings_per_share_diluted_yoy_growth_ttm" in r else r.get("cresc_lucro_yoy"))
         cresc_r = _f(r.get("total_revenue_yoy_growth_ttm") if "total_revenue_yoy_growth_ttm" in r else r.get("cresc_receita_yoy"))
         fcf = _f(r.get("free_cash_flow_ttm") if "free_cash_flow_ttm" in r else r.get("fcf"))
+        ebit, ev = _f(r.get("ebit_ttm")), _f(r.get("enterprise_value_current"))
+        ebit_ev = ebit / ev * 100.0 if ebit is not None and ev and ev > 0 else None
+        if classe == "bdr" and "net_income_ttm" in r:
+            # por BDR a fonte erra a proporção (AAPL34 com P/L de 42 mil): a conta sai da empresa inteira
+            ll, patr = _f(r["net_income_ttm"]), _f(r.get("total_equity_fq"))
+            pl = mcap / ll if mcap and ll and ll > 0 else None
+            pvp = mcap / patr if mcap and patr and patr > 0 else None
+            lpa = preco / pl if preco and pl else None
 
         vpa = (preco / pvp) if (preco and pvp and abs(pvp) > 1e-9) else None
         graham_vi = None
@@ -469,6 +490,19 @@ def sincronizar_memoria_mercado(
         teto_bazin = round(dpa_12m / 0.06, 2) if (dpa_12m and dpa_12m > 0) else None
         margem_bazin = round(((teto_bazin - preco) / teto_bazin) * 100.0, 2) if (teto_bazin and teto_bazin > 0 and preco and preco > 0) else None
         payout_est = round((dpa_12m / lpa) * 100.0, 2) if (dpa_12m is not None and lpa and lpa > 0) else None
+        fonte_f = fonte
+        if registros_override is None and preco and classe in ("acao_br", "fii", "fiagro", "fi_infra"):
+            # o balanço da CVM e os proventos da B3 vencem o terceiro: a varredura e a ficha mostram o mesmo número
+            x = indicadores_da_b3(tk, classe, preco, {
+                "pl": pl, "pvp": pvp, "dy_pct": dy, "roe": roe, "roic": roic, "margem_liquida": ml, "margem_ebit": mo, "div_pl": div_pl,
+                "liquidez_corrente": lc, "lpa": lpa, "vpa": vpa, "cresc_lucro_yoy": cresc_l, "cresc_receita_yoy": cresc_r, "ebit_ev": ebit_ev,
+                "fcf": fcf, "graham_vi": graham_vi, "graham_margem_pct": graham_margem, "preco_teto_bazin": teto_bazin,
+                "margem_bazin_pct": margem_bazin, "dpa_12m": dpa_12m}, db_path=db_path)
+            pl, pvp, dy, roe, roic, ml, mo, div_pl = (x.get(k) for k in ("pl", "pvp", "dy_pct", "roe", "roic", "margem_liquida", "margem_ebit", "div_pl"))
+            lc, lpa, vpa, cresc_l, cresc_r, ebit_ev, fcf = (x.get(k) for k in ("liquidez_corrente", "lpa", "vpa", "cresc_lucro_yoy", "cresc_receita_yoy", "ebit_ev", "fcf"))
+            graham_vi, graham_margem, teto_bazin, margem_bazin, dpa_12m = (x.get(k) for k in ("graham_vi", "graham_margem_pct", "preco_teto_bazin", "margem_bazin_pct", "dpa_12m"))
+            payout_est = round(dpa_12m / lpa * 100.0, 2) if dpa_12m is not None and lpa and lpa > 0 else None
+            fonte_f = x.get("fonte") or fonte
 
         tem_fund = any(x is not None for x in (pl, pvp, roe, roic, ml, lpa, fcf))
         if tem_fund:
@@ -494,9 +528,9 @@ def sincronizar_memoria_mercado(
                 round(vpa, 4) if vpa is not None else None,
                 round(cresc_l, 2) if cresc_l is not None else None,
                 round(cresc_r, 2) if cresc_r is not None else None,
-                round(100.0 / pl, 2) if (pl and pl > 0) else None,
+                round(ebit_ev, 2) if ebit_ev is not None else None,
                 fcf, graham_vi, graham_margem, teto_bazin, margem_bazin, None, None,
-                fonte, d_ref, now,
+                fonte_f, d_ref, now,
             ))
 
         # Alimenta radar_dividendos_cache tambem (retrocompatibilidade total com V3.1)
@@ -525,7 +559,7 @@ def sincronizar_memoria_mercado(
             if abs(v_px) >= 3.0:
                 rows_alt.append((d_ref, tk, "preco", pc["preco"], preco, round(v_px, 2), "ALTA_PRECO" if v_px > 0 else "QUEDA_PRECO", now))
         pf = prev_fund.get(tk)
-        if pf:
+        if pf and pf["fonte"] == fonte_f:   # trocar de fonte não é mudança da empresa
             for campo, v_now, lim in (
                 ("dy_pct", dy, 0.5), ("pl", pl, 1.5), ("pvp", pvp, 0.15),
                 ("roe", roe, 2.0), ("roic", roic, 2.0), ("margem_liquida", ml, 2.0),

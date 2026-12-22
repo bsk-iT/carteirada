@@ -8,6 +8,9 @@ import math
 from demonstracoes import carregar_demonstracao
 from identidade import identificar_ativo
 
+# setores que a Magic Formula deixa de fora: banco e concessão regulada têm outra estrutura de capital
+FORA_DA_MAGIC = {"bancos", "seguradoras", "servicos_financeiros", "energia_eletrica", "saneamento"}
+
 
 def _safe_div(num: float | None, den: float | None) -> float | None:
     if num is None or den is None or abs(den) < 1e-12:
@@ -143,8 +146,7 @@ def avaliar_buffett(ticker: str, demo: dict, ident: dict) -> dict:
 
     ll = ttm.get("lucro_liquido")
     fco = ttm.get("fco")
-    capex = ttm.get("capex")  # geralmente negativo na DFC
-    deprec = ttm.get("depreciacao")
+    capex = ttm.get("capex")  # saída de caixa: negativo na DFC
     fcf = ext.get("fcf")
 
     # Conversao de lucro em caixa (FCO / LL)
@@ -154,13 +156,12 @@ def avaliar_buffett(ticker: str, demo: dict, ident: dict) -> dict:
     # Nota contabil: FCO ja inclui LL + D&A - Delta_CG; logo FCO - |Capex| aproxima OE sem dupla contagem de D&A.
     oe = None
     oe_status = "INDISPONIVEL"
-    oe_nota = "Capex de manutenção não divulgado separadamente; dados de FCO/Capex ausentes."
+    oe_nota = "A empresa não separa o gasto com imobilizado no fluxo de caixa entregue à CVM."
     if fco is not None and capex is not None:
-        capex_abs = abs(capex)
-        oe = fco - capex_abs
+        oe = fco + capex
         oe_status = "ESTIMADO"
         oe_nota = (
-            "Estimado via FCO − |Capex total| (evitando dupla contagem de D&A e ΔCG já refletidos no FCO). "
+            "Estimado via FCO − |Capex total|, com imobilizado, intangível e ativos de concessão (D&A e ΔCG já estão no FCO). "
             "Capex de manutenção isolado não é divulgado em balanços padronizados."
         )
     elif fcf is not None:
@@ -434,7 +435,7 @@ def avaliar_altman(ticker: str, demo: dict, ident: dict) -> dict:
         },
         "como_calculamos": {
             "formula": "Z = 1,2·X1 + 1,4·X2 + 3,3·X3 + 0,6·X4 + 1,0·X5",
-            "substituicao": f"Z = 1,2({x1:.3f}) + 1,4({x2:.3f}) + 3,3({x3:.3f}) + 0,6({x4:.3f}) + 1,0({x5:.3f}) = {z:.3f}",
+            "substituicao": f"Z = 1,2({x1:.3f}) + 1,4({x2:.3f}) + 3,3({x3:.3f}) + 0,6({x4:.3f}) + 1,0({x5:.3f}) = {z:.2f}",
             "fonte": t0.get("fonte") or "SQLite local",
             "premissas": "Calibrado originalmente em empresas industriais listadas nos EUA.",
             "limitacoes": "Não representa probabilidade percentual direta de falência; não aplicável a bancos, seguradoras ou FIIs.",
@@ -448,12 +449,12 @@ def avaliar_altman(ticker: str, demo: dict, ident: dict) -> dict:
 
 def avaliar_greenblatt(ticker: str, demo: dict, ident: dict) -> dict:
     """Joel Greenblatt — Magic Formula (Earnings Yield = EBIT/EV e Return on Capital = ROIC)."""
-    if ident.get("eh_financeiro"):
+    if ident.get("eh_financeiro") or ident.get("setor_id") in FORA_DA_MAGIC:
         return {
             "metodologia": "Joel Greenblatt (Magic Formula)",
             "tipo": "matematica",
             "status": "NAO_APLICAVEL",
-            "motivo": "A Magic Formula exclui instituições financeiras e utilidades reguladas por estrutura de capital distinta.",
+            "motivo": "A Magic Formula exclui instituições financeiras e concessões reguladas (energia e saneamento), que têm outra estrutura de capital.",
         }
     t0 = demo.get("ttm") or {}
     ext = demo.get("extras") or {}
@@ -521,7 +522,7 @@ def memoria_b3(ticker: str) -> dict | None:
         return None
     completos = [a for a in r.get("anos") or [] if not a.get("parcial")]
     ult5 = completos[-5:]
-    dpa5 = sum(a["valor"] for a in ult5) / len(ult5) if len(ult5) == 5 else None
+    dpa5 = r.get("dpa_medio_5a")
     preco, quando, fonte_preco = r["preco"], None, "fechamento oficial da B3"
     try:
         from preco import preco_atual
@@ -560,11 +561,11 @@ def avaliar_bazin(ticker: str, demo: dict, b3: dict | None = None) -> dict:
         "referencia": "Bazin, D. (1992). Faça Fortuna com Ações Antes que Seja Tarde.",
     }
     ext = demo.get("extras") or {}
-    if b3 and (b3.get("dpa_medio_5a") or b3.get("dpa_12m")):
+    if b3 and (b3.get("dpa_medio_5a") is not None or b3.get("dpa_12m") is not None):
         preco = float(b3["preco"])
         dpa5, dpa12 = b3.get("dpa_medio_5a"), b3.get("dpa_12m")
-        dpa = dpa5 if dpa5 else dpa12
-        regua = "média dos 5 últimos anos" if dpa5 else "últimos 12 meses (menos de 5 anos de histórico)"
+        dpa = dpa12 if dpa5 is None else dpa5   # zero é cinco anos sem pagar, não falta de histórico
+        regua = "média dos 5 últimos anos" if dpa5 is not None else "últimos 12 meses (menos de 5 anos de histórico)"
         teto = dpa / 0.06 if dpa and dpa > 0 else 0.0
         teto12 = dpa12 / 0.06 if dpa12 and dpa12 > 0 else None
         margem = (teto - preco) / teto * 100.0 if teto > 0 else None
@@ -572,7 +573,7 @@ def avaliar_bazin(ticker: str, demo: dict, b3: dict | None = None) -> dict:
         return {
             **base,
             "status": "CALCULADO" if teto > 0 else "NAO_APLICAVEL",
-            "motivo": "" if teto > 0 else "O papel não pagou proventos no período.",
+            "motivo": "" if teto > 0 else f"O papel não pagou proventos no período ({regua}).",
             "preco": round(preco, 2),
             "dividendo_por_acao_est": round(dpa, 4),
             "dividend_yield_pct": round(dpa / preco * 100, 2) if preco else None,
@@ -602,7 +603,8 @@ def avaliar_bazin(ticker: str, demo: dict, b3: dict | None = None) -> dict:
     margem = ((preco_teto - preco) / preco_teto * 100.0) if preco_teto > 0 else None
     return {
         **base,
-        "status": "CALCULADO",
+        "status": "CALCULADO" if preco_teto > 0 else "NAO_APLICAVEL",
+        "motivo": "" if preco_teto > 0 else "O papel não pagou proventos nos últimos 12 meses.",
         "dividend_yield_pct": round(dy, 2),
         "dividendo_por_acao_est": round(dpa, 2),
         "preco_teto": round(preco_teto, 2),
@@ -823,6 +825,8 @@ def cruzar_lentes_empresa(ticker: str, classe: str = "acao_br", setor: str = "",
     if classe in ("fii", "fiagro", "fip", "pendente"):
         return _lentes_de_fundo(tk, ident, b3)
     demo = carregar_demonstracao(tk, db_path=db_path, preco_ref=(b3 or {}).get("preco"))
+    if (b3 or {}).get("dy_12m") is not None:
+        demo["extras"]["dy_pct"] = b3["dy_12m"]
 
     graham = avaliar_graham(tk, demo, ident)
     buffett = avaliar_buffett(tk, demo, ident)

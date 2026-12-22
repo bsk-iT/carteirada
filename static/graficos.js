@@ -17,7 +17,8 @@
   }
 
   /* o: {x, series: [{id, nome, cor, v, tracejada, area, linha}], fmt, fmtEixo, titulo(x), eixoX(x), empilhar, maximo, zero, altura, aria, ocultas: Set, marcar,
-     barras, parciais: Set de x com barra atenuada, nota(x)}. Em `barras`, série com `linha` é desenhada por cima como linha. */
+     barras, parciais: Set de x com barra atenuada, nota(x)}. Em `barras`, série com `linha` é desenhada por cima como linha.
+     `cor` pode ser função do valor (lucro verde, prejuízo vermelho). */
   function montar(el, o) {
     if (!el) return;
     const MAX = 700, ocultas = o.ocultas || new Set();
@@ -25,12 +26,12 @@
     for (let i = 0; i < o.x.length; i += passo) idx.push(i);
     if (idx.length && idx.at(-1) !== o.x.length - 1) idx.push(o.x.length - 1);
     const x = idx.map((i) => o.x[i]), n = x.length;
-    const series = o.series.map((s) => ({ ...s, v: idx.map((i) => s.v[i] ?? null) }));
+    const series = o.series.map((s) => ({ ...s, cor: typeof s.cor === "function" ? s.cor(1) : s.cor, corDe: typeof s.cor === "function" ? s.cor : () => s.cor, v: idx.map((i) => s.v[i] ?? null) }));
     const titulo = o.titulo || String, eixoX = o.eixoX || titulo, fmtEixo = o.fmtEixo || o.fmt;
     if (n < (o.barras ? 1 : 2)) { el.innerHTML = '<p class="muted">Sem pontos suficientes para desenhar neste período.</p>'; return; }
 
     el.innerHTML = `<div class="gr-tela${o.barras ? " barras" : ""}" tabindex="0" role="group" aria-label="${e(o.aria)}. Use as setas para ler cada ponto." style="height:${o.altura || 280}px"></div>
-      <div class="gr-legenda" role="group" aria-label="Séries do gráfico">${series.map((s) => `<button type="button" data-gr="${e(s.id)}" aria-pressed="${!ocultas.has(s.id)}" title="Clique para mostrar ou esconder. Dois cliques deixam só esta.">
+      <div class="gr-legenda" role="group" aria-label="Séries do gráfico"${series.length < 2 ? ' style="display:none"' : ""}>${series.map((s) => `<button type="button" data-gr="${e(s.id)}" aria-pressed="${!ocultas.has(s.id)}" title="Clique para mostrar ou esconder. Dois cliques deixam só esta.">
         <i style="background:${s.cor}"></i>${e(s.nome)}</button>`).join("")}</div>`;
     const tela = el.querySelector(".gr-tela");
     let vis = [], topos = [], Y = null, atual = n - 1;
@@ -58,7 +59,7 @@
           return s.v.map((v, i) => {
             if (v == null || !v) return "";
             const de = o.empilhar ? topos[k][i] - v : 0, y1 = Y(Math.max(de, de + v)), y2 = Y(Math.min(de, de + v));
-            return `<rect x="${((X(i) * 10) - (larg * colunas) / 2 + (o.empilhar ? 0 : col) * larg).toFixed(1)}" width="${(larg * (colunas > 1 ? 0.9 : 1)).toFixed(1)}" y="${y1.toFixed(2)}" height="${Math.max(0.4, y2 - y1).toFixed(2)}" style="fill:${s.cor}"${o.parciais?.has(x[i]) ? ' class="parcial"' : ""}/>`;
+            return `<rect x="${((X(i) * 10) - (larg * colunas) / 2 + (o.empilhar ? 0 : col) * larg).toFixed(1)}" width="${(larg * (colunas > 1 ? 0.9 : 1)).toFixed(1)}" y="${y1.toFixed(2)}" height="${Math.max(0.4, y2 - y1).toFixed(2)}" style="fill:${s.corDe(v)}"${o.parciais?.has(x[i]) ? ' class="parcial"' : ""}/>`;
           }).join("");
         }
         // cada trecho contínuo fecha na própria base: mês sem dado não puxa a sombra até a borda
@@ -75,7 +76,7 @@
       tela.innerHTML = `<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           ${eixo.map((v) => `<line x1="0" x2="1000" y1="${Y(v)}" y2="${Y(v)}" class="gr-grade${v === 0 && lo < 0 ? " zero" : ""}"/>`).join("")}${formas}</svg>
         ${eixo.map((v) => `<span class="gr-y" style="top:${Y(v)}%">${e(fmtEixo(v))}</span>`).join("")}
-        ${cortes.map((i, k) => `<span class="gr-x${o.barras ? (n > 6 && k % 2 ? " meio" : "") : i === 0 ? " ini" : i === n - 1 ? " fim" : k % 2 ? " meio" : ""}" style="left:${X(i)}%">${e(eixoX(x[i]))}</span>`).join("")}
+        ${cortes.map((i, k) => `<span class="gr-x${o.barras ? (n > 6 && k % 2 ? ` meio${n > 12 ? " denso" : ""}` : "") : i === 0 ? " ini" : i === n - 1 ? " fim" : k % 2 ? " meio" : ""}" style="left:${X(i)}%">${e(eixoX(x[i]))}</span>`).join("")}
         ${marca >= 0 ? `<i class="gr-marca" style="left:${X(marca)}%"></i>` : ""}
         <i class="gr-cruz"></i>${vis.map((s) => `<i class="gr-ponto" style="background:${s.cor}"></i>`).join("")}<div class="gr-tip" aria-live="polite"></div>`;
     }
@@ -97,7 +98,7 @@
       let linhas = vis.map((s) => ({ s, v: s.v[atual] })).filter((l) => l.v != null && !(o.empilhar && !l.v));
       if (!o.barras) linhas = o.empilhar ? linhas.reverse() : linhas.sort((a, b) => b.v - a.v);
       const total = o.empilhar && o.maximo == null ? linhas.reduce((t, l) => t + l.v, 0) : null;
-      tip.innerHTML = `<strong>${e(titulo(x[atual]))}</strong>${linhas.map((l) => `<span><i style="background:${l.s.cor}"></i>${e(l.s.nome)}<b class="num">${e(o.fmt(l.v))}</b></span>`).join("") || "<span>Sem dado</span>"}${
+      tip.innerHTML = `<strong>${e(titulo(x[atual]))}</strong>${linhas.map((l) => `<span><i style="background:${l.s.corDe(l.v)}"></i>${e(l.s.nome)}<b class="num">${e(o.fmt(l.v))}</b></span>`).join("") || "<span>Sem dado</span>"}${
         total != null && linhas.length > 1 ? `<span class="gr-total">Total<b class="num">${e(o.fmt(total))}</b></span>` : ""}${o.nota ? `<small>${e(o.nota(x[atual]))}</small>` : ""}`;
       tip.style.left = px + "%";
       tip.classList.toggle("esq", px > 55);

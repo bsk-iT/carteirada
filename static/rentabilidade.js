@@ -80,7 +80,7 @@
     return `<h4>Risco e retorno por período</h4><div class="rt-tab" tabindex="0" role="region" aria-label="Risco e retorno de ${e(tk)} por período"><table>
       <thead><tr><th scope="col">${e(tk)}</th>${linhas.map((x) => `<th scope="col" class="num">${x.k}</th>`).join("")}</tr></thead>
       <tbody>${linha("Retorno ao ano", (x) => pct(x.ano))}${linha("Volatilidade ao ano", (x) => (x.vol == null ? "—" : dec(x.vol) + "%"))}${linha("Sharpe", (x) => dec(x.sharpe))}</tbody></table></div>
-      <p class="muted at-fonte">Volatilidade mede o quanto o retorno diário oscila. Sharpe é o ganho acima do CDI para cada ponto de volatilidade: abaixo de zero, o fundo rendeu menos que o CDI.</p>`;
+      <p class="muted at-fonte">Volatilidade mede o quanto o retorno diário oscila. Sharpe é o ganho acima do CDI para cada ponto de volatilidade: abaixo de zero, ${e(tk)} rendeu menos que o CDI.</p>`;
   };
 
   /* o: {ticker, t, a, desde, meses, padrao, risco}. t/a = datas e retorno total; desde = primeira data com proventos conhecidos */

@@ -581,14 +581,21 @@ def precos_para_pagina(ticker: str) -> dict | None:
         return None
     if not s.get("ok") or len(s["datas"]) < 30:
         return None
+    conn = bh.conectar()
+    try:
+        ultimo = conn.execute("SELECT MAX(data) FROM calendario").fetchone()[0]
+    finally:
+        conn.close()
     avisos = s["avisos"]
-    if not tem_proventos(s["cobertura"]):
+    # papel que saiu de negociação fica com a série oficial: o Yahoo cola outro no lugar (RAIZ4 virava RAIZ55, cotada por lote)
+    parado = bool(ultimo) and (_dt(ultimo) - _dt(s["datas"][-1])).days > 10
+    if not tem_proventos(s["cobertura"]) and not parado:
         if not _etf_conferido(ticker, s["cobertura"]):
             return None
         avisos = [a for a in avisos if not a.startswith("Proventos ainda não coletados")]
     hoje = date.today()
-    if (hoje - _dt(s["datas"][-1])).days > 10:
-        return None  # parou de negociar ou a memória está atrasada: deixa a fonte online responder
+    if (hoje - _dt(ultimo or s["datas"][-1])).days > 10:
+        return None  # a memória está atrasada: deixa a fonte online responder
     splits = [(e["data_ex"], float(e["fator"])) for e in s["eventos"] if not e.get("futuro") and e["tipo"] in ("desdobramento", "grupamento", "bonificacao") and e["fator"]]
 
     def base_hoje(data_ex: int, valor: float) -> float:
@@ -638,6 +645,8 @@ def precos_para_pagina(ticker: str) -> dict | None:
             out["provento_pendente"] = _d(pendente)
         base = _base_total(datas_s, grupos, vals)
         out["total_desde"] = _d(base) if base else None
+    if parado and not tem_proventos(s["cobertura"]):
+        out["total_desde"] = None   # as fontes não guardam proventos de código extinto
     return out
 
 
@@ -750,6 +759,7 @@ def renda_por_ano(ticker: str, conn: sqlite3.Connection | None = None) -> dict:
     soma12 = sum(base_hoje(e["data_ex"], float(e["valor"])) for e in s["eventos"]
                  if e["tipo"] in TIPOS_RENDA and e["valor"] and not e.get("futuro") and e["data_ex"] >= um_ano)
     dys = [y["dy"] for y in completos[-5:] if y["dy"] is not None]
+    dpa5 = sum(y["valor"] for y in completos[-5:]) / 5 if len(completos) >= 5 else None
     return {
         "ok": True,
         "ticker": s["ticker"],
@@ -763,6 +773,7 @@ def renda_por_ano(ticker: str, conn: sqlite3.Connection | None = None) -> dict:
         "cagr_5a": cagr(5),
         "cagr_10a": cagr(10),
         "dpa_12m": round(soma12, 6),
+        "dpa_medio_5a": round(dpa5, 6) if dpa5 is not None else None,
         "dy_12m": round(soma12 / c[-1] * 100, 2) if c and c[-1] else None,
         "dy_medio_5a": round(sum(dys) / len(dys), 2) if dys else None,
         "preco": c[-1] if c else None,

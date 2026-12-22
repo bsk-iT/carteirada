@@ -190,7 +190,8 @@ def _fundamentos(tk: str, forcar: bool) -> dict:
 
 # ------------------------------------------------------------------ Yahoo
 def baixar_precos(ticker: str) -> dict:
-    sym = _simbolo_yahoo(ticker, "acao_br")
+    from bolsa_historica import fator_cotacao
+    sym, lote = _simbolo_yahoo(ticker, "acao_br"), fator_cotacao(ticker)
     p2 = int(datetime.now(timezone.utc).timestamp())
     ultimo = None
     # timeout curto e troca de host: às vezes uma conexão empaca ~20s antes de responder
@@ -210,8 +211,9 @@ def baixar_precos(ticker: str) -> dict:
                     continue
                 a = adj[i] if i < len(adj) and adj[i] else c
                 t_out.append(datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%d"))
-                c_out.append(round(float(c), 4))
-                a_out.append(round(float(a), 4))
+                casas = 4 if lote == 1 else 8   # FNAM11 vale R$ 0,00081 por cota: quatro casas apagariam a variação
+                c_out.append(round(float(c) / lote, casas))
+                a_out.append(round(float(a) / lote, casas))
             ev = res.get("events") or {}
             divs = sorted(
                 (datetime.fromtimestamp(int(v["date"]), tz=timezone.utc).strftime("%Y-%m-%d"), round(float(v["amount"]), 6))
@@ -371,6 +373,16 @@ def historico_ativo(ticker: str) -> dict:
     cota = classe_do_papel(tk) in ("fii", "fiagro", "etf", "fip", "pendente")
     f = {} if cota else fundamentos(tk)
     px = precos(tk)
+    from acao_cvm import anuais
+    cvm = {"anos": {}, "trimestres": [], "financeiro": False} if cota else anuais(tk)
+    so_cvm = not f.get("anos") and bool(cvm["anos"])
+    if so_cvm:   # o TradingView não cobre unit: a ficha inteira sai do balanço oficial
+        vazio = {**dict.fromkeys(CAMPOS_ANO), **dict.fromkeys(CAMPOS_TRI)}
+        f = {"ok": True, "anos": [{**vazio, "ano": ano, "receita": x["receita"], "lucro": x["lucro_liquido"],
+                                   "lucro_bruto": x["lucro_bruto"], "ativo_total": x["ativo_total"]} for ano, x in sorted(cvm["anos"].items())],
+             "trimestres": [{**vazio, "rotulo": x["rotulo"], "receita": x["receita"], "lucro": x["lucro_liquido"],
+                             "fcl": x["fco"] + x["capex"] if None not in (x["fco"], x["capex"]) and not cvm["financeiro"] else None} for x in cvm["trimestres"]],
+             "trimestre_atual": cvm["trimestres"][-1]["rotulo"] if cvm["trimestres"] else None}
     if not f.get("ok") and not px.get("ok"):
         return {"ok": False, "erro": f.get("erro") or px.get("erro")}
 
@@ -385,9 +397,16 @@ def historico_ativo(ticker: str) -> dict:
     for a in f.get("anos") or []:
         ano = a["ano"]
         preco = fim_ano.get(ano)
+        x = cvm["anos"].get(ano)
+        if x:   # balanço oficial vence o terceiro; lucro e dividendo por ação ficam do terceiro, que ajusta por desdobramento
+            a = {**a, "receita": x["receita"], "lucro": x["lucro_liquido"], "lucro_bruto": x["lucro_bruto"], "ativo_total": x["ativo_total"]}
+            if x["fco"] is not None and x["capex"] is not None:
+                a["fcl"] = x["fco"] + x["capex"]
+        if cvm["financeiro"]:   # banco e seguradora não têm lucro bruto, EBITDA nem caixa livre
+            a = {**a, "lucro_bruto": None, "ebitda": None, "fcl": None}
         lin = dict(a)
         lin["preco_fim"] = preco
-        lin["margem_liquida"] = _pct(a["lucro"], a["receita"])
+        lin["margem_liquida"] = None if cvm["financeiro"] else _pct(a["lucro"], a["receita"])
         lin["margem_bruta"] = _pct(a["lucro_bruto"], a["receita"])
         lin["margem_ebitda"] = _pct(a["ebitda"], a["receita"])
         lin["div_ebitda"] = round(_div(a["divida_bruta"], a["ebitda"]), 2) if _div(a["divida_bruta"], a["ebitda"]) is not None and a["ebitda"] and a["ebitda"] > 0 else None
@@ -454,8 +473,10 @@ def historico_ativo(ticker: str) -> dict:
         "proventos": lista_prov,
         "proventos_fonte": ("Memória da bolsa: Fundamentus + desdobramentos conferidos, na base de ações de hoje" if memoria
                             else "B3 (base local)" if tabela else "Yahoo Finance (data-ex, ajustado por desdobramento)"),
-        "oficial": None if cota else _oficial_cvm(tk, f.get("trimestres") or []),
-        "fontes": {"demonstracoes": f.get("fonte") or f.get("erro"), "precos": px.get("fonte") or px.get("erro")},
+        "oficial": None if cota else _oficial_cvm(tk, [] if so_cvm else f.get("trimestres") or []),
+        "financeiro": cvm["financeiro"],
+        "fontes": {"demonstracoes": (f"CVM (receita, lucro e ativo de {min(cvm['anos'])} a {max(cvm['anos'])})" + ("" if so_cvm else " e TradingView") if cvm["anos"] and anos
+                                     else f.get("fonte") or f.get("erro")), "precos": px.get("fonte") or px.get("erro")},
         "avisos": [x for x in (f.get("aviso"), px.get("aviso")) if x],
     }
 
@@ -545,19 +566,15 @@ def _base_magic_formula() -> list:
     for tk in tks:
         m = _carregar_meta_ativo(tk)
         ey = m.get("ebit_ev")
-        if ey is None and m.get("pl") and m["pl"] > 0:
-            ey = 100.0 / float(m["pl"])
         linhas.append([tk, (m.get("setor_id") or "").lower(), ey, m.get("roic")])
     _cache_gravar("_MERCADO", "magic_base", {"linhas": linhas})
     return linhas
 
 
 def _posicao_magic_formula(tk: str, meta: dict) -> tuple[int, int] | None:
-    excl = {"bancos", "seguradoras", "energia_eletrica", "saneamento"}
+    from lobos_v2 import FORA_DA_MAGIC as excl
     base = [l for l in _base_magic_formula() if l[0] != tk]
     ey = meta.get("ebit_ev")
-    if ey is None and meta.get("pl") and meta["pl"] > 0:
-        ey = 100.0 / float(meta["pl"])
     base.append([tk, (meta.get("setor_id") or "").lower(), ey, meta.get("roic")])
     eleg = [(t, e_, r) for t, st, e_, r in base if st not in excl and e_ is not None and r is not None and e_ > 0 and r > 0]
     if not any(t == tk for t, _, _ in eleg):

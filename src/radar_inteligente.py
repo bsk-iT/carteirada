@@ -9,13 +9,14 @@ Investiga automaticamente todo o universo da B3 armazenado em `mercado_ativos` s
 """
 import json
 import math
+import re
 import statistics
 import time
 from datetime import date, datetime, timedelta, timezone
 
 from db import conectar, agora_iso, hoje_iso
-from identidade import identificar_ativo
-from lobos_v2 import cruzar_lentes_empresa
+from identidade import SETORES_BESST, identificar_ativo
+from lobos_v2 import FORA_DA_MAGIC, cruzar_lentes_empresa
 from dividendos import detectar_dividend_trap
 
 BRT = timezone(timedelta(hours=-3))
@@ -89,10 +90,10 @@ def _carregar_universo_atual(db_path: str | None = None) -> tuple[list[dict], st
 def _avaliar_selos_lobos_rapido(a: dict) -> dict:
     """Avalia de forma determinística os 8 Lobos (Graham, Buffett, Piotroski, Altman, Greenblatt, Lynch, Bazin, Barsi)."""
     pl, pvp, roic, roe = a.get("pl"), a.get("pvp"), a.get("roic"), a.get("roe")
-    dy, ml, div_pl, cresc = a.get("dy_pct"), a.get("margem_liquida"), a.get("div_pl"), a.get("cresc_lucro_yoy")
+    dy, ml, ey, cresc = a.get("dy_pct"), a.get("margem_liquida"), a.get("ebit_ev"), a.get("cresc_lucro_yoy")
     gm, bm = a.get("graham_margem_pct"), a.get("margem_bazin_pct")
     setor_norm = (a.get("setor") or "").lower()
-    perene = any(w in setor_norm for w in ("financeir", "banco", "utilidade", "energia", "saneamento", "telecom", "segur"))
+    setor_id = identificar_ativo(a.get("ticker") or "", classe=a.get("classe") or "acao_br", setor_informado=a.get("setor") or "")["setor_id"]
 
     # True aprova, False reprova, None = sem o dado necessário ou método que não se aplica à classe (nunca vira reprovação)
     def sel(precisa, regra):
@@ -102,10 +103,10 @@ def _avaliar_selos_lobos_rapido(a: dict) -> dict:
     fundo = classe in ("fii", "fiagro", "fi_infra", "etf") or "fundo" in setor_norm
     graham = None if fundo else sel((gm, pl, pvp), lambda: gm >= 15.0 and 0 < pl <= 15.0 and 0 < pvp <= 1.8)
     buffett = None if fundo else sel((roic, roe, ml), lambda: roic >= 15.0 and roe >= 15.0 and ml >= 10.0)
-    greenblatt = None if fundo else sel((roic, pl), lambda: roic >= 15.0 and 0 < pl <= 12.0)
+    greenblatt = None if fundo or setor_id in FORA_DA_MAGIC else sel((roic, ey), lambda: roic >= 15.0 and ey >= 8.0)
     lynch = None if fundo else sel((pl, cresc), lambda: pl > 0 and cresc >= 15.0 and (pl / cresc) <= 1.0)
-    bazin = None if classe == "etf" else sel((dy, bm), lambda: dy >= 6.0 and bm >= 0.0)
-    barsi = None if fundo else sel((dy,), lambda: perene and dy >= 6.0)   # método de ações de setores perenes
+    bazin = None if classe == "etf" else sel((bm,), lambda: bm >= 0.0)   # preço até o teto = dividendo de 6% ou mais
+    barsi = None if fundo else sel((dy,), lambda: setor_id in SETORES_BESST and dy >= 6.0)
     pio = a.get("piotroski_pontos")
     alt = a.get("altman_z")
     piotroski_ok = (pio is not None and pio >= 7)
@@ -125,6 +126,11 @@ def _avaliar_selos_lobos_rapido(a: dict) -> dict:
     }
 
 
+def _com_piotroski_e_altman(a: dict, lentes: dict) -> dict:
+    met = lentes.get("metodologias") or {}
+    return {**a, "piotroski_pontos": (met.get("piotroski") or {}).get("pontos"), "altman_z": (met.get("altman") or {}).get("z_score")}
+
+
 def _montar_card_descoberta(
     a: dict,
     categoria: str,
@@ -139,6 +145,8 @@ def _montar_card_descoberta(
     selos: dict,
     severidade: str = "positivo",
 ) -> dict:
+    br = lambda s: re.sub(r"(?<=\d)\.(?=\d)", ",", s)   # noqa: E731  os textos chegam com ponto decimal e sem separador de milhar
+    o_que, quanto, por_que, comp_hist, comp_setor, riscos = br(o_que), br(quanto), br(por_que), br(comp_hist), br(comp_setor), [br(x) for x in riscos]
     return {
         "ticker": a["ticker"],
         "nome": a.get("nome_comercial") or a["ticker"],
@@ -237,43 +245,12 @@ def processar_descobertas_radar(db_path: str | None = None) -> dict:
         vol_rel, vold, rsi14 = a.get("volume_relativo"), a.get("volatilidade_d"), a.get("rsi14")
         max52, min52, sma50, sma200 = a.get("maxima_52s"), a.get("minima_52s"), a.get("sma50"), a.get("sma200")
         px = float(a["preco"])
-        selos = _avaliar_selos_lobos_rapido(a)
-        # Integra motores completos dos Lobos (Graham, Buffett, Piotroski, Altman, Greenblatt, Lynch, Bazin) quando há demonstrações
         if tk in tks_com_demo:
             try:
-                ln = cruzar_lentes_empresa(tk, classe=(a.get("classe") or "acao_br"), db_path=db_path)
-                met = ln.get("metodologias") or {}
-                pio_m = met.get("piotroski") or {}
-                alt_m = met.get("altman") or {}
-                gra_m = met.get("graham") or {}
-                buf_m = met.get("buffett") or {}
-                grb_m = met.get("greenblatt") or {}
-                lyn_m = met.get("lynch") or {}
-                baz_m = met.get("bazin") or {}
-                if pio_m.get("pontos") is not None:
-                    selos["piotroski"] = pio_m["pontos"]
-                if alt_m.get("z_score") is not None:
-                    selos["altman"] = alt_m["z_score"]
-                if gra_m.get("status") == "CALCULADO" and gra_m.get("margem_seguranca_pct") is not None:
-                    selos["graham"] = bool(gra_m["margem_seguranca_pct"] >= 15.0)
-                if buf_m.get("status") == "CALCULADO" and buf_m.get("roic_pct") is not None:
-                    selos["buffett"] = bool(buf_m["roic_pct"] >= 15.0)
-                if grb_m.get("status") == "CALCULADO" and grb_m.get("earnings_yield_pct") is not None and grb_m.get("roic_pct") is not None:
-                    selos["greenblatt"] = bool(grb_m["earnings_yield_pct"] >= 8.0 and grb_m["roic_pct"] >= 15.0)
-                if lyn_m.get("status") == "CALCULADO" and lyn_m.get("peg") is not None:
-                    selos["lynch"] = bool(0 < lyn_m["peg"] <= 1.0)
-                if baz_m.get("status") == "CALCULADO" and baz_m.get("margem_teto_pct") is not None:
-                    selos["bazin"] = bool(baz_m["margem_teto_pct"] >= 0.0)
-                selos["convergencias"] = sum(
-                    1 for x in (
-                        selos["graham"], selos["buffett"], selos["greenblatt"],
-                        selos["lynch"], selos["bazin"], selos["barsi"],
-                        (selos["piotroski"] is not None and selos["piotroski"] >= 7),
-                        (selos["altman"] is not None and selos["altman"] >= 2.99),
-                    ) if x
-                )
+                a = _com_piotroski_e_altman(a, cruzar_lentes_empresa(tk, classe=(a.get("classe") or "acao_br"), db_path=db_path))
             except Exception:
                 pass
+        selos = _avaliar_selos_lobos_rapido(a)
 
         m_pl = med_pl.get(k_set)
         m_dy = med_dy.get(k_set)
@@ -329,7 +306,7 @@ def processar_descobertas_radar(db_path: str | None = None) -> dict:
                 descobertas["dividendos"].append(_montar_card_descoberta(
                     a, "dividendos", "abaixo_teto_bazin",
                     f"{tk} — Abaixo do Preço-Teto de Bazin",
-                    f"DY de {dy:.1f}% com margem de +{a['margem_bazin_pct']:.1f}% abaixo do teto de R$ {a['preco_teto_bazin']:.2f}.",
+                    f"DY de {dy:.1f}% em 12 meses e preço {a['margem_bazin_pct']:.1f}% abaixo do teto de R$ {a['preco_teto_bazin']:.2f}.",
                     f"DY {dy:.1f}% | Margem +{a['margem_bazin_pct']:.1f}%",
                     "Atende critério de renda mínima (>= 6% a.a.) com desconto frente ao preço-teto.",
                     f"Teto Bazin (6%): R$ {a['preco_teto_bazin']:.2f} vs cotação R$ {px:.2f}.",
@@ -351,6 +328,8 @@ def processar_descobertas_radar(db_path: str | None = None) -> dict:
         # 3) RADAR DOS LOBOS (convergência >= 3 metodologias)
         if selos["convergencias"] >= 3:
             nomes_ok = [k.capitalize() for k in ("graham", "buffett", "greenblatt", "lynch", "bazin", "barsi") if selos.get(k)]
+            nomes_ok += [f"Piotroski ({selos['piotroski']}/9)"] if (selos["piotroski"] or 0) >= 7 else []
+            nomes_ok += ["Altman"] if (selos["altman"] or 0) >= 2.99 else []
             descobertas["lobos"].append(_montar_card_descoberta(
                 a, "lobos", "convergencia_lobos",
                 f"{tk} — Convergência de {selos['convergencias']} metodologias dos Lobos",
@@ -711,13 +690,14 @@ def novidades_desde(janela: str = "ultima_visita", db_path: str | None = None) -
     }
 
 
-def comparar_concorrentes(ticker: str, limite: int = 8, db_path: str | None = None) -> dict:
+def comparar_concorrentes(ticker: str, limite: int = 8, db_path: str | None = None, atual: dict | None = None) -> dict:
     """Identifica automaticamente concorrentes operacionalmente compatíveis e calcula medianas, percentis e ranking."""
     tk = ticker.strip().upper()
     universo, data_ref = _carregar_universo_atual(db_path=db_path)
     alvo = next((x for x in universo if x["ticker"].upper() == tk), None)
     if not alvo:
         return {"ok": False, "erro": f"Ativo {tk} não encontrado na memória de mercado."}
+    alvo.update({k: v for k, v in (atual or {}).items() if k in alvo})   # a ficha já refez os índices no preço de agora
 
     ident_alvo = identificar_ativo(tk, nome=alvo.get("nome_comercial") or tk, classe=alvo.get("classe") or "acao_br", setor_informado=alvo.get("setor") or "")
     cls_alvo = (alvo.get("classe") or "").lower()
@@ -741,8 +721,8 @@ def comparar_concorrentes(ticker: str, limite: int = 8, db_path: str | None = No
             continue
         mesmo_sub = bool(sub_alvo and (a.get("subsetor") or "").lower() == sub_alvo)
         mesmo_set = bool(set_alvo and (a.get("setor") or "").lower() == set_alvo)
-        mesmo_canon = (ident_a["setor_id"] != "geral" and ident_a["setor_id"] == ident_alvo["setor_id"])
-        if mesmo_canon or mesmo_sub or mesmo_set:
+        # setor conhecido compara só com o mesmo setor; o rótulo solto da fonte serve a quem não tem setor
+        if (ident_a["setor_id"] == ident_alvo["setor_id"]) if ident_alvo["setor_id"] != "outros" else (mesmo_sub or mesmo_set):
             prev = pares_por_emissor.get(emissor_a)
             if prev is None or float(a.get("liquidez_diaria") or 0) > float(prev.get("liquidez_diaria") or 0):
                 pares_por_emissor[emissor_a] = a
@@ -796,6 +776,43 @@ def comparar_concorrentes(ticker: str, limite: int = 8, db_path: str | None = No
     }
 
 
+def _margem(valor: float | None, preco: float) -> float | None:
+    """Margem de segurança de Graham: quanto o preço está abaixo do valor, em % do valor."""
+    return round((valor - preco) / valor * 100, 2) if valor and valor > 0 else None
+
+
+def indicadores_da_b3(tk: str, classe: str, preco: float, f: dict, db_path: str | None = None) -> dict:
+    """Troca os números do terceiro pelos oficiais: balanço da CVM e proventos da B3, no preço informado.
+
+    Sem balanço ou sem proventos registrados, fica o que veio em `f`.
+    """
+    import bolsa_ajuste
+    f = dict(f)
+    acao = classe == "acao_br"
+    oficial = _indicadores_da_demonstracao(tk, db_path, preco, brasil=True) if acao else {}
+    if oficial.get("lpa") is not None or oficial.get("vpa") is not None:
+        # o que o balanço oficial não sustenta (P/L com prejuízo, ROE com patrimônio negativo) sai, em vez de ficar o do terceiro
+        f.update({k: None for k in ("pl", "pvp", "graham_vi", "graham_margem_pct", "roe", "roic", "margem_liquida", "margem_ebit", "div_pl",
+                                    "liquidez_corrente", "ebit_ev", "fcf", "cresc_lucro_yoy", "cresc_receita_yoy")}, **oficial)
+        f["graham_margem_pct"] = _margem(f["graham_vi"], preco)
+    try:
+        renda = bolsa_ajuste.renda_por_ano(tk)
+    except Exception:
+        renda = {}
+    if renda.get("dpa_12m") is not None and bolsa_ajuste.tem_proventos(renda.get("cobertura") or {}):
+        f["dpa_12m"] = renda["dpa_12m"]
+        f["dy_pct"] = round(renda["dpa_12m"] / preco * 100, 2)
+        # a mesma régua da lente de Bazin: média de 5 anos, para um dividendo extraordinário não inflar o teto
+        media = renda.get("dpa_medio_5a")   # zero é cinco anos sem pagar, não falta de histórico
+        f["preco_teto_bazin"] = round((renda["dpa_12m"] if media is None else media) / 0.06, 2) or None
+        f["margem_bazin_pct"] = _margem(f["preco_teto_bazin"], preco)
+    if acao:
+        import acao_cvm
+        if acao_cvm.financeiro(tk):
+            f.update({k: None for k in acao_cvm.SEM_SENTIDO_FINANCEIRO if k in f})
+    return f
+
+
 def indicadores_no_preco(f: dict, preco: float, p_ref: float | None) -> dict:
     """Refaz os índices que dependem da cotação com o preço de agora. LPA, VPA, valor de Graham e provento por ação
     não dependem do preço; P/L, P/VP, DY e as margens de segurança sim. Sem a base, o índice fica como veio (anotado)."""
@@ -813,20 +830,20 @@ def indicadores_no_preco(f: dict, preco: float, p_ref: float | None) -> dict:
         f["dy_pct"] = round(dpa / preco * 100, 2)
         refeitos.append("DY")
     if f.get("graham_vi"):
-        f["graham_margem_pct"] = round((f["graham_vi"] / preco - 1) * 100, 1)
+        f["graham_margem_pct"] = _margem(f["graham_vi"], preco)
     if f.get("preco_teto_bazin"):
-        f["margem_bazin_pct"] = round((f["preco_teto_bazin"] / preco - 1) * 100, 1)
+        f["margem_bazin_pct"] = _margem(f["preco_teto_bazin"], preco)
     f["preco_base_indices"] = preco
     f["indices_refeitos_no_preco"] = refeitos
     return f
 
 
-def _indicadores_exterior(tk: str, db_path: str | None = None) -> dict:
-    """Ações dos EUA: os números da SEC (via TradingView) que os Lobos já usam, no formato do Resumo."""
+def _indicadores_da_demonstracao(tk: str, db_path: str | None = None, preco: float | None = None, brasil: bool = False) -> dict:
+    """Papel fora da varredura (EUA e units da B3): os números que os Lobos já usam, no formato do Resumo."""
     try:
         from demonstracoes import carregar_demonstracao, atualizar_demonstracoes
-        d = carregar_demonstracao(tk, db_path=db_path)
-        if not d.get("ttm") and not d.get("extras"):
+        d = carregar_demonstracao(tk, db_path=db_path, preco_ref=preco)
+        if not brasil and not d.get("ttm") and not d.get("extras"):
             atualizar_demonstracoes([(tk, "exterior")], db_path=db_path)
             d = carregar_demonstracao(tk, db_path=db_path)
     except Exception:
@@ -838,8 +855,9 @@ def _indicadores_exterior(tk: str, db_path: str | None = None) -> dict:
     out = {"pl": e.get("pl"), "pvp": e.get("pvp"), "dy_pct": e.get("dy_pct"), "roe": e.get("roe"), "roic": e.get("roic"),
            "margem_liquida": e.get("margem_liquida"), "margem_ebit": e.get("margem_operacional"), "div_pl": e.get("div_pl"),
            "liquidez_corrente": e.get("liquidez_corrente"), "lpa": e.get("lpa"), "vpa": e.get("vpa"),
-           "cresc_lucro_yoy": e.get("eps_growth_yoy"), "cresc_receita_yoy": e.get("rev_growth_yoy"),
-           "fonte": e.get("fonte") or t.get("fonte") or "TradingView EUA (SEC)", "moeda": "USD"}
+           "cresc_lucro_yoy": e.get("eps_growth_yoy"), "cresc_receita_yoy": e.get("rev_growth_yoy"), "fcf": e.get("fcf"),
+           "ebit_ev": t["ebit"] / e["ev"] * 100 if t.get("ebit") is not None and (e.get("ev") or 0) > 0 else None,
+           "fonte": "CVM + B3" if brasil else e.get("fonte") or t.get("fonte") or "TradingView EUA (SEC)", "moeda": "BRL" if brasil else "USD"}
     if out["vpa"] is None and e.get("pvp") and e.get("close"):
         out["vpa"] = e["close"] / e["pvp"]
     if out["lpa"] and out["vpa"] and out["lpa"] > 0 and out["vpa"] > 0:
@@ -919,10 +937,18 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
     f_atual = dict(fund_hist[0]) if fund_hist else {}
     p_ref = float(cot["preco"]) if cot and cot["preco"] else None   # preço com que a varredura calculou os índices
     if not f_atual and (tipo == "exterior" or a_dict.get("classe") == "exterior"):
-        f_atual = _indicadores_exterior(tk, db_path)
+        f_atual = _indicadores_da_demonstracao(tk, db_path)
     if f_atual and c_dict.get("preco"):
         f_atual = indicadores_no_preco(f_atual, float(c_dict["preco"]), p_ref)
 
+    sem_sentido = []
+    if a_dict.get("classe") == "acao_br" and c_dict.get("preco"):
+        import acao_cvm
+        from demonstracoes import garantir_demonstracao
+        garantir_demonstracao(tk, db_path=db_path)
+        f_atual = indicadores_da_b3(tk, "acao_br", float(c_dict["preco"]), f_atual, db_path=db_path)
+        if acao_cvm.financeiro(tk):
+            sem_sentido = list(acao_cvm.SEM_SENTIDO_FINANCEIRO)
     lentes = cruzar_lentes_empresa(tk, classe=(a_dict.get("classe") or "acao_br"), db_path=db_path)
     if a_dict["classe"] == "etf":
         from etf_cvm import fundo_b3
@@ -935,9 +961,9 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
             a_dict["setor"] = (fundo.get("classificacao") or {}).get("rotulo") or "FII"
         if not c_dict.get("preco") and fundo.get("preco"):
             c_dict.update(preco=fundo["preco"], preco_fonte="Memória da B3")
-    concorrentes = comparar_concorrentes(tk, db_path=db_path) if ativo and not cota else {"ok": False}
+    concorrentes = comparar_concorrentes(tk, db_path=db_path, atual=f_atual) if ativo and not cota else {"ok": False}
     trap = None if cota else detectar_dividend_trap(tk, classe=a_dict.get("classe") or "acao_br", setor=a_dict.get("setor") or "", db_path=db_path)
-    selos_rapidos = {} if cota else _avaliar_selos_lobos_rapido({**a_dict, **c_dict, **f_atual})
+    selos_rapidos = {} if cota else _avaliar_selos_lobos_rapido(_com_piotroski_e_altman({**a_dict, **c_dict, **f_atual, "ticker": tk}, lentes))
     if not f_atual:   # sem nenhum indicador de mercado: "não avaliado", nunca "reprovado"
         selos_rapidos = {k: None for k in selos_rapidos}
 
@@ -950,6 +976,7 @@ def raio_x_ativo_completo(ticker: str, db_path: str | None = None) -> dict:
         "visao_geral": a_dict,
         "cotacao_atual": c_dict,
         "indicadores_atuais": f_atual,
+        "indicadores_sem_sentido": sem_sentido,
         "historico_fundamentalista": fund_hist,
         "dividendos": {
             "serie_historica": div_hist,

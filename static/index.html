@@ -351,10 +351,11 @@
       <!-- ========================================================= -->
       <!-- ABA 4: LENTE DOS LOBOS                                    -->
       <!-- ========================================================= -->
-      <section id="tab-fundos" class="view"><div id="fundos-lista"></div><div id="fundos-ficha" hidden></div></section>
-      <section id="tab-debentures" class="view"><div id="debentures-lista"></div><div id="debentures-ficha" hidden></div></section>
-      <section id="tab-tesouro" class="view"><div id="tesouro-lista"></div><div id="tesouro-ficha" hidden></div></section>
-      <section id="tab-credito" class="view"><div id="credito-lista"></div><div id="credito-ficha" hidden></div></section>
+      <section id="tab-fundos" class="view"><div id="fundos-lista"></div><div id="fundos-ficha" class="ficha-ativo" hidden></div></section>
+      <section id="tab-debentures" class="view"><div id="debentures-lista"></div><div id="debentures-ficha" class="ficha-ativo" hidden></div></section>
+      <section id="tab-tesouro" class="view"><div id="tesouro-lista"></div><div id="tesouro-ficha" class="ficha-ativo" hidden></div></section>
+      <section id="tab-credito" class="view"><div id="credito-lista"></div><div id="credito-ficha" class="ficha-ativo" hidden></div></section>
+      <section id="tab-cripto" class="view"><div id="cripto-lista"></div><div id="cripto-ficha" class="ficha-ativo" hidden></div></section>
       <section id="tab-lobos" class="view">
         <div class="card lobos-explorar">
           <div id="lobos-grid" class="lobos-abas" role="tablist" aria-label="Lobos"></div>
@@ -1237,14 +1238,14 @@
       </section>
 
       <!-- ========================================================= -->
-      <!-- ABA 12: METAS — SIMULADOR ESFORÇO × TEMPO × RETORNO (E6)  -->
+      <!-- ABA 12: METAS — SIMULADOR ESFORÇO × TEMPO × RENTABILIDADE (E6) -->
       <!-- ========================================================= -->
       <section id="tab-metas" class="view">
         <div class="card mt-card">
           <div class="card-head-row">
             <div>
               <h3>Quando você chega lá</h3>
-              <p class="muted">A data em que você bate cada meta, em três cenários de retorno, e o que encurta o caminho.</p>
+              <p class="muted">A data em que você bate cada meta, em três cenários de rentabilidade, e o que encurta o caminho.</p>
             </div>
           </div>
           <div id="metas-lista" class="mt-metas"></div>
@@ -1262,7 +1263,7 @@
             <label class="fld"><span>Aporte por mês, em R$</span><input name="aporte_mensal" type="number" step="any" min="0" value="1000" /></label>
             <label class="fld"><span>Aporte aumenta por ano, em %</span><input name="crescimento_aporte_aa_pct" type="number" step="any" value="0" /></label>
             <label class="fld"><span>Prazo desejado, em anos</span><input name="prazo_desejado_anos" type="number" step="any" min="0" placeholder="ex.: 10" /></label>
-            <label class="fld"><span>Retorno esperado por ano, em %</span><input name="taxa_anual_pct" type="number" step="any" value="10" /></label>
+            <label class="fld"><span>Rentabilidade esperada por ano, em %</span><input name="taxa_anual_pct" type="number" step="any" value="10" /></label>
             <label class="fld"><span>Inflação por ano, em %</span><input name="inflacao_anual_pct" type="number" step="any" value="4.5" /></label>
             <label class="fld fld-wide"><span>Como mostrar os valores</span><select name="modo_retorno">
                 <option value="real">Em dinheiro de hoje (desconta a inflação)</option>
@@ -1290,7 +1291,7 @@
               <p class="muted">Compara escolher ativos por conta própria com deixar o mesmo dinheiro num índice, e mostra quanto cada hora sua rendeu.</p>
             </div></div>
             <div id="metas-horas-box"></div>
-            <form id="form-metas-horas" data-recolher="Ajustar a comparação" data-ajuda="Informe quanto tempo você dedica e o retorno que teve. A comparação usa o mesmo capital e os mesmos aportes dos dois lados.">
+            <form id="form-metas-horas" data-recolher="Ajustar a comparação" data-ajuda="Informe quanto tempo você dedica e a rentabilidade que teve. A comparação usa o mesmo capital e os mesmos aportes dos dois lados.">
               <label class="fld"><span>Horas por semana</span><input name="horas_por_semana" type="number" step="any" min="0" value="4" /></label>
               <label class="fld"><span>Período, em meses</span><input name="meses_periodo" type="number" min="1" value="12" /></label>
               <label class="fld"><span>Capital no início, em R$</span><input name="capital_inicial" type="number" step="any" min="0" value="50000" /></label>
@@ -1386,6 +1387,7 @@
   <script src="/fluido.js"></script>
   <script src="/terminal_chart.js"></script>
   <script src="/graficos.js"></script>
+  <script src="/ficha.js"></script>
   <script src="/app.js"></script>
   <script src="/pregao.js"></script>
   <script src="/rentabilidade.js"></script>
@@ -1400,6 +1402,7 @@
   <script src="/debentures.js"></script>
   <script src="/tesouro.js"></script>
   <script src="/credito.js"></script>
+  <script src="/cripto.js"></script>
   <script src="/ativo.js"></script>
   <script src="/renda.js"></script>
   <script src="/carteira.js"></script>

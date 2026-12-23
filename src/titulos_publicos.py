@@ -319,9 +319,10 @@ def ficha(id_: str) -> dict:
     hoje = date.today().isoformat()
     out = {"ok": True, **_linha(chave, serie, agora.get(chave), bool(agora)), "isin": (agora.get(chave) or {}).get("isin"), "correcao": CORRECAO.get(tipo),
            "conversao": f"{_mes(venc[:7], 1 - PARCELAS[tipo])}{venc[7:]}" if tipo in PARCELAS else None, "etfs": _etfs(tipo, venc),
-           "proximos": [*datas_de_pagamento(tipo, venc, hoje, venc), venc][:6], "retorno": None, "taxas": None}
+           "proximos": [*datas_de_pagamento(tipo, venc, hoje, venc), venc][:6], "rentabilidade": None, "taxas": None}
     if serie:
-        out["retorno"] = retorno(tipo, venc, serie)
+        out["rentabilidade"] = retorno(tipo, venc, serie)
+        out["cotacao"] = {"t": [x[0] for x in serie], "v": [x[4] for x in serie]}
         out["taxas"] = {"t": [x[0] for x in serie], "compra": [x[1] for x in serie], "resgate": [x[2] for x in serie]}
     return out
 

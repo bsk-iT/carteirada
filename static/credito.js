@@ -95,45 +95,47 @@
   }
 
   // ---------------------------------------------------------------- ficha
-  const kpi = (r, v, s) => `<div class="fc-kpi"><dt>${r}</dt><dd class="fc-kpi-v">${v}</dd><dd class="fc-kpi-d">${s}</dd></div>`;
-  const quadro = (titulo, sub, cab, linhas, vazio, por) => `<section class="card fc-card fii-pares"><div class="card-head-row"><h3>${titulo}</h3><span class="muted">${sub}</span></div>
-    ${linhas.length ? `<div class="table-wrap" data-paginar="${por}" tabindex="0" role="region" aria-label="${titulo}"><table><thead><tr>${cab.map((t, i) => `<th scope="col"${i ? ' class="num"' : ""}>${t}</th>`).join("")}</tr></thead><tbody>${linhas.join("")}</tbody></table></div>` : `<p>${vazio}</p>`}</section>`;
+  const quadro = (titulo, sub, cab, linhas, vazio, por, nota) => `<section class="card fii-pares"><div class="card-head-row"><h3>${titulo}</h3><span class="muted">${sub}</span></div>
+    ${linhas.length ? `<div class="table-wrap" data-paginar="${por}" tabindex="0" role="region" aria-label="${titulo}"><table><thead><tr>${cab.map((t, i) => `<th scope="col"${i ? ' class="num"' : ""}>${t}</th>`).join("")}</tr></thead><tbody>${linhas.join("")}</tbody></table></div><p class="muted at-fonte">${nota}</p>` : `<p>${vazio}</p>`}</section>`;
 
+  const lista = () => abrir("");
   async function ficha(id) {
-    const el = $("credito-ficha"), voltar = '<button type="button" class="link-btn fd-voltar">‹ Todos os CRIs e CRAs</button>';
-    el.innerHTML = `${voltar}<div class="card"><p class="muted" role="status">Abrindo o papel…</p></div>`;
+    const el = $("credito-ficha");
+    Ficha.carregando(el, lista);
     const d = await pedir("ficha", { ticker: id });
     if (S.id !== id) return;
-    if (!d.ok) {
-      el.lastElementChild.innerHTML = `<p role="alert">${e(d.erro)}</p><button type="button" class="fc-btn">Tentar de novo</button>`;
-      el.lastElementChild.querySelector("button").onclick = () => ficha(id);
-      return;
-    }
-    document.title = `${d.cod} · Carteirada`;
-    const u = d.negocios[0], g = [...d.negocios].reverse(), sem = "Não informado", com = d.ref ? `informe de ${mes(d.ref)}` : "sem informe na CVM";
-    el.innerHTML = `${voltar}<div class="fd-corpo"><section class="card fc-card"><h2 class="fd-nome">${e(d.tipo)} ${e(d.cod)}${d.nome ? ` · ${e(d.nome)}` : ""}</h2>
-        <p class="muted">${[d.taxa || "Taxa não informada", d.venc && `vence em ${dataBR(d.venc)}`, "isento de IR para pessoa física", d.classe && `classe ${d.classe.toLowerCase()}`].filter(Boolean).map(e).join(" · ")}</p>
-        ${d.atraso ? `<p class="fc-nota neg"><strong>Em atraso.</strong> A securitizadora informou à CVM, em ${mes(d.ref)}, que este papel está em atraso. Fale com o agente fiduciário${d.fiduciario ? ` (${e(d.fiduciario)})` : ""} antes de comprar ou vender.</p>` : ""}
-        ${d.publico === "Profissionais" ? '<p class="muted">Oferta feita a investidores profissionais: a corretora pode não liberar para você.</p>' : ""}</section>
-      <section class="card fc-card"><h3>Resumo</h3><dl class="fc-kpis fd-kpis">${kpi("Último preço", rs(u?.medio), u ? `média de ${dataBR(u.data)}` : `sem negócio desde ${dataBR(d.desde)}`)}
-          ${kpi("Taxa do negócio", pct(u?.taxa), u?.taxa == null ? "a corretora não informou" : "registrada na B3")}
-          ${kpi("Valor no informe", rs(d.valor), d.valor == null ? "não publicado ou em outra unidade" : `CVM, ${mes(d.ref)}`)}
-          ${kpi("Negociado em 30 dias", reais(d.volume30), d.dias30 ? `em ${d.dias30} ${d.dias30 === 1 ? "dia" : "dias"}` : "difícil vender antes do vencimento")}
-          ${kpi("Nota de risco", e(d.nota || "—"), d.nota ? e(d.agencia || "agência não informada") : "sem nota informada")}
-          ${kpi("Créditos vencidos", pct(d.vencidos_pct), "do lastro da emissão")}</dl>
-        <p class="muted at-fonte">Não há retorno total: a CVM informa os pagamentos por mês, sem o dia, e a conta ficaria errada.</p></section>
-      ${g.length > 1 ? `<section class="card fc-card"><div class="card-head-row"><h3>Preço dos negócios</h3><span class="muted">média de cada dia</span></div><div data-graf></div><p class="muted at-fonte">Queda no dia de um pagamento é normal: parte do valor foi para o investidor.</p></section>` : ""}
-      ${quadro("Pagamentos por mês", com, ["Mês", "Juros por papel", "Amortização por papel", "Valor do papel"], d.pagamentos.map((x) => `<tr><td>${mes(x.mes)}</td><td class="num">${rs(x.juros)}</td><td class="num">${rs(x.amortizacao)}</td><td class="num">${rs(x.valor)}</td></tr>`), "A securitizadora não informou os pagamentos, ou informou em unidade que não bate com o preço.", 12)}
-      ${d.pagamentos.length ? '<p class="muted at-fonte">Fica de fora o mês que a securitizadora informou sem valor ou em unidade que não bate com o preço.</p>' : ""}
-      ${quadro("Negócios por dia", `desde ${dataBR(d.desde)}`, ["Data", "Preço médio", "Mínimo", "Máximo", "Taxa", "Papéis", "Negócios"], d.negocios.map((x) => `<tr><td>${dataBR(x.data)}</td><td class="num">${rs(x.medio)}</td><td class="num">${rs(x.minimo)}</td><td class="num">${rs(x.maximo)}</td><td class="num">${pct(x.taxa)}</td><td class="num">${n(x.quantidade, 0)}</td><td class="num">${n(x.negocios, 0)}</td></tr>`), "Nenhum negócio no período. Vender antes do vencimento pode ser difícil.", 15)}
-      <section class="card fc-card"><div class="card-head-row"><h3>Quem deve e quem cuida</h3><span class="muted">${com}</span></div>
-        <dl class="fii-cadastro">${[["Lastro", d.lastro], ["Setor", d.setor], ["Garantias", d.garantias], ["Securitizadora", d.securitizadora], ["Agente fiduciário", d.fiduciario], ["Emissão e série", d.emissao && `${d.emissao}ª emissão${d.serie ? `, série ${d.serie}` : ""}`], ["Emitido em", d.emitida && dataBR(d.emitida)],
-          ["Pagamento", d.periodicidade], ["Em mercado", d.quantidade && `${n(d.quantidade, 0)} papéis`], ["ISIN", d.isin]].map(([k, v]) => `<div><dt>${k}</dt><dd>${e(v || sem)}</dd></div>`).join("")}</dl>
-        ${d.devedores.length ? `<h4 class="fii-cad-tit">Devedores</h4><dl class="fii-cadastro">${d.devedores.map((x) => `<div><dt>${cnpj(x.cnpj)}</dt><dd>${x.nome ? e(x.nome) + " · " : ""}${x.pct == null ? "parte não informada" : pct(x.pct) + " do lastro"}</dd></div>`).join("")}</dl>` : ""}</section>
-      ${d.mesma_emissao.length ? `<section class="card fii-pares"><h3>Outras séries da mesma emissão</h3><div class="table-wrap" tabindex="0" role="region" aria-label="Outras séries da mesma emissão"><table><thead><tr>${COLUNAS.map(([, t, c]) => `<th scope="col" class="${c}">${t}</th>`).join("")}</tr></thead><tbody>${d.mesma_emissao.map(linha).join("")}</tbody></table></div></section>` : ""}</div>`;
-    const alvo = el.querySelector("[data-graf]");
-    if (alvo) Grafico.montar(alvo, { x: g.map((x) => x.data), altura: 260, fmt: rs, fmtEixo: (v) => n(v, 0), titulo: dataBR, eixoX: (x) => `${x.slice(5, 7)}/${x.slice(0, 4)}`,
-      series: [{ id: "preco", nome: "Preço médio", cor: Grafico.CORES[0], v: g.map((x) => x.medio) }], aria: `Preço de ${d.cod} nos negócios da B3` });
+    if (!d.ok) { Ficha.erro(el, lista, d.erro, () => ficha(id)); return; }
+    const u = d.negocios[0];
+    Ficha.montar(el, { id: "cr", lista, sigla: d.cod, nome: d.nome || d.securitizadora || "", tags: [d.tipo, d.taxa || "Taxa não informada", d.venc && `Vence em ${dataBR(d.venc)}`, "Isento de IR para pessoa física", d.classe && `Classe ${d.classe.toLowerCase()}`],
+      preco: rs(u?.medio), fonte: u ? `Preço médio de ${dataBR(u.data)} · B3` : `Sem negócio desde ${dataBR(d.desde)}`,
+      avisos: `${d.atraso ? `<p class="fc-nota neg"><strong>Em atraso.</strong> A securitizadora informou à CVM, em ${mes(d.ref)}, que este papel está em atraso. Fale com o agente fiduciário${d.fiduciario ? ` (${e(d.fiduciario)})` : ""} antes de comprar ou vender.</p>` : ""}
+        ${d.publico === "Profissionais" ? '<p class="fc-nota">Oferta feita a investidores profissionais: a corretora pode não liberar para você.</p>' : ""}`,
+      abas: [["geral", "Visão geral", (x) => geral(x, d)], ["pagamentos", "Pagamentos", (x) => pagamentos(x, d)], ["negocios", "Negócios", (x) => negocios(x, d)]] });
+  }
+  const informe = (d) => (d.ref ? `Informe de ${mes(d.ref)} · CVM` : "Sem informe na CVM");
+
+  function geral(el, d) {
+    const u = d.negocios[0], g = [...d.negocios].reverse();
+    el.innerHTML = `<div data-preco></div>
+      ${Ficha.indicadores([["Último preço", rs(u?.medio), u ? `média de ${dataBR(u.data)}` : `sem negócio desde ${dataBR(d.desde)}`], ["Taxa do negócio", pct(u?.taxa), u?.taxa == null ? "a corretora não informou" : "registrada na B3"],
+        ["Valor no informe", rs(d.valor), d.valor == null ? "não publicado ou em outra unidade" : `CVM, ${mes(d.ref)}`], ["Negociado em 30 dias", reais(d.volume30), d.dias30 ? `em ${d.dias30} ${d.dias30 === 1 ? "dia" : "dias"}` : "difícil vender antes do vencimento"],
+        ["Nota de risco", e(d.nota || "—"), d.nota ? e(d.agencia || "agência não informada") : "sem nota informada"], ["Créditos vencidos", pct(d.vencidos_pct), "do lastro da emissão"]], informe(d))}
+      <section class="card"><div class="card-head-row"><h3>Dados da emissão</h3><span class="muted">${informe(d)}</span></div>
+        ${Ficha.dados([["Lastro", d.lastro], ["Setor", d.setor], ["Garantias", d.garantias], ["Securitizadora", d.securitizadora], ["Agente fiduciário", d.fiduciario], ["Emissão e série", d.emissao && `${d.emissao}ª emissão${d.serie ? `, série ${d.serie}` : ""}`], ["Emitido em", d.emitida && dataBR(d.emitida)],
+          ["Pagamento", d.periodicidade], ["Em mercado", d.quantidade && `${n(d.quantidade, 0)} papéis`], ["ISIN", d.isin]])}
+        ${d.devedores.length ? `<h4 class="fii-cad-tit">Devedores</h4>${Ficha.dados(d.devedores.map((x) => [cnpj(x.cnpj), `${x.nome ? x.nome + " · " : ""}${x.pct == null ? "parte não informada" : pct(x.pct) + " do lastro"}`]))}` : ""}</section>
+      ${d.mesma_emissao.length ? `<section class="card fii-pares"><div class="card-head-row"><h3>Outras séries da mesma emissão</h3><span class="muted">${d.mesma_emissao.length}</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="Outras séries da mesma emissão"><table><thead><tr>${COLUNAS.map(([, t, c]) => `<th scope="col" class="${c}">${t}</th>`).join("")}</tr></thead><tbody>${d.mesma_emissao.map(linha).join("")}</tbody></table></div></section>` : ""}`;
+    Ficha.preco(el.querySelector("[data-preco]"), { nome: d.cod, ref: "CDI", pagamentos: true, simNome: "Neste papel",
+      series: [{ id: "cotacao", rotulo: "Cotação", t: g.map((x) => x.data), v: g.map((x) => x.medio), fmt: rs, fmtEixo: (v) => n(v, 0), nota: "Preço médio dos negócios de cada dia. Cai no dia de um pagamento: parte do valor foi para o investidor. Fonte: B3." }],
+      notas: ["Rentabilidade indisponível: a CVM informa os pagamentos por mês, sem o dia, e a conta ficaria errada."] });
+  }
+  function pagamentos(el, d) {
+    el.innerHTML = quadro("Pagamentos por mês", informe(d), ["Mês", "Juros por papel", "Amortização por papel", "Valor do papel"], d.pagamentos.map((x) => `<tr><td>${mes(x.mes)}</td><td class="num">${rs(x.juros)}</td><td class="num">${rs(x.amortizacao)}</td><td class="num">${rs(x.valor)}</td></tr>`), "A securitizadora não informou os pagamentos, ou informou em unidade que não bate com o preço.", 12,
+      "Amortização é devolução de parte do principal, não rendimento. Fica de fora o mês que a securitizadora informou sem valor ou em unidade que não bate com o preço.");
+  }
+  function negocios(el, d) {
+    el.innerHTML = quadro("Negócios por dia", `desde ${dataBR(d.desde)}`, ["Data", "Preço médio", "Mínimo", "Máximo", "Taxa", "Papéis", "Negócios"], d.negocios.map((x) => `<tr><td>${dataBR(x.data)}</td><td class="num">${rs(x.medio)}</td><td class="num">${rs(x.minimo)}</td><td class="num">${rs(x.maximo)}</td><td class="num">${pct(x.taxa)}</td><td class="num">${n(x.quantidade, 0)}</td><td class="num">${n(x.negocios, 0)}</td></tr>`), "Nenhum negócio no período. Vender antes do vencimento pode ser difícil.", 15,
+      "Compra e revenda pela mesma corretora contam como dois negócios. Fonte: B3.");
   }
 
   // ---------------------------------------------------------------- navegação
@@ -142,8 +144,8 @@
     irParaAba("credito");
   }
   $("tab-credito").addEventListener("click", (ev) => {
-    const alvo = ev.target.closest("[data-credito], .fd-voltar");
-    if (alvo) abrir(alvo.dataset.credito || "");
+    const alvo = ev.target.closest("[data-credito]");
+    if (alvo) abrir(alvo.dataset.credito);
   });
   // clicar na aba leva à lista; a ficha só abre por `abrir`
   ganchoAba("credito", () => {

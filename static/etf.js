@@ -80,7 +80,7 @@
     const vistas = [["cotistas", "Cotistas"], ["patrimonio", "Patrimônio"], ["cota", "Cota"]].filter(([k]) => k !== "cotistas" || d.cotistas != null);
     const teto = c ? Math.max(0.0001, ...c.partes.map((x) => Math.abs(x.pct))) : 1;
     el.innerHTML = `<section class="card fc-card"><div class="card-head-row"><h3>Cota, patrimônio e cotistas</h3><span class="muted">Informe diário de ${dataBR(d.dia)}</span></div>
-        <dl class="fc-kpis" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${kpi("Cota oficial", `R$ ${n(d.cota)}`, "patrimônio ÷ cotas")}${kpi("Patrimônio", reais(d.patrimonio), "no dia do informe")}
+        <dl class="fc-kpis">${kpi("Cota oficial", `R$ ${n(d.cota)}`, "patrimônio ÷ cotas")}${kpi("Patrimônio", reais(d.patrimonio), "no dia do informe")}
           ${kpi("Cotistas", n(d.cotistas, 0), d.cotistas == null ? "o fundo declara só a depositária" : varia == null ? "sem informe de um ano atrás" : `${sinal(varia)} em 12 meses`)}
           ${d.agio ? kpi("Preço contra a cota", sinal(d.agio.pct), `média de ${d.agio.dias} pregões`) : ""}</dl>
         <div class="fc-head"><h4 class="fc-h">Evolução por mês</h4><div class="seg" role="group" aria-label="O que mostrar na evolução">
@@ -94,17 +94,17 @@
         <p class="muted at-fonte">É o que o fundo gastou de fato, pelos balancetes mensais, dividido pelo patrimônio médio. A cota já vem com esse custo descontado. A taxa anunciada está no regulamento.</p>
         <p class="muted at-fonte">Não entra: a taxa dos fundos em que ele investe, o imposto retido no exterior e o câmbio. A diferença para o índice mostra o efeito de tudo.${c.meses < 12 ? " Fundo novo gasta mais no começo: a projeção tende a cair." : ""}</p>`
           : "<p>Ainda não há três balancetes seguidos para medir o custo com segurança.</p>"}</section>
-      <section class="card fc-card"><div class="card-head-row"><h3>${comIndice ? "Diferença para o índice" : "Retorno da cota"}</h3><span class="muted">${e(ind?.nome || "Índice não informado")}</span></div>
-        ${linhas.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Retorno da cota${comIndice ? " e do índice" : ""}"><table><thead><tr><th scope="col">Período</th><th scope="col" class="num">Fundo</th>${comIndice
-          ? '<th scope="col" class="num">Índice</th><th scope="col" class="num">Diferença</th>' : ""}</tr></thead><tbody>${linhas.join("")}</tbody></table></div>` : `<p>${d.sem_valor ? "A B3 marcou proventos deste ETF, mas nenhuma fonte tem os valores: o retorno sairia errado." : "O fundo ainda não tem dois informes para comparar."}</p>`}
-        <p class="muted at-fonte">Retorno da cota oficial com os proventos reinvestidos, não do preço na bolsa.${r.anos.some((x) => x.parcial) ? " * Ano incompleto." : ""}${comIndice ? ` Diferença em pontos percentuais. Índice: ${e(ind.fonte)}.${ind.nota ? ` ${e(ind.nota)}` : ""}`
+      <section class="card fc-card"><div class="card-head-row"><h3>${comIndice ? "Diferença para o índice" : "Rentabilidade da cota"}</h3><span class="muted">${e(ind?.nome || "Índice não informado")}</span></div>
+        ${linhas.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Rentabilidade da cota${comIndice ? " e do índice" : ""}"><table><thead><tr><th scope="col">Período</th><th scope="col" class="num">Fundo</th>${comIndice
+          ? '<th scope="col" class="num">Índice</th><th scope="col" class="num">Diferença</th>' : ""}</tr></thead><tbody>${linhas.join("")}</tbody></table></div>` : `<p>${d.sem_valor ? "A B3 marcou proventos deste ETF, mas nenhuma fonte tem os valores: a rentabilidade sairia errada." : "O fundo ainda não tem dois informes para comparar."}</p>`}
+        <p class="muted at-fonte">Rentabilidade da cota oficial com os proventos reinvestidos, não do preço na bolsa.${r.anos.some((x) => x.parcial) ? " * Ano incompleto." : ""}${comIndice ? ` Diferença em pontos percentuais. Índice: ${e(ind.fonte)}.${ind.nota ? ` ${e(ind.nota)}` : ""}`
           : ind?.sem_serie ? " O índice não respondeu agora: reabra a página para comparar." : " Este índice não tem série oficial aberta, e o app não compara com um parecido."}</p>
         ${d.retorno_desde ? `<p class="fc-nota">A conta começa em ${dataBR(d.retorno_desde)}: o fundo pagou proventos antes disso e o valor deles não foi publicado.</p>` : ""}
         ${d.pendentes ? '<p class="fc-nota">O histórico diário antigo ainda está sendo baixado. Até lá, o custo e os anos anteriores usam o fim de cada mês e podem mudar um pouco.</p>' : ""}</section>`;
     const K = { cotistas: [3, "Cotistas", (v) => n(v, 0)], patrimonio: [2, "Patrimônio", reais], cota: [1, "Cota", (v) => `R$ ${n(v)}`] };
     const pintar = (k) => {
       const [i, nome, fmt] = K[k];
-      Grafico.montar(el.querySelector("[data-evolucao]"), { x: d.meses.map((m) => mesBR(m[0])), altura: 260, fmt, fmtEixo: k === "cota" ? (v) => n(v, 0) : k === "cotistas" ? (v) => n(v, 0) : reais,
+      Grafico.montar(el.querySelector("[data-evolucao]"), { x: d.meses.map((m) => mesBR(m[0])), altura: 260, fmt, fmtEixo: k === "cota" ? (v) => n(v, 0) : k === "cotistas" ? (v) => n(v, 0) : (v) => reais(v).replace("R$ ", "").replace(/,0+(?!\d)/, ""),
         series: [{ id: k, nome, cor: Grafico.CORES[0], v: d.meses.map((m) => m[i]) }], aria: `${nome} de ${d.ticker} por mês` });
     };
     pintar(vistas[0][0]);

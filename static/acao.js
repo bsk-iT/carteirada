@@ -25,7 +25,7 @@
     ["Resultado", [["receita", "Receita", "r"], ["lucro_bruto", "Lucro bruto", "r"], ["ebit", "EBIT", "r"], ["lucro_liquido", "Lucro líquido", "r"], ["lpa", "Lucro por ação", "a"]]],
     ["Margens", [["margem_bruta", "Margem bruta", "p"], ["margem_ebit", "Margem EBIT", "p"], ["margem_liquida", "Margem líquida", "p"]]],
     ["Balanço", [["ativo_total", "Ativo total", "r"], ["pl_controladores", "Patrimônio líquido", "r"], ["divida_total", "Empréstimos e financiamentos", "r"], ["caixa", "Caixa", "r"], ["ativo_circulante", "Ativo circulante", "r"], ["passivo_circulante", "Passivo circulante", "r"]]],
-    ["Retorno e estrutura", [["roe", "ROE · 12 meses", "p"], ["roa", "ROA · 12 meses", "p"], ["liquidez_corrente", "Liquidez corrente", "x"], ["endividamento", "Passivo sobre o ativo", "p"]]],
+    ["Rentabilidade e estrutura", [["roe", "ROE · 12 meses", "p"], ["roa", "ROA · 12 meses", "p"], ["liquidez_corrente", "Liquidez corrente", "x"], ["endividamento", "Passivo sobre o ativo", "p"]]],
     ["Caixa", [["fco", "Caixa das operações", "r"], ["fci", "Caixa de investimentos", "r"], ["fcf", "Caixa de financiamentos", "r"], ["conversao", "Caixa das operações ÷ lucro", "x"]]],
     ["Para onde foi a riqueza criada", [["valor_adicionado", "Valor adicionado", "r"], ["parcela_pessoal", "Pessoal", "p"], ["parcela_impostos", "Impostos", "p"], ["parcela_terceiros", "Juros e aluguéis", "p"], ["parcela_proprios", "Sócios e lucro retido", "p"]]],
     ["Proventos", [["declarados", "Dividendos e JCP declarados", "r"], ["payout", "Payout", "p"]]],

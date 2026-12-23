@@ -334,7 +334,7 @@ def _coletar() -> None:
             if primeira and conn.execute("SELECT COUNT(*) FROM arquivo WHERE nome GLOB '20????'").fetchone()[0] >= 14:   # já dá o retorno de um ano
                 _resumir(conn)
                 primeira = False
-        _ESTADO["etapa"] = "Calculando os retornos"
+        _ESTADO["etapa"] = "Calculando a rentabilidade"
         _resumir(conn)
         with conn:
             conn.execute("INSERT OR REPLACE INTO arquivo VALUES ('conferido', '', ?)", (time.time(),))
@@ -495,10 +495,10 @@ def precos(chave: str) -> dict:
         conn.close()
     if r and r["pagou"]:
         return {"ok": False, "erro": "Este fundo paga rendimento ou amortização ao cotista, e a CVM não publica todos os valores. "
-                                     "Sem eles, o retorno sairia menor do que o real, então a análise fica de fora."}
+                                     "Sem eles, a rentabilidade sairia menor do que o real, então a análise fica de fora."}
     avisos = ["Cota diária informada à CVM, já descontadas as taxas do fundo e antes do imposto do investidor."]
     if r and r["fechado"]:
-        avisos.append("Fundo fechado: se ele pagou rendimento sem registrar na CVM, o retorno real é maior que o mostrado.")
+        avisos.append("Fundo fechado: se ele pagou rendimento sem registrar na CVM, a rentabilidade real é maior que a mostrada.")
     return {"ok": True, "t": t, "c": v, "a": v, "total_desde": t[0], "fonte": "CVM, informe diário", "avisos_memoria": avisos}
 
 
@@ -576,9 +576,9 @@ def ficha(chave: str) -> dict:
     out = {"ok": True, "id": chave, "cnpj": chave[:14], "exclusivo": bool(c["exclusivo"]), "previdencia": bool(c["previdencia"]), "fechado": bool(c["fechado"]),
            **dados, "resumo": dict(r) if r else None, "meses": meses, "parecidos": parecidos, "indice": _indice(dados),
            "ticker": next((s + "11" for s, x in etf_cvm.fundos_b3().items() if x.get("cnpj") == chave[:14]), None)}
-    if r and not r["pagou"]:
+    if r:
         t, v = serie(chave)
-        out["precos"] = {"t": t, "a": v}
+        out["precos"] = {"t": t, "v": v}
     return out
 
 

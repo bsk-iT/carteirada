@@ -62,7 +62,7 @@
 
   // Só períodos de um ano ou mais: anualizar poucos meses exagera qualquer resultado.
   const ANUAIS = [["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
-  /* Retorno, volatilidade e Sharpe de cada período. Mesmas contas de quant.indices_risco_retorno:
+  /* Rentabilidade, volatilidade e Sharpe de cada período. Mesmas contas de quant.indices_risco_retorno:
      volatilidade = desvio-padrão amostral dos retornos diários × √252; Sharpe = (retorno ao ano − CDI ao ano) ÷ volatilidade. */
   function risco(t, a, cdi, folga) {
     return ANUAIS.map(([k, h]) => {
@@ -81,10 +81,10 @@
   const tabelaRisco = (tk, linhas) => {
     const dec = (v) => (v == null ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
     const linha = (nome, f) => `<tr><th scope="row">${nome}</th>${linhas.map((x) => `<td class="num">${f(x)}</td>`).join("")}</tr>`;
-    return `<h4>Risco e retorno por período</h4><div class="rt-tab" tabindex="0" role="region" aria-label="Risco e retorno de ${e(tk)} por período"><table>
+    return `<h4>Risco e rentabilidade por período</h4><div class="rt-tab" tabindex="0" role="region" aria-label="Risco e rentabilidade de ${e(tk)} por período"><table>
       <thead><tr><th scope="col">${e(tk)}</th>${linhas.map((x) => `<th scope="col" class="num">${x.k}</th>`).join("")}</tr></thead>
-      <tbody>${linha("Retorno ao ano", (x) => pct(x.ano))}${linha("Volatilidade ao ano", (x) => (x.vol == null ? "—" : dec(x.vol) + "%"))}${linha("Sharpe", (x) => dec(x.sharpe))}</tbody></table></div>
-      <p class="muted at-fonte">Volatilidade mede o quanto o retorno diário oscila. Sharpe é o ganho acima do CDI para cada ponto de volatilidade: abaixo de zero, ${e(tk)} rendeu menos que o CDI.</p>`;
+      <tbody>${linha("Rentabilidade ao ano", (x) => pct(x.ano))}${linha("Volatilidade ao ano", (x) => (x.vol == null ? "—" : dec(x.vol) + "%"))}${linha("Sharpe", (x) => dec(x.sharpe))}</tbody></table></div>
+      <p class="muted at-fonte">Volatilidade mede o quanto o resultado diário oscila. Sharpe é o ganho acima do CDI para cada ponto de volatilidade: abaixo de zero, ${e(tk)} rendeu menos que o CDI.</p>`;
   };
 
   /* o: {ticker, t, a, desde, meses, padrao, risco, nota, pctCdi, folga}. t/a = datas e retorno total; desde = primeira data com proventos

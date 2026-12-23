@@ -23,7 +23,7 @@ const AREAS = [
   { id: "inicio", nome: "Início", abas: [["overview", "Resumo"], ["agora", "Impacto agora"], ["noticias", "Notícias"]] },
   { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"]] },
   { id: "oportunidades", nome: "Oportunidades", abas: [["descobertas", "Descobertas do dia"], ["radar-div", "Radar de dividendos"]] },
-  { id: "mercado", nome: "Mercado", abas: [["mercado", "Bolsa"], ["fundos", "Fundos"], ["tesouro", "Tesouro"], ["debentures", "Debêntures"], ["credito", "CRI/CRA"], ["pagadoras", "Pagadoras"], ["lobos", "Lobos"], ["crises", "Crises"]] },
+  { id: "mercado", nome: "Mercado", abas: [["mercado", "Bolsa"], ["fundos", "Fundos"], ["tesouro", "Tesouro"], ["debentures", "Debêntures"], ["credito", "CRI/CRA"], ["cripto", "Cripto"], ["pagadoras", "Pagadoras"], ["lobos", "Lobos"], ["crises", "Crises"]] },
   { id: "trader", nome: "Trader", abas: [["pregao", "Pregão ao vivo"], ["terminal", "Gráfico"], ["opcoes", "Opções"], ["simulacao", "Backtest e replay"]] },
   { id: "estrategias", nome: "Estratégias", abas: [["estrategias", "Métodos"], ["regra", "Criar regra"], ["carteiras-teste", "Carteiras de teste"]] },
   { id: "orcamento", nome: "Orçamento", abas: [["orcamento", "Mês"]] },
@@ -43,7 +43,8 @@ function irParaArea(areaId) {
 }
 function renderSubnav(tab) {
   const tit = document.getElementById("top-titulo"), abas = document.getElementById("top-abas"), el = document.getElementById("subnav");
-  if (tab === "ativo") { if (abas) { abas.innerHTML = ""; abas.dataset.area = ""; } if (tit) window.tituloPainel(tit, "Mercado"); return; } // ativo.js desenha o próprio cabeçalho logo abaixo
+  const noAtivo = tab === "ativo"; // a página do ativo desenha o próprio cabeçalho em #subnav; no menu ela é a tela Bolsa
+  if (noAtivo) tab = "mercado";
   const area = AREA_DA_ABA[tab];
   if (!area) return;
   if (tit) window.tituloPainel(tit, area.nome);
@@ -56,6 +57,7 @@ function renderSubnav(tab) {
       ? area.abas.map(([t, nome]) => `<button class="subnav-aba ${t === tab ? "active" : ""}" data-subtab="${t}"${t === tab ? ' aria-current="page"' : ""}>${nome}</button>`).join("")
       : "";
   }
+  if (noAtivo) return;
   if (el) el.innerHTML = "";
   document.title = `${area.nome} · Carteirada`;
 }
@@ -3188,7 +3190,7 @@ async function executarSimulacaoMetas(salvar) {
   const real = pr.modo_retorno === "real";
   if (!box) return;
   if (rb.meses == null) {
-    box.innerHTML = `<div class="vazio-bloco"><b>Com esses números a meta não fecha</b><p>${esc(rb.motivo || "Aumente o aporte, o prazo ou o retorno esperado.")}</p></div>`;
+    box.innerHTML = `<div class="vazio-bloco"><b>Com esses números a meta não fecha</b><p>${esc(rb.motivo || "Aumente o aporte, o prazo ou a rentabilidade esperada.")}</p></div>`;
   } else {
     const trs = d.trajetorias || [], base = trs.find((t) => t.nome === "Base") || trs[1] || trs[0];
     const pts = base.pontos, H = pts[pts.length - 1].mes;
@@ -3241,7 +3243,7 @@ async function executarSimulacaoMetas(salvar) {
       <div class="mt-trio">${(d.cenarios || []).map(cen).join("")}</div>
       <div class="mt-alav-bloco"><h4>O que encurta o caminho</h4>
         <div class="mt-alavancas">${alav.map((x) => `<div><span>${x.rot}</span><b class="${x.tom || ""}">${x.val}</b>${x.sub ? `<small>${x.sub}</small>` : ""}</div>`).join("")}</div></div>
-      <p class="bn-nota">${real ? "Valores em dinheiro de hoje: o retorno já desconta a inflação informada. " : "Valores na moeda da época, sem descontar a inflação. "}Conta com retorno constante: a bolsa oscila e nenhum retorno é garantido.</p>`;
+      <p class="bn-nota">${real ? "Valores em dinheiro de hoje: a rentabilidade já desconta a inflação informada. " : "Valores na moeda da época, sem descontar a inflação. "}Conta com rentabilidade constante: a bolsa oscila e nenhuma rentabilidade é garantida.</p>`;
     const areaEl = box.querySelector("#mt-area"), leit = box.querySelector("#mt-leitura"), cur = box.querySelector("#mt-cursor");
     areaEl.addEventListener("mousemove", (e) => {
       const r = areaEl.getBoundingClientRect(), fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
@@ -3310,7 +3312,7 @@ setInterval(()=>{
     classe: "Classe", indexador: "Indexador", tipo: "Tipo", estrategia_id: "Estratégia", formato: "Formato",
     modo: "Modo", visao: "Visão", escopo: "Escopo", janela: "Período", tipo_evento: "Tipo de provento",
     status: "Status", ranking: "Ordenar por", timeframe: "Tempo gráfico", regra: "Estratégia", lado: "Lado",
-    horizonte: "Horizonte", canal: "Avisar por", seguranca: "Segurança", modo_retorno: "Retorno",
+    horizonte: "Horizonte", canal: "Avisar por", seguranca: "Segurança", modo_retorno: "Rentabilidade",
     ai_provider: "IA",
   };
   const pularForm = (f) => f.closest(".config-form, .ia-row, .search-box, #pg-add, .modal, .sem-polir") || f.id === "pg-add";
@@ -3461,7 +3463,7 @@ setInterval(()=>{
   // F5 ou reabrir o navegador: volta para a tela em que estava. O endereço guarda a tela (#/alertas, #/ativo/PETR4).
   const ROLAGEM = "carteirada_rolagem";
   const doEndereco = (s) => { try { return decodeURIComponent(s || ""); } catch (_) { return ""; } }; // "%" solto no endereço colado
-  const COM_FICHA = { fundos: () => window.Fundos, debentures: () => window.Debentures, tesouro: () => window.Tesouro, credito: () => window.Credito }; // telas com lista e ficha: #/fundos/<CNPJ>
+  const COM_FICHA = { fundos: () => window.Fundos, debentures: () => window.Debentures, tesouro: () => window.Tesouro, credito: () => window.Credito, cripto: () => window.Cripto }; // telas com lista e ficha: #/fundos/<CNPJ>
   // Cada tela aberta entra no histórico do navegador, para a seta e o botão do mouse voltarem. A rolagem de cada
   // endereço fica guardada para a volta cair no mesmo lugar.
   const alturas = {};

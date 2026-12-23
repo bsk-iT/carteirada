@@ -26,7 +26,7 @@
     <div data-fa-graf="${id}"></div></section>`;
   const seletor = (nome, rotulo, itens, atual) => `<div class="seg" role="group" aria-label="${rotulo}">${itens.map(([k, t]) => `<button type="button" class="seg-btn ${k === atual ? "on" : ""}" aria-pressed="${k === atual}" data-fa-${nome}="${k}">${t}</button>`).join("")}</div>`;
 
-  // retorno de cada janela de N anos, desenhado no dia em que ela termina
+  // rentabilidade de cada janela de N anos, desenhado no dia em que ela termina
   function janelas(t, v, anos) {
     let i = -1;
     return t.map((d, j) => {
@@ -60,7 +60,7 @@
     a.forEach((v, i) => { if (v != null && b[i] != null) { total++; if (v > b[i]) vit++; } });
     placar.innerHTML = total ? `Em janelas de ${est.anos} ${est.anos === 1 ? "ano" : "anos"}, ${e(d.ticker)} superou ${e(ind)} em <strong>${inteiro(vit)} de ${inteiro(total)}</strong> (${numero((vit / total) * 100, 0)}%). As janelas se sobrepõem: isto descreve o passado, não a chance futura.` : `Sem ${e(ind)} para comparar nestas janelas.`;
     const k0 = a.findIndex((v) => v != null);
-    desenhar("jan", { fmt: pct, fmtEixo: eixoPct, aria: `Retorno em janelas móveis de ${est.anos} anos`, x: g.t.slice(k0),
+    desenhar("jan", { fmt: pct, fmtEixo: eixoPct, aria: `Rentabilidade em janelas móveis de ${est.anos} anos`, x: g.t.slice(k0),
       series: [{ ...fundo, v: a.slice(k0) }, { ...indice, v: b.slice(k0) }, ...extras.map((x) => ({ ...x, v: janelas(g.t, x.v, est.anos).slice(k0) }))] });
   }
 
@@ -70,7 +70,7 @@
   function tabelaMatriz(d) {
     const { nomes, valores } = d.matriz;
     return `<div class="fii-a-tabela-wrap"><table class="fii-a-tabela">
-      <caption>Correlação dos retornos mensais. 1,00 anda junto; perto de 0, sem relação; negativo, anda ao contrário.</caption>
+      <caption>Correlação das rentabilidades mensais. 1,00 anda junto; perto de 0, sem relação; negativo, anda ao contrário.</caption>
       <thead><tr><th scope="col">Série</th>${nomes.map((n) => `<th scope="col">${e(n)}</th>`).join("")}</tr></thead>
       <tbody>${valores.map((l, i) => `<tr><th scope="row">${e(nomes[i])}</th>${l.map((v) => `<td class="num"${calor(v, 1)}>${numero(v, 2)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
@@ -103,8 +103,8 @@
       </tr>${sub}`;
     }).join("");
     return `<div class="fii-a-tabela-wrap"><table class="fii-a-tabela">
-      <caption>Comparativo na janela comum de cada série (retorno total de ${e(d.ticker)}${d.fundo ? "" : ", com reinvestimento"})</caption>
-      <thead><tr><th scope="col">Série</th><th scope="col">Janela</th><th scope="col">Retorno</th><th scope="col">Retorno real</th><th scope="col">CAGR</th><th scope="col">Volatilidade</th><th scope="col">Melhor ano</th><th scope="col">Pior ano</th><th scope="col">Sharpe</th><th scope="col">Sortino</th><th scope="col">Ulcer</th><th scope="col">Drawdown máximo</th><th scope="col">Recuperação</th></tr></thead>
+      <caption>Comparativo na janela comum de cada série (rentabilidade total de ${e(d.ticker)}${d.fundo ? "" : ", com reinvestimento"})</caption>
+      <thead><tr><th scope="col">Série</th><th scope="col">Janela</th><th scope="col">Rentabilidade</th><th scope="col">Rentabilidade real</th><th scope="col">CAGR</th><th scope="col">Volatilidade</th><th scope="col">Melhor ano</th><th scope="col">Pior ano</th><th scope="col">Sharpe</th><th scope="col">Sortino</th><th scope="col">Ulcer</th><th scope="col">Drawdown máximo</th><th scope="col">Recuperação</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
   }
 
@@ -121,7 +121,7 @@
     </tr>`).join("");
     return `<p class="fii-a-nota">Vitórias mensais contra ${e(d.indice_rotulo)}: <strong class="num">${v.meses ? `${numero(v.pct_vitorias, 1)}% (${inteiro(v.vitorias)} de ${inteiro(v.meses)} meses)` : TRAV}</strong></p>
     <div class="fii-a-tabela-wrap"><table class="fii-a-tabela">
-      <caption>${linhas ? "Janelas completas de 1 a 15 anos. P50 é o retorno mediano; P5 e P95 delimitam os 90% centrais." : "Sem janelas completas. Escolha pelo menos um ano de histórico."}</caption>
+      <caption>${linhas ? "Janelas completas de 1 a 15 anos. P50 é a rentabilidade mediana; P5 e P95 delimitam os 90% centrais." : "Sem janelas completas. Escolha pelo menos um ano de histórico."}</caption>
       <thead><tr><th scope="col">Horizonte</th><th scope="col">Janelas</th><th scope="col">P5</th><th scope="col">P20</th><th scope="col">P50</th><th scope="col">P80</th><th scope="col">P95</th><th scope="col">Melhor / pior</th><th scope="col">Vitórias vs. ${e(d.indice_rotulo)}</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
   }
@@ -149,7 +149,7 @@
       if (modo === "rel") { const v = relativo(a, b); return td(v == null ? null : v - 100, v == null ? TRAV : `${numero(v, 0)}%`); }
       return td(a, pct(a), `<small class="num">${pct(b)}</small>`);
     };
-    const leitura = { ret: `Em negrito, ${e(d.ticker)}; embaixo, ${ind}. A cor segue ${e(d.ticker)}.`, dif: `${e(d.ticker)} menos ${ind}, em pontos percentuais.`, rel: `Retorno de ${e(d.ticker)} como percentual do ${ind}. “—” também quando o índice ficou zerado ou caiu.` }[modo];
+    const leitura = { ret: `Em negrito, ${e(d.ticker)}; embaixo, ${ind}. A cor segue ${e(d.ticker)}.`, dif: `${e(d.ticker)} menos ${ind}, em pontos percentuais.`, rel: `Rentabilidade de ${e(d.ticker)} como percentual do ${ind}. “—” também quando o índice ficou zerado ou caiu.` }[modo];
     return `${termometro(modo)}<div class="fii-a-tabela-wrap"><table class="fii-a-tabela fii-a-mapa">
       <caption>${leitura} “—” é mês fora da janela comparável.${modo === "rel" ? "" : " Ano e Acumulado usam as mesmas cores com limites maiores."}</caption>
       <thead><tr><th scope="col">Ano</th>${MESES.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col" class="fii-a-sep">Ano</th><th scope="col" class="fii-a-sep">Acumulado</th></tr></thead>
@@ -164,20 +164,20 @@
       ["Beta mensal vs. " + d.indice_rotulo, numero(co.beta_mensal, 2), ""],
       ["VaR 95% diário", pct(t.var_95_diaria_pct), "perda histórica em 1 dia"],
       ["Shortfall esperado 95%", pct(t.expected_shortfall_95_pct), "média das perdas além do VaR"],
-      ["Assimetria / curtose", `${numero(t.assimetria, 2)} / ${numero(t.curtose_excesso, 2)}`, "distribuição dos retornos"],
+      ["Assimetria / curtose", `${numero(t.assimetria, 2)} / ${numero(t.curtose_excesso, 2)}`, "distribuição dos resultados diários"],
       ["Ulcer", pct(t.ulcer_pct), "sofrimento no caminho, não só o fundo"],
       ["Pico → fundo do pior drawdown", `${dataBR(t.pico)} → ${dataBR(t.fundo)}`, t.dias_ate_o_fundo != null ? `${inteiro(t.dias_ate_o_fundo)} dias corridos até o fundo` : ""],
       ["Recuperação do pico", t.recuperado ? dataBR(t.recuperacao) : "não recuperou até o fim da janela", t.dias_de_recuperacao != null ? `${inteiro(t.dias_de_recuperacao)} dias corridos · ${inteiro(t.pregoes_de_recuperacao)} pregões` : ""],
     ];
     corpo.innerHTML = `
     <section class="fii-a-bloco fii-a-fundo" aria-labelledby="fii-a-titulo">
-      <h3 id="fii-a-titulo">${e(d.ticker)} — ${d.fundo ? "retorno no período" : "retorno total reinvestido"}</h3>
+      <h3 id="fii-a-titulo">${e(d.ticker)} — ${d.fundo ? "rentabilidade no período" : "rentabilidade total reinvestida"}</h3>
       <p class="fii-a-periodo">${dataBR(p.inicio)} → ${dataBR(p.fim)} · comparável desde ${dataBR(p.total_desde)} · ${inteiro(p.pregoes_total)} pregões · fonte: ${e(d.fonte)}</p>
       <dl class="fii-a-kpis">
-        ${kpi("Retorno acumulado", pct(t.retorno_acumulado_pct), "", t.retorno_acumulado_pct)}
+        ${kpi("Rentabilidade acumulada", pct(t.retorno_acumulado_pct), "", t.retorno_acumulado_pct)}
         ${kpi("CAGR ao ano", pct(t.cagr_pct), "", t.cagr_pct)}
         ${kpi("R$ 1.000 aplicados no início viram", brl0(d.valor_1000), d.fundo ? "nominais, antes do imposto" : "nominais, com reinvestimento")}
-        ${kpi("Retorno real (acima do IPCA)", real ? pct(real.retorno_real_pct) : TRAV, real ? `IPCA acumulado ${pct(real.ipca_acumulado_pct)} até ${dataBR(real.fim)}` : "sem IPCA na janela", real?.retorno_real_pct)}
+        ${kpi("Rentabilidade real (acima do IPCA)", real ? pct(real.retorno_real_pct) : TRAV, real ? `IPCA acumulado ${pct(real.ipca_acumulado_pct)} até ${dataBR(real.fim)}` : "sem IPCA na janela", real?.retorno_real_pct)}
         ${d.fundo ? "" : kpi("Só preço, sem proventos", pct(pre.retorno_comparavel_pct), `${dataBR(p.inicio)} → ${dataBR(p.fim)}`, pre.retorno_comparavel_pct)}
       </dl>
     </section>
@@ -189,7 +189,7 @@
       ${tabelaComparativo(d)}
     </section>
     <section class="fii-a-bloco" aria-labelledby="fii-a-jan-titulo">
-      <h3 id="fii-a-jan-titulo">Distribuição dos retornos</h3>
+      <h3 id="fii-a-jan-titulo">Distribuição da rentabilidade</h3>
       ${tabelaJanelas(d)}
     </section>
     <section class="fii-a-bloco" aria-labelledby="fii-a-risco-titulo">
@@ -199,14 +199,14 @@
       ${co.disponivel === false && co.motivo ? `<p class="fii-a-nota">${e(d.indice_rotulo)} indisponível: ${e(co.motivo)}.</p>` : ""}
     </section>
     <section class="fii-a-bloco" aria-labelledby="fii-a-mapa-titulo">
-      <div class="fii-a-cab"><h3 id="fii-a-mapa-titulo">Mapa mensal</h3>${seletor("mapa", "O que o mapa mostra", [["ret", "Retorno"], ["dif", "Diferença"], ["rel", `% do ${e(d.indice_rotulo)}`]], est.mapa)}</div>
+      <div class="fii-a-cab"><h3 id="fii-a-mapa-titulo">Mapa mensal</h3>${seletor("mapa", "O que o mapa mostra", [["ret", "Rentabilidade"], ["dif", "Diferença"], ["rel", `% do ${e(d.indice_rotulo)}`]], est.mapa)}</div>
       <div data-fa-mapa-tab>${tabelaMapa(d, est.mapa)}</div>
     </section>
     ${(d.lacunas || []).length ? `<section class="fii-a-bloco fii-a-lacunas" aria-labelledby="fii-a-lac-titulo">
       <h3 id="fii-a-lac-titulo">O que falta ou foi cortado</h3><ul>${d.lacunas.map((l) => `<li>${e(l)}</li>`).join("")}</ul></section>` : ""}
     <details class="fii-a-metodologia"><summary>Metodologia e fontes</summary>
       <ul>${(d.metodologia || []).map((m) => `<li>${e(m)}</li>`).join("")}</ul>
-      <p>Preço e retorno total: ${e(d.fonte)}. A fonte de cada índice está no comparativo.</p>
+      <p>Preço e rentabilidade total: ${e(d.fonte)}. A fonte de cada índice está no comparativo.</p>
     </details>`;
     ligarGraficos(corpo, d, est);
     const marcar = (nome, v) => corpo.querySelectorAll(`[data-fa-${nome}]`).forEach((b) => { const on = b.getAttribute(`data-fa-${nome}`) === String(v); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
@@ -241,7 +241,7 @@
             <strong>O índice escolhido vira a régua da página</strong>
             <p>Ao trocar, ${e(tk)} passa a ser comparado com ele em:</p>
             <ul><li>Acumulação, Quedas e Janelas móveis: a segunda linha dos gráficos.</li>
-              <li>Distribuição dos retornos: quantas vezes ${e(tk)} ganhou do índice.</li>
+              <li>Distribuição da rentabilidade: quantas vezes ${e(tk)} ganhou do índice.</li>
               <li>Risco e correlação: correlação e beta.</li>
               <li>Mapa mensal: o número de baixo, a diferença e o percentual.</li></ul>
             <p>Os números de ${e(tk)} não mudam. CDI, IPCA, IFIX e Ibovespa ficam sempre no comparativo; outro índice entra como linha extra.</p>

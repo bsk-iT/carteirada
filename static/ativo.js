@@ -95,7 +95,7 @@
 
   // ------------------------------------------------------------ casca
   const ABAS = [
-    ["resumo", "Resumo"], ["indicadores", "Indicadores"], ["resultados", "Resultados"], ["balancos", "Balanços"], ["dividendos", "Dividendos"], ["analise", "Análise"],
+    ["resumo", "Visão geral"], ["indicadores", "Indicadores"], ["resultados", "Resultados"], ["balancos", "Balanços"], ["dividendos", "Dividendos"], ["analise", "Análise"],
     ["bola", "Simulação"], ["estrategias", "Estratégias"], ["lobos", "Lobos"], ["crises", "Crises"], ["concorrentes", "Concorrentes"],
   ];
   const SO_ACAO = ["balancos", "analise"]; // balanço na CVM e pregão na B3: só empresa brasileira tem os dois
@@ -116,7 +116,7 @@
       ...(b3 ? [["crises", "Crises"]] : []), ["pares", "Similares"], ...(simula ? [["bola", "Simulação"]] : [])];
   }
   function abasDoAtivo() {
-    if (!S.raiox?.ok || ["pendente", "fip"].includes(classe())) return [["resumo", "Resumo"]];
+    if (!S.raiox?.ok || ["pendente", "fip"].includes(classe())) return [["resumo", "Visão geral"]];
     if (deCota()) return ABAS_FII;
     if (classe() === "etf") return abasDoEtf();
     if (semBalanco()) return ABAS.filter(([k]) => ["resumo", "dividendos", "bola", "crises"].includes(k));
@@ -145,11 +145,12 @@
     S.aba = aba;
     pintarAbas();
     renderAba();
-    document.querySelector(".at-abas .active")?.focus({ preventScroll: true });
+    document.querySelector("#subnav .at-abas .active")?.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
   }
 
   function renderCasca() {
+    document.title = `${S.tk} · Carteirada`;
     $("subnav").innerHTML = `
       <div class="at-voltar"><button class="link-btn" id="at-voltar">← Voltar</button></div>
       <div class="at-head" id="at-head"></div>
@@ -220,7 +221,7 @@
   const SIT_CLASSE = { "ao vivo": "pos", "fechamento do último pregão": "", "fechamento oficial": "", desatualizado: "neg" };
   function precoHtml(cot) {
     if (cot.preco == null) return `<div class="at-px num">—</div><div class="at-px-fonte muted">Sem cotação em nenhuma fonte agora.</div>`;
-    const moeda = cot.moeda && cot.moeda !== "BRL" ? e(cot.moeda) + " " : deCota() ? "R$ " : "";
+    const moeda = cot.moeda && cot.moeda !== "BRL" ? e(cot.moeda) + " " : classe() === "indice" ? "" : "R$ ";
     const q = cot.preco_quando ? cot.preco_quando.slice(8, 10) + "/" + cot.preco_quando.slice(5, 7) + " " + cot.preco_quando.slice(11, 16) : "";
     const sit = cot.status_preco || "";
     const sitCls = sit.startsWith("atrasado") ? "" : (SIT_CLASSE[sit] ?? "");
@@ -325,7 +326,7 @@
         ${grupos.map(([t, itens]) => `<h4 class="fii-cad-tit">${t}</h4><dl class="fii-cadastro">${itens.map(item).join("")}</dl>`).join("")}
         <details><summary>Como interpretar estes números</summary>
         <p>O P/VP divide o preço de mercado pelo valor patrimonial da cota no último informe. A avaliação patrimonial pode estar defasada.</p>
-        <p>O DY divide os rendimentos por cota de 12 meses pelo preço de mercado. Na aba Rendimentos, compare com o retorno sobre o patrimônio.</p>
+        <p>O DY divide os rendimentos por cota de 12 meses pelo preço de mercado. Na aba Rendimentos, compare com a rentabilidade sobre o patrimônio.</p>
         ${comoLer}
         ${(f.sinais || []).map(s => `<p>${e(s)}</p>`).join("")}</details></section><div class="fii-conteudo sem-escolha" id="fii-quem-tem"></div>`;
       window.Acao.quemTem($("fii-quem-tem"), S.tk);
@@ -336,7 +337,7 @@
       if (!S.hist) { c.innerHTML = carregandoHtml("o período de simulação"); return; }
       const base = S.hist.precos?.total_desde;
       if (!base) { c.innerHTML = erroHtml({erro: "Faltam valores de rendimentos para simular o reinvestimento."}); return; }
-      c.innerHTML = `<h2>Simulação</h2><p class="muted">Dados de reinvestimento desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
+      c.innerHTML = `<h3 class="fr-titulo">Simulação</h3><p class="muted">Dados de reinvestimento desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
       window.BolaDeNeve.montar($("bn-root"), S.tk, base);
       return;
     }
@@ -359,7 +360,7 @@
       if (!S.hist) { c.innerHTML = carregandoHtml("o período de simulação"); return; }
       const base = S.hist.precos?.total_desde || S.hist.precos?.t[0];
       if (!base) { c.innerHTML = erroHtml({ erro: "Sem histórico de preço para simular." }); return; }
-      c.innerHTML = `<h2>Simulação</h2><p class="muted">Dados desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
+      c.innerHTML = `<h3 class="fr-titulo">Simulação</h3><p class="muted">Dados desde ${dataBR(base)}. Simulação histórica, não uma projeção.</p><div id="bn-root"></div>`;
       window.BolaDeNeve.montar($("bn-root"), S.tk, base);
       return;
     }
@@ -389,7 +390,7 @@
     const f = {
       resumo: abaResumo, indicadores: abaIndicadores, resultados: abaResultados, dividendos: abaDividendos,
       estrategias: abaEstrategias, lobos: abaLobos, crises: abaCrises, concorrentes: abaConcorrentes,
-      bola: () => '<h2>Simulação</h2><p class="muted">Simulação histórica, não uma projeção.</p><div id="bn-root"></div>', balancos: () => '<div class="fii-conteudo sem-escolha"></div>', analise: () => '<div class="fii-conteudo sem-escolha"></div>',
+      bola: () => '<h3 class="fr-titulo">Simulação</h3><p class="muted">Simulação histórica, não uma projeção.</p><div id="bn-root"></div>', balancos: () => '<div class="fii-conteudo sem-escolha"></div>', analise: () => '<div class="fii-conteudo sem-escolha"></div>',
     }[S.aba];
     c.innerHTML = f ? f() : "";
     if (S.aba === "balancos") window.Acao.balancos(c.firstElementChild, S.tk);
@@ -420,14 +421,6 @@
   }
   const lugarGraf = (id, o, c = "") => { GRAFICOS[id] = o; return `<div class="${c}" data-at-graf="${id}"></div>`; };
 
-  function grafPreco(datas, vals) {
-    const em = new Map(datas.map((d, i) => [d, vals[i]]));
-    const longo = (new Date(datas.at(-1)) - new Date(datas[0])) / 864e5 > 400;
-    return lugarGraf("preco", { x: datas, titulo: dataBR, eixoX: (s) => (longo ? s.slice(5, 7) + "/" + s.slice(0, 4) : s.slice(8, 10) + "/" + s.slice(5, 7)),
-      altura: 260, fmt: (v) => n(v), aria: `Cotação de ${S.tk}`, nota: (d) => `${pct((em.get(d) / vals[0] - 1) * 100)} no período`,
-      series: [{ id: "cotacao", nome: "Cotação", cor: vals.at(-1) >= vals[0] ? "var(--up)" : "var(--down)", v: vals, area: true }] });
-  }
-
   // barras: rotulos[], series [{nome, vals[], cor}]; `sub` aparece embaixo de cada rótulo e no balão
   function grafBarras(id, rotulos, series, { altura = 220, fmt = compacto, sub = null, subNome = "" } = {}) {
     if (!rotulos.length) return '<p class="muted">Sem dados.</p>';
@@ -448,7 +441,7 @@
   }
 
   // ------------------------------------------------------------ preço (período + simulação)
-  const PERIODOS = [["1M", 1], ["6M", 6], ["1A", 12], ["3A", 36], ["5A", 60], ["10A", 120], ["MÁX", 0]];
+  const PERIODOS = Ficha.PERIODOS;
   // mesma data de partida da Rentabilidade: o último fechamento até o dia de N meses atrás
   const inicioPeriodo = (t, meses) => Math.max(0, window.Rentabilidade.inicio(t, meses));
   function valorEm(serieT, serieV, data) { // último valor até a data
@@ -491,27 +484,15 @@
       ? "Rentabilidade indisponível: a B3 marcou proventos que as fontes do app não têm com valor. A cotação, sozinha, mostra menos do que o investidor recebeu."
       : deCota() ? "Rentabilidade indisponível: nenhuma fonte local tem os rendimentos deste fundo." : "";
     const desde = dataBR(t[inicio]);
-    const sim = (rotulo, v, sub, destaque) => `<div class="sim-item ${destaque ? "on" : ""}"><span>${rotulo}</span><strong class="num ${cls(v - 1000)}">${brl(v)}</strong><small class="num ${cls(v - 1000)}">${pct((v / 1000 - 1) * 100)}</small>${sub ? `<em>${sub}</em>` : ""}</div>`;
-    return `
-      <div class="card at-preco-card">
-        <div class="card-head-row">
-          <h3>${rent ? "Rentabilidade" : "Cotação"}</h3>
-          <div class="at-preco-ctl">
-            ${temTotal ? `<div class="seg" role="group" aria-label="Tipo de gráfico">${[["cotacao", "Cotação"], ["rentabilidade", "Rentabilidade"]].map(([k, r]) => `<button class="seg-btn ${rent === (k === "rentabilidade") ? "on" : ""}" aria-pressed="${rent === (k === "rentabilidade")}" data-modo-preco="${k}">${r}</button>`).join("")}</div>` : ""}
-            <div class="seg" role="group" aria-label="Período">${PERIODOS.map(([k]) => `<button class="seg-btn ${k === S.periodo ? "on" : ""}" aria-pressed="${k === S.periodo}" data-per="${k}">${k}</button>`).join("")}</div>
-          </div>
-        </div>
-        ${rent ? '<div id="at-rent" class="sem-escolha"></div>' : grafPreco(t, c)}
-        <div class="sim">
-          <div class="sim-tit">R$ 1.000 de ${desde} a ${dataBR(t.at(-1))}</div>
-          ${coberto ? sim("Reinvestindo proventos", comProv, "", true) : ""}
-          ${sim("Só pela cotação", soPreco, "sem proventos")}
-          ${ibov != null ? sim("No Ibovespa", ibov, "mesmo período") : IBOV && IBOV.carregando ? '<div class="sim-item"><span>No Ibovespa</span><strong class="muted">…</strong></div>' : ""}
-        </div>
-        ${p.provento_pendente ? `<p class="at-fonte">O rendimento com data ex em ${dataBR(p.provento_pendente)} ainda não tem valor publicado. Ele entra na conta quando sair.</p>` : ""}
-        ${semTotal ? `<p class="at-fonte">${semTotal}</p>` : !coberto ? '<p class="at-fonte">Sem cobertura suficiente para calcular o reinvestimento.</p>' : inicio ? `<p class="at-fonte">O gráfico mostra preços desde ${dataBR(t[0])}. A comparação começa em ${desde} porque faltam valores de proventos anteriores.</p>` : ""}
-        <p class="muted at-fonte">Preço ajustado por desdobramentos. Fonte: ${e((h.fontes || {}).precos || "")}.${classe() === "etf" ? (h.avisos || []).map((x) => " " + e(x)).join("") : ""}</p>
-      </div>`;
+    return Ficha.cartao({
+      titulo: rent ? "Rentabilidade" : "Cotação", modos: temTotal ? [["cotacao", "Cotação"], ["rentabilidade", "Rentabilidade"]] : [["cotacao", "Cotação"]], modo: rent ? "rentabilidade" : "cotacao", periodo: S.periodo,
+      grafico: rent ? '<div id="at-rent" class="sem-escolha"></div>' : lugarGraf("preco", Ficha.cotacao(t, c, { nome: S.tk })),
+      sim: { de: t[inicio], ate: t.at(-1), itens: [...(coberto ? [["Reinvestindo proventos", comProv, "", true]] : []), ["Só pela cotação", soPreco, "sem proventos"],
+        ...(ibov != null ? [["No Ibovespa", ibov, "mesmo período"]] : IBOV && IBOV.carregando ? [["No Ibovespa", null]] : [])] },
+      notas: [p.provento_pendente && `O rendimento com data ex em ${dataBR(p.provento_pendente)} ainda não tem valor publicado. Ele entra na conta quando sair.`,
+        semTotal || (!coberto ? "Sem cobertura suficiente para calcular o reinvestimento." : inicio ? `O gráfico mostra preços desde ${dataBR(t[0])}. A comparação começa em ${desde} porque faltam valores de proventos anteriores.` : ""),
+        `Preço ajustado por desdobramentos. Fonte: ${e((h.fontes || {}).precos || "")}.${classe() === "etf" ? (h.avisos || []).map((x) => " " + e(x)).join("") : ""}`],
+    });
   }
 
   // "Atenção" sem nenhuma evidência a favor e só falta de histórico é ausência de dado, não um alerta
@@ -887,7 +868,7 @@
               <td class="num ${cls(c.ativo.desde_inicio_ate_hoje_pct)}">${pct(c.ativo.desde_inicio_ate_hoje_pct)}</td>
             </tr>`).join("")}</tbody>
         </table></div>
-        <p class="muted at-metodo">* Retorno total com proventos reinvestidos (preço ajustado). ${e(d.metodo)} Fonte: ${e(d.fonte)}.</p>
+        <p class="muted at-metodo">* Rentabilidade com proventos reinvestidos (preço ajustado). ${e(d.metodo)} Fonte: ${e(d.fonte)}.</p>
       </div>`;
   }
 

@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
-        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|credito|debentures|etf|fundos|graficos|rentabilidade|tesouro)\.(css|js)", p):
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|credito|cripto|debentures|etf|ficha|fundos|graficos|rentabilidade|tesouro)\.(css|js)", p):
             mime = "text/css" if p.endswith(".css") else "application/javascript"
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
@@ -742,7 +742,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(benchmarks.serie(chave) if chave else {"ok": True, "itens": benchmarks.catalogo()})
         if p in ("/api/fii/analise", "/api/fii/composicao", "/api/fii/rendimentos", "/api/fii/pares"):
             tk = (qs.get("ticker") or [""])[0].strip().upper()
-            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?|DEB-[A-Z0-9]{5,8}|TD-[A-Z]{3,7}-[0-9]{8}", tk)):
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?|DEB-[A-Z0-9]{5,8}|TD-[A-Z]{3,7}-[0-9]{8}|CR-[A-Z0-9][A-Z0-9_.-]{0,60}", tk)):
                 return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
             if p == "/api/fii/analise":
                 from fii_analise import analise
@@ -791,6 +791,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/debentures/quem-tem" and debentures.CODIGO.fullmatch(cod):
                 import acao_cvm
                 return self._send_json({**acao_cvm.quem_tem(acao_cvm.DEBENTURE + cod), "ticker": cod})
+        if p in ("/api/cripto/lista", "/api/cripto/ficha"):
+            import criptoativos
+            return self._send_json(criptoativos.lista() if p.endswith("lista") else criptoativos.ficha((qs.get("id") or [""])[0].strip().lower()))
         if p in ("/api/tesouro/lista", "/api/tesouro/ficha"):
             import titulos_publicos
             return self._send_json(titulos_publicos.lista() if p.endswith("lista") else titulos_publicos.ficha((qs.get("ticker") or [""])[0].strip().upper()))

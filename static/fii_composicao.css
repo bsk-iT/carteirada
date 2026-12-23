@@ -24,11 +24,9 @@
 .fc-inp { padding: 0 10px; flex: 1 1 220px; }
 .fc-btn:focus-visible, .fc-sel:focus-visible, .fc-inp:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 
-.fc-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 14px 0 0; border-top: 1px solid var(--line); }
-.fc-kpi { padding: 10px 12px 8px 0; min-width: 0; }
-.fc-kpi dt { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.fc-kpi-v { margin: 2px 0 1px; font-family: var(--font-board); font-variant-numeric: tabular-nums; font-size: 19px; font-weight: 650; overflow-wrap: anywhere; }
-.fc-kpi-d { margin: 0; font-size: 11.5px; color: var(--muted); }
+/* aparência do quadro: fii_rendimentos.css, a mesma em todas as telas */
+.fc-kpis { margin: 14px 0; }
+.fc-kpi-v { font-family: var(--font-board); font-variant-numeric: tabular-nums; }
 
 .fc-donut { display: flex; flex-wrap: wrap; gap: 16px 40px; align-items: center; }
 .fc-donut-svg { width: 230px; height: 230px; flex: 0 0 auto; }
@@ -62,8 +60,6 @@
 .fc-setor-trilha i { display: block; height: 100%; background: var(--amber); }
 
 @media (max-width: 760px) {
-  .fc-kpis { grid-template-columns: repeat(2, 1fr); }
-  .fc-kpi-v { font-size: 16px; }
   .fc-donut { justify-content: center; }
   .fc-donut-svg { width: 200px; height: 200px; }
   .fc-legenda li { grid-template-columns: 11px minmax(0, 1fr) 14ch 8ch; padding: 8px 0; }

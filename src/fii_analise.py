@@ -19,7 +19,7 @@ import bolsa_ajuste
 import bolsa_historica as bh
 import quant
 
-_TICKER_RE = re.compile(r"^(?:[A-Z0-9]{1,12}|DEB-[A-Z0-9]{5,8}|TD-[A-Z]{3,7}-[0-9]{8}|\d{14}(?:-[A-Z0-9]{1,20})?)$")
+_TICKER_RE = re.compile(r"^(?:[A-Z0-9]{1,12}|DEB-[A-Z0-9]{5,8}|TD-[A-Z]{3,7}-[0-9]{8}|CR-[A-Z0-9][A-Z0-9_.-]{0,60}|\d{14}(?:-[A-Z0-9]{1,20})?)$")
 _INDICES = tuple(benchmarks.CATALOGO)
 _FIXOS = ("CDI", "IPCA", "IFIX", "IBOV")   # sempre no comparativo; o índice escolhido entra junto
 _ALIAS = {"IBOVESPA": "IBOV", "^BVSP": "IBOV"}
@@ -155,6 +155,9 @@ def _precos_pagina(ticker: str):
     if ticker.startswith("TD-"):
         import titulos_publicos
         return titulos_publicos.precos(ticker[3:])
+    if ticker.startswith("CR-"):
+        import criptoativos
+        return criptoativos.precos(ticker[3:].lower())
     if ticker[:14].isdigit() and len(ticker) >= 14:   # fundo fora da bolsa: a chave é o CNPJ
         import fundos
         return fundos.precos(ticker)
@@ -326,7 +329,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
         p = _precos_pagina(tk)
     except Exception as e:  # memória local ilegível: falha explícita, sem fonte inventada
         return {"ok": False, "erro": f"Não consegui ler os preços locais de {tk} ({e.__class__.__name__})."}
-    if p and (tk[:14].isdigit() or tk.startswith(("DEB-", "TD-"))) and p.get("erro"):
+    if p and (tk[:14].isdigit() or tk.startswith(("DEB-", "TD-", "CR-"))) and p.get("erro"):
         return {"ok": False, "erro": p["erro"]}
     if not p or not p.get("ok") or not p.get("t"):
         return {"ok": False, "erro": f"A memória local da bolsa não tem preços comparáveis de {tk} "
@@ -339,19 +342,19 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
         # antes do Real o preço ajustado cai a frações de centavo; com 4 casas, o arredondamento vira retorno falso
         corte = max((i + 1 for i, par in enumerate(zip(c_all, a_all)) if min(par) < 0.01), default=0)
         if corte == len(datas_all):
-            return {"ok": False, "erro": f"O preço ajustado de {tk} fica abaixo de R$ 0,01, sem precisão para calcular retorno."}
+            return {"ok": False, "erro": f"O preço ajustado de {tk} fica abaixo de R$ 0,01, sem precisão para calcular rentabilidade."}
         if corte:
             datas_all, c_all, a_all = datas_all[corte:], c_all[corte:], a_all[corte:]
             lacunas.append(f"A análise começa em {_br(datas_all[0])}: antes disso o preço ajustado fica abaixo de R$ 0,01, "
-                           "sem precisão para calcular retorno.")
+                           "sem precisão para calcular rentabilidade.")
     if not (len(datas_all) == len(c_all) == len(a_all)) or min(c_all + a_all) <= 0:
-        return {"ok": False, "erro": f"Série local de {tk} veio incompleta (datas/preço/retorno total desencontrados)."}
+        return {"ok": False, "erro": f"Série local de {tk} veio incompleta (datas, preço e rentabilidade total desencontrados)."}
     if "total_desde" not in p:
         total_desde = _data(datas_all[0])
         if not p.get("proventos"):
-            lacunas.append("Nenhum provento registrado nesta série: o retorno total é igual ao do preço.")
+            lacunas.append("Nenhum provento registrado nesta série: a rentabilidade total é igual à do preço.")
     elif p.get("total_desde") is None:
-        return {"ok": False, "erro": f"A B3 marcou proventos de {tk} que as fontes do app não têm com valor. Sem eles, o retorno total "
+        return {"ok": False, "erro": f"A B3 marcou proventos de {tk} que as fontes do app não têm com valor. Sem eles, a rentabilidade total "
                                      "sairia menor do que o real, então a análise fica de fora."}
     else:
         total_desde = _data(p["total_desde"])
@@ -360,7 +363,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     lacunas += [str(a) for a in (p.get("avisos_memoria") or [])]
     if p.get("provento_pendente") and (not d_ate or d_ate >= _data(p["provento_pendente"])):
         lacunas.append(f"O rendimento com data ex em {_br(p['provento_pendente'])} ainda não tem valor publicado: "
-                       "fica fora do retorno total até sair.")
+                       "fica fora da rentabilidade total até sair.")
 
     ini_req = d_desde or _data(datas_all[0])
     fim_req = d_ate or _data(datas_all[-1])
@@ -372,11 +375,11 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     if j_preco - i_preco < 2:
         return {"ok": False, "erro": f"Sem pregões de {tk} entre {_br(ini_req)} e {_br(fim_req)}."}
     if j_tot - i_tot < _MIN_PREGOES:
-        return {"ok": False, "erro": f"O período comparável de retorno total de {tk} tem só {max(0, j_tot - i_tot)} pregão(ões) "
+        return {"ok": False, "erro": f"O período comparável de rentabilidade total de {tk} tem só {max(0, j_tot - i_tot)} pregão(ões) "
                                      f"(de {_br(total_desde)}; pedido de {_br(ini_req)} a {_br(fim_req)}). "
                                      f"A análise exige ao menos {_MIN_PREGOES}."}
     if corte_total > ini_req:
-        lacunas.append(f"Retorno total só é comparável a partir de {_br(total_desde)}: os pregões antes disso "
+        lacunas.append(f"Rentabilidade total só é comparável a partir de {_br(total_desde)}: os pregões antes disso "
                        f"ficam fora das janelas, do mapa mensal e da acumulação (o preço, só ele, tem bloco próprio).")
 
     datas = datas_all[i_tot:j_tot]
@@ -430,7 +433,7 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
     # comparativo: ativo e cada referência na JANELA COMUM de cada uma
     comparativo = []
     bloco_ativo = _resumo(datas, total, rf_para(datas[0], datas[-1]))
-    comparativo.append({"nome": tk, "rotulo": f"{tk} (retorno total)", "disponivel": True, "motivo": None,
+    comparativo.append({"nome": tk, "rotulo": f"{tk} (rentabilidade total)", "disponivel": True, "motivo": None,
                         "fonte": p.get("fonte") or "memória local da bolsa", **bloco_ativo, **real_de(datas, total)})
     for nome in usados:
         b, rotulo = benches[nome], benchmarks.CATALOGO[nome][0]
@@ -525,10 +528,10 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
                       "cagr_real_pct": _pct((1.0 + real_ret) ** (365.25 / dias) - 1.0) if dias > 0 else None,
                       "inicio": datas[0], "fim": fim_real, "motivo": None}
         if fim_real < datas[-1]:
-            lacunas.append(f"Retorno real e IPCA vão até {_br(fim_real)} (último IPCA publicado); "
+            lacunas.append(f"Rentabilidade real e IPCA vão até {_br(fim_real)} (último IPCA publicado); "
                            f"{tk} segue até {_br(datas[-1])} no bloco nominal.")
     else:
-        lacunas.append("Retorno real: sem IPCA cobrindo a janela total; o bloco real fica indisponível.")
+        lacunas.append("Rentabilidade real: sem IPCA cobrindo a janela total; o bloco real fica indisponível.")
 
     # mapa mensal: retorno do fundo, do índice selecionado e a diferença, por ano
     mapa = []
@@ -592,13 +595,13 @@ def analise(ticker: str, indice: str = "CDI", desde: str = "", ate: str = "", ex
         "diaria": diaria, "extras": series_extras,
         "mapa_mensal": mapa,
         "metodologia": [
-            "O retorno total considera reinvestimento na data ex e começa quando há cobertura dos proventos.",
+            "A rentabilidade total considera reinvestimento na data ex e começa quando há cobertura dos proventos.",
             "Janelas móveis: início em fim de mês, fim no primeiro pregão na data-irmã de 1/3/5/10/15 anos (tolerância de 10 dias).",
             "Sharpe/Sortino usam o CDI acumulado na mesma janela como taxa livre de risco; sem CDI local, 0% (avisado em lacunas).",
             "Ulcer = raiz da média dos quadrados do desvio da cotação total em relação ao pico anterior (em %).",
-            "Correlação diária usa retornos de pregão; com IPCA só a mensal vale (o índice é mensal).",
+            "Correlação diária usa rentabilidades de pregão; com IPCA só a mensal vale (o índice é mensal).",
             "Nenhum pregão é preenchido: benchmark sem cobertura aparece como indisponível, com o motivo.",
-            "Retorno real desconta o IPCA e vai até o último mês publicado. Melhor e pior ano consideram só anos completos.",
-            "Matriz de correlação: retornos mensais, com pelo menos 6 meses em comum.",
+            "Rentabilidade real desconta o IPCA e vai até o último mês publicado. Melhor e pior ano consideram só anos completos.",
+            "Matriz de correlação: rentabilidades mensais, com pelo menos 6 meses em comum.",
         ],
     }

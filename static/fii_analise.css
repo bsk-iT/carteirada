@@ -32,7 +32,7 @@
   padding: 16px 18px; overflow: hidden;
 }
 .fii-a-bloco h3 {
-  margin: 0 0 4px; font-family: var(--font-head, inherit); font-size: 19px; font-weight: 700;
+  margin: 0 0 4px; font-family: var(--font-head, inherit); font-size: 18px; font-weight: 700;
   letter-spacing: .04em; text-transform: uppercase; line-height: 1.2;
 }
 .fii-a-periodo { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; }

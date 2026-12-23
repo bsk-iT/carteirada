@@ -178,7 +178,7 @@
           ${kpi("Valor em 12 meses", porCota(d.valor_12m_ajustado),
             j12.de ? `${dataBR(j12.de)} a ${dataBR(j12.ate)} (data-ex, base de hoje)` : "")}
           <div class="fr-kpi"><span class="fr-kpi-rotulo">DY anual médio</span><div data-fr-medio><strong class="num">—</strong><span class="fr-kpi-sub">sem ano completo na base</span></div></div>
-          <div class="fr-kpi"><span class="fr-kpi-rotulo">Retorno real ao ano</span><div data-fr-real><strong class="num">—</strong><span class="fr-kpi-sub">sem ano completo na base</span></div></div>
+          <div class="fr-kpi"><span class="fr-kpi-rotulo">Rentabilidade real ao ano</span><div data-fr-real><strong class="num">—</strong><span class="fr-kpi-sub">sem ano completo na base</span></div></div>
         </div>
 
         <div class="fr-grade2 fr-graficos">

@@ -84,13 +84,26 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 .fd-filtros .fc-sel { max-width: 240px; }
 .fd-todos { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; cursor: pointer; }
 #fd-tabela tbody .link-btn { display: block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.fd-voltar { min-height: 40px; }
-.fd-nome { margin: 0 0 6px; font-size: 20px; line-height: 1.25; text-wrap: balance; }
-.fd-nome ~ p { margin-bottom: 0; }
-.fd-abas { margin: 12px 0; }
-dl.fd-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-#fd-corpo, .fd-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-:is(#fd-corpo, .fd-corpo) .fii-cadastro { margin-top: 12px; }
+/* nove telas em Mercado: com o espaço normal a última ficaria escondida em notebook */
+@media (min-width: 1024px) and (max-width: 1500px) { .top-abas[data-area="mercado"] .subnav-aba { padding-inline: 11px; } }
+/* ficha comum de fundos, Tesouro, debêntures, CRI/CRA e cripto (ficha.js): mesmas medidas da página da Bolsa */
+.ficha-ativo, #subnav:has(.at-head), #tab-ativo { --muted: var(--text-2); }
+.ficha-ativo:not([hidden]), .ficha-corpo { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.ficha-ativo > .at-voltar { padding-left: var(--pad); }
+.ficha-ativo > .at-abas { align-self: center; max-width: 100%; }
+.ficha-ativo .at-id:not(:has(.tk-logo)) { grid-template-columns: minmax(0, 1fr); }
+.ficha-ativo .at-id:not(:has(.tk-logo)) > * { grid-column: 1; }
+.ficha-ativo .at-ticker { margin: 0; overflow-wrap: anywhere; text-transform: uppercase; }
+.ficha-ativo .at-tags .tag::first-letter { text-transform: uppercase; }
+.ficha-ativo .card { margin: 0; }
+.ficha-ativo .fii-cadastro { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); margin-bottom: 0; }
+.ficha-ativo .fii-cad-tit { margin-top: 16px; }
+.ficha-ativo .sim { margin-bottom: 0; }
+.ficha-avisos { grid-column: 1 / -1; }
+.ficha-avisos > * { margin: 0 0 8px; }
+.ficha-avisos > :last-child { margin-bottom: 0; }
+.ficha-ind { display: flex; flex-direction: column; gap: 16px; }
+.ficha-ind .fr-topo { align-items: baseline; }
 :is(#tab-debentures, #tab-tesouro, #tab-credito) .fii-pares td { white-space: nowrap; }
 #tab-credito .cr-taxa { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .db-isenta { display: block; color: var(--text-2); font-size: 12px; }
@@ -106,6 +119,7 @@ dl.fd-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .ac-tem tbody th small { max-width: 100%; }
 .ac-tem thead th:nth-child(2) { width: 88px; }
 .ac-tem thead th:nth-child(3) { width: 124px; }
+#tab-cripto .ac-tem thead th:nth-child(2) { width: 130px; }
 .bl-demos { flex-wrap: wrap; margin: 12px 0; }
 .bl-raiz td { font-weight: 650; }
 

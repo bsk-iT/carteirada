@@ -1,5 +1,5 @@
 /* Debêntures: lista com filtros e ficha (ver src/debentures.py). Dados do Sistema Nacional de Debêntures, da ANBIMA e da CVM.
-   Gráficos, retorno, análise e "quem tem" são as mesmas peças das outras fichas. */
+   A ficha é montada pelas peças comuns de ficha.js. */
 (function () {
   "use strict";
   const e = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -9,6 +9,7 @@
     if (v == null) return "—";
     return "R$ " + (v >= 1e9 ? n(v / 1e9) + " bi" : v >= 1e6 ? n(v / 1e6) + " mi" : v >= 1e4 ? n(v / 1e3, 0) + " mil" : n(v));
   };
+  const rs = (v) => (v == null ? "—" : "R$ " + n(v));
   const dataBR = (s) => (s ? e(s.slice(0, 10).split("-").reverse().join("/")) : "—");
   const cnpj = (v) => String(v || "").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
   const $ = (id) => document.getElementById(id);
@@ -71,86 +72,53 @@
   }
 
   // ---------------------------------------------------------------- ficha
-  const ABAS = [["geral", "Visão geral"], ["pagamentos", "Pagamentos"], ["negocios", "Negócios"], ["analise", "Análise"], ["quem", "Quem tem"], ["parecidas", "Parecidas"]];
-  const kpi = (r, v, s) => `<div class="fc-kpi"><dt>${r}</dt><dd class="fc-kpi-v">${v}</dd><dd class="fc-kpi-d">${s}</dd></div>`;
-  const dl = (itens) => `<dl class="fii-cadastro">${itens.map(([k, v]) => `<div><dt>${k}</dt><dd>${e(v || "Não informado")}</dd></div>`).join("")}</dl>`;
   const SEM_HISTORICO = '<section class="card"><p>O Sistema Nacional de Debêntures não respondeu com o histórico deste papel agora. Reabra a ficha em alguns minutos.</p></section>';
+  const lista = () => abrir("");
 
   async function ficha(id) {
-    const el = $("debentures-ficha"), voltar = '<button type="button" class="link-btn fd-voltar">‹ Todas as debêntures</button>';
-    el.innerHTML = `${voltar}<div class="card"><p class="muted" role="status">Lendo pagamentos e negócios de ${e(id)}…</p></div>`;
+    const el = $("debentures-ficha");
+    Ficha.carregando(el, lista);
     const d = await pedir("ficha", { ticker: id });
     if (S.id !== id) return;
-    if (!d.ok) {
-      el.lastElementChild.innerHTML = `<p role="alert">${e(d.erro)}</p><button type="button" class="fc-btn">Tentar de novo</button>`;
-      el.lastElementChild.querySelector("button").onclick = () => ficha(id);
-      return;
-    }
-    document.title = `${d.codigo} · Carteirada`;
-    el.innerHTML = `${voltar}<section class="card fc-card"><h2 class="fd-nome">${e(d.codigo)} · ${e(d.emissor)}</h2>
-        <p class="muted">${[d.remuneracao || "Taxa não informada", `vence em ${dataBR(d.venc)}`, d.isenta ? "isenta de IR para pessoa física (Lei 12.431)" : "com IR sobre o rendimento", d.garantia && `garantia ${d.garantia.toLowerCase()}`].filter(Boolean).map(e).join(" · ")}</p>
-        ${!d.falha ? "" : d.falha.alerta ? `<p class="fc-nota neg"><strong>Pagamento em aberto.</strong> O SND marca como inadimplente ${d.falha.vezes > 1 ? `o que venceu em ${d.falha.vezes} datas, de ${dataBR(d.falha.desde)} a ${dataBR(d.falha.ultima)}` : `o pagamento de ${dataBR(d.falha.desde)}`}. Fale com o agente fiduciário${d.fiduciario ? ` (${e(d.fiduciario)})` : ""} antes de comprar ou vender: a dívida pode ter sido renegociada.</p>`
-          : `<p class="fc-nota">O SND não registra o pagamento previsto para ${dataBR(d.falha.desde)}. Pode ser atraso, prazo renegociado ou valor não lançado na B3. Confirme com o agente fiduciário${d.fiduciario ? ` (${e(d.fiduciario)})` : ""}.</p>`}
-        ${d.acao ? `<p class="muted">A empresa tem ação na bolsa: <button type="button" class="link-btn" data-abrir="${e(d.acao)}">${e(d.acao)}</button></p>` : ""}</section>
-      <div class="subnav-abas fd-abas" role="tablist" aria-label="Seções da debênture">${ABAS.map(([k, t]) => `<button type="button" role="tab" id="db-tab-${k}" aria-controls="db-corpo" class="subnav-aba" data-db-aba="${k}">${t}</button>`).join("")}</div>
-      <div id="db-corpo" class="fd-corpo" role="tabpanel" tabindex="0"></div>`;
-    const abas = [...el.querySelectorAll("[data-db-aba]")];
-    const trocar = (k) => {
-      abas.forEach((b) => { const on = b.dataset.dbAba === k; b.classList.toggle("active", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
-      const novo = document.createElement("div");
-      novo.id = "db-corpo"; novo.className = "fd-corpo"; novo.tabIndex = 0; novo.setAttribute("role", "tabpanel"); novo.setAttribute("aria-labelledby", "db-tab-" + k);
-      $("db-corpo").replaceWith(novo); // resposta atrasada da aba anterior cai no elemento antigo, fora da página
-      if (!d.historico && ["pagamentos", "negocios", "analise"].includes(k)) { novo.innerHTML = SEM_HISTORICO; return; }
-      ({ geral: () => geral(novo, d), pagamentos: () => pagamentos(novo, d), negocios: () => negocios(novo, d), quem: () => Acao.quemTemDebenture(novo, d.codigo), parecidas: () => parecidas(novo, d),
-        analise: () => FiiAnalise.montar(novo, "DEB-" + d.codigo, d.codigo) })[k]();
-    };
-    abas.forEach((b, i) => {
-      b.onclick = () => trocar(b.dataset.dbAba);
-      b.onkeydown = (ev) => { const p = { ArrowRight: 1, ArrowLeft: -1 }[ev.key]; if (p) { ev.preventDefault(); const x = abas[(i + p + abas.length) % abas.length]; trocar(x.dataset.dbAba); x.focus(); } };
-    });
-    trocar("geral");
+    if (!d.ok) { Ficha.erro(el, lista, d.erro, () => ficha(id)); return; }
+    const g = d.negocio, fiduciario = d.fiduciario ? ` (${e(d.fiduciario)})` : "", comHistorico = (fn) => (x) => { if (d.historico) fn(x, d); else x.innerHTML = SEM_HISTORICO; };
+    Ficha.montar(el, { id: "db", lista, sigla: d.codigo, nome: d.emissor, tags: ["Debênture", d.remuneracao || "Taxa não informada", `Vence em ${dataBR(d.venc)}`, d.isenta ? "Isenta de IR para pessoa física" : "Com IR", d.garantia && `Garantia ${d.garantia.toLowerCase()}`],
+      preco: g ? rs(g.preco) : "—", fonte: g ? `Preço médio de ${dataBR(g.data)} · SND` : "Sem negócio nos últimos 30 dias",
+      avisos: `${!d.falha ? "" : d.falha.alerta ? `<p class="fc-nota neg"><strong>Pagamento em aberto.</strong> O SND marca como inadimplente ${d.falha.vezes > 1 ? `o que venceu em ${d.falha.vezes} datas, de ${dataBR(d.falha.desde)} a ${dataBR(d.falha.ultima)}` : `o pagamento de ${dataBR(d.falha.desde)}`}. Fale com o agente fiduciário${fiduciario} antes de comprar ou vender: a dívida pode ter sido renegociada.</p>`
+          : `<p class="fc-nota">O SND não registra o pagamento previsto para ${dataBR(d.falha.desde)}. Pode ser atraso, prazo renegociado ou valor não lançado na B3. Confirme com o agente fiduciário${fiduciario}.</p>`}
+        ${d.acao ? `<p class="muted">A empresa tem ação na bolsa: <button type="button" class="link-btn" data-abrir="${e(d.acao)}">${e(d.acao)}</button></p>` : ""}`,
+      abas: [["geral", "Visão geral", (x) => geral(x, d)], ["analise", "Análise", comHistorico((x) => FiiAnalise.montar(x, "DEB-" + d.codigo, d.codigo))], ["pagamentos", "Pagamentos", comHistorico(pagamentos)], ["negocios", "Negócios", comHistorico(negocios)],
+        ["quem", "Quem tem", (x) => Acao.quemTemDebenture(x, d.codigo)], ["similares", "Similares", (x) => similares(x, d)]] });
   }
 
   function geral(el, d) {
-    const a = d.anbima, g = d.negocio, agio = g?.pct == null ? null : g.pct - 100, s = d.series || {};
-    const vistas = [["mercado", "A mercado"], ["curva", "Na curva"]].filter(([k]) => s[k]);
-    el.innerHTML = `<section class="card fc-card"><div class="card-head-row"><h3>Para quem compra hoje</h3><span class="muted">${a ? `ANBIMA de ${dataBR(a.data)}` : "Sem taxa de referência da ANBIMA"}</span></div>
-        <dl class="fc-kpis fd-kpis">${kpi("Taxa hoje", e(d.taxa_hoje_texto || "—"), d.remuneracao ? `o contrato paga ${e(d.remuneracao)}` : "contrato sem taxa publicada")}
-          ${kpi("Último negócio", g ? `R$ ${n(g.preco)}` : "—", g ? `média de ${dataBR(g.data)}` : "nenhum em 30 dias")}
-          ${kpi("Valor na curva", d.pu == null ? "—" : `R$ ${n(d.pu)}`, d.pu == null ? d.padrao ? "não publicado" : "o SND não calcula os juros deste papel" : `pelo contrato, em ${dataBR(d.pu_data)}`)}
-          ${kpi("Preço ÷ curva", pct(g?.pct), agio == null ? "sem comparação" : Math.abs(agio) < 0.005 ? "igual à curva" : `${pct(Math.abs(agio))} ${agio < 0 ? "de desconto" : "acima da curva"}`)}
-          ${kpi("Próximo pagamento", d.proximo ? dataBR(d.proximo.data) : "—", d.proximo ? e(d.proximo.eventos.join(" e ").toLowerCase()) : "agenda não publicada")}
-          ${kpi("Prazo médio", a?.duration ? `${n(a.duration / 252, 1)} ${a.duration < 504 ? "ano" : "anos"}` : "—", "duration, pela ANBIMA")}
-          ${kpi("Negociado em 30 dias", reais(d.volume30), d.dias30 ? `em ${d.dias30} ${d.dias30 === 1 ? "dia" : "dias"}` : "difícil vender antes do vencimento")}</dl>
-        ${d.confere ? "" : `<p class="fc-nota">O valor do SND para este papel não bate com ${a ? "o da ANBIMA. O app usa o da ANBIMA" : "os negócios, por isso não aparece"}, e o retorno na curva fica de fora.</p>`}
-        ${a?.min != null && a.max != null ? `<p class="muted at-fonte">A ANBIMA considera normal uma taxa entre ${pct(a.min)} e ${pct(a.max)}. A corretora costuma cobrar uma diferença: peça a taxa final antes de fechar.</p>` : ""}</section>
-      ${d.historico ? `<section class="card fc-card"><div class="fc-head"><h3 class="fc-h">Retorno</h3>${vistas.length > 1 ? `<div class="seg" role="group" aria-label="Como medir o retorno">${vistas.map(([k, t], i) => `<button type="button" class="seg-btn${i ? "" : " on"}" aria-pressed="${!i}" data-serie="${k}">${t}</button>`).join("")}</div>` : ""}</div>
-        ${vistas.length ? '<p class="muted" data-explica></p><div data-retorno></div>' : "<p>Ainda não há negócios nem valor na curva suficientes para medir o retorno.</p>"}</section>` : SEM_HISTORICO}
-      <section class="card fc-card"><div class="card-head-row"><h3>Emissão</h3><span class="muted">SND</span></div>
-        ${dl([["Emissão e série", d.emissao && `${d.emissao}ª emissão${d.serie && d.serie !== "UNI" ? `, série ${d.serie}` : ", série única"}`], ["ISIN", d.isin], ["CNPJ da empresa", cnpj(d.cnpj)], ["Emitida em", d.emitida && dataBR(d.emitida)], ["Vencimento", dataBR(d.venc)],
+    const a = d.anbima, g = d.negocio, agio = g?.pct == null ? null : g.pct - 100, s = d.series || {}, refeito = (x) => (x.refeito ? ` O papel teve valor refeito ou pagamento sem confirmação, então a conta começa em ${dataBR(x.t[0])}.` : "");
+    el.innerHTML = `<div data-preco></div>
+      ${Ficha.indicadores([["Taxa hoje", e(d.taxa_hoje_texto || "—"), d.remuneracao ? `o contrato paga ${e(d.remuneracao)}` : "contrato sem taxa publicada"], ["Último negócio", rs(g?.preco), g ? `média de ${dataBR(g.data)}` : "nenhum em 30 dias"],
+        ["Valor na curva", rs(d.pu), d.pu == null ? d.padrao ? "não publicado" : "o SND não calcula os juros deste papel" : `pelo contrato, em ${dataBR(d.pu_data)}`],
+        ["Preço ÷ curva", pct(g?.pct), agio == null ? "sem comparação" : Math.abs(agio) < 0.005 ? "igual à curva" : `${pct(Math.abs(agio))} ${agio < 0 ? "de desconto" : "acima da curva"}`],
+        ["Próximo pagamento", d.proximo ? dataBR(d.proximo.data) : "—", d.proximo ? e(d.proximo.eventos.join(" e ").toLowerCase()) : "agenda não publicada"],
+        ["Prazo médio", a?.duration ? `${n(a.duration / 252, 1)} ${a.duration < 504 ? "ano" : "anos"}` : "—", "duration, pela ANBIMA"],
+        ["Negociado em 30 dias", reais(d.volume30), d.dias30 ? `em ${d.dias30} ${d.dias30 === 1 ? "dia" : "dias"}` : "difícil vender antes do vencimento"]], a ? `Taxa da ANBIMA de ${dataBR(a.data)}` : "Sem taxa de referência da ANBIMA")}
+      <section class="card"><div class="card-head-row"><h3>Dados da emissão</h3><span class="muted">SND</span></div>
+        ${Ficha.dados([["Emissão e série", d.emissao && `${d.emissao}ª emissão${d.serie && d.serie !== "UNI" ? `, série ${d.serie}` : ", série única"}`], ["ISIN", d.isin], ["CNPJ da empresa", cnpj(d.cnpj)], ["Emitida em", d.emitida && dataBR(d.emitida)], ["Vencimento", dataBR(d.venc)],
           ["Valor na emissão", d.vne && `R$ ${n(d.vne)}`], ["Principal hoje", d.vna && `R$ ${n(d.vna)}`], ["Em mercado", `${n(d.quantidade, 0)} papéis${d.estoque ? `, ${reais(d.estoque)}` : ""}`], ["Garantia", d.garantia], ["Tipo", d.classe],
-          ["Resgate antecipado", d.resgate_antecipado ? "A empresa pode resgatar antes" : "Não previsto no cadastro"], ["Agente fiduciário", d.fiduciario], ["Coordenador", d.coordenador], ["Registro na CVM", d.registro]])}</section>
+          ["Imposto", d.isenta ? "Isenta de IR para pessoa física (Lei 12.431)" : "Com IR sobre o rendimento"], ["Resgate antecipado", d.resgate_antecipado ? "A empresa pode resgatar antes" : "Não previsto no cadastro"], ["Agente fiduciário", d.fiduciario], ["Coordenador", d.coordenador], ["Registro na CVM", d.registro]])}
+        ${d.confere ? "" : `<p class="fc-nota">O valor do SND para este papel não bate com ${a ? "o da ANBIMA. O app usa o da ANBIMA" : "os negócios, por isso não aparece"}, e a rentabilidade na curva fica de fora.</p>`}
+        ${a?.min != null && a.max != null ? `<p class="muted at-fonte">A ANBIMA considera normal uma taxa entre ${pct(a.min)} e ${pct(a.max)}. A corretora costuma cobrar uma diferença: peça a taxa final antes de fechar.</p>` : ""}</section>
       ${d.outras.length ? `<section class="card fii-pares"><div class="card-head-row"><h3>Outras da mesma empresa</h3><span class="muted">${d.outras.length}</span></div>${tabela(d.outras, "Outras debêntures da mesma empresa")}</section>` : ""}`;
     ordenavel(el, d.outras);
-    const alvo = el.querySelector("[data-retorno]");
-    if (!alvo) return;
-    const pintar = (k) => {
-      const x = s[k];
-      el.querySelector("[data-explica]").textContent = (k === "mercado" ? "Preço médio dos negócios de cada dia, com juros e amortizações reinvestidos. É o resultado de quem vende." : "Valor pelo contrato, com juros e amortizações reinvestidos. É o resultado de quem comprou pelo valor da curva e leva até o vencimento.")
-        + (x.refeito ? ` O papel teve valor refeito ou pagamento sem confirmação, então a conta começa em ${dataBR(x.t[0])}.` : "");
-      Rentabilidade.montar(alvo, { ticker: d.codigo, t: x.t, a: x.a, desde: x.t[0], meses: 12, padrao: [...new Set(["CDI", d.referencia])], risco: k === "mercado" && d.analisa, pctCdi: true, folga: 10,
-        nota: `Desde ${dataBR(x.t[0])}, antes do imposto${k === "mercado" ? " e do custo da corretora" : ""}.` });
-    };
-    pintar(vistas[0][0]);
-    el.querySelectorAll("[data-serie]").forEach((b) => (b.onclick = () => {
-      el.querySelectorAll("[data-serie]").forEach((y) => { y.classList.toggle("on", y === b); y.setAttribute("aria-pressed", y === b); });
-      pintar(b.dataset.serie);
-    }));
+    const N = [...(d.negocios || [])].reverse();
+    Ficha.preco(el.querySelector("[data-preco]"), { nome: d.codigo, ref: "CDI", padrao: [...new Set(["CDI", d.referencia])], risco: d.analisa, pctCdi: true, pagamentos: true, simNome: "Nesta debênture",
+      series: [{ id: "cotacao", rotulo: "Cotação", t: N.map((x) => x.data), v: N.map((x) => x.medio), fmt: rs, fmtEixo: (v) => n(v, 0), nota: "Preço médio dos negócios de cada dia. Cai no dia em que o papel paga juros ou devolve parte do principal. Fonte: SND." },
+        ...(s.mercado ? [{ id: "rentabilidade", rotulo: "Rentabilidade", rent: true, t: s.mercado.t, v: s.mercado.a, nota: `Preço médio dos negócios de cada dia, com juros e amortizações reinvestidos. É o resultado de quem vende, sem o custo da corretora.${refeito(s.mercado)}` }] : []),
+        ...(s.curva ? [{ id: "curva", rotulo: "Na curva", rent: true, t: s.curva.t, v: s.curva.a, nota: `Valor pelo contrato, com juros e amortizações reinvestidos. É o resultado de quem comprou pelo valor da curva e leva até o vencimento.${refeito(s.curva)}` }] : [])],
+      notas: [!d.historico ? "O Sistema Nacional de Debêntures não respondeu com o histórico deste papel agora. Reabra a ficha em alguns minutos." : !s.mercado && !s.curva && "Rentabilidade indisponível: ainda não há negócios nem valor na curva suficientes."] });
   }
 
   const SITUACAO = { pago: ["Pago", ""], falha: ["Sem pagamento no SND", "neg"], incorporado: ["Somado ao principal", "muted"], "sem confirmação": ["Sem confirmação na B3", "muted"] };
   function pagamentos(el, d) {
-    const quadro = (titulo, sub, cab, linhas, vazio) => `<section class="card fc-card fii-pares"><div class="card-head-row"><h3>${titulo}</h3><span class="muted">${sub}</span></div>
+    const quadro = (titulo, sub, cab, linhas, vazio) => `<section class="card fii-pares"><div class="card-head-row"><h3>${titulo}</h3><span class="muted">${sub}</span></div>
       ${linhas.length ? `<div class="table-wrap" data-paginar="12" tabindex="0" role="region" aria-label="${titulo}"><table><thead><tr>${cab.map(([t, c]) => `<th scope="col"${c ? ' class="num"' : ""}>${t}</th>`).join("")}</tr></thead><tbody>${linhas.join("")}</tbody></table></div>` : `<p>${vazio}</p>`}</section>`;
     const ano = d.eventos.filter((x) => x.situacao === "pago" && x.data >= umAnoAtras()), soma = ano.reduce((t, x) => t + x.valor, 0);
     el.innerHTML = quadro("Próximos pagamentos", `${d.agenda.length} até o vencimento`, [["Data"], ["O que é"], ["Taxa ou parte do principal", 1]],
@@ -165,9 +133,9 @@
     const N = d.negocios;
     if (!N.length) { el.innerHTML = '<section class="card"><p>O SND não registra negócio com este papel. Vender antes do vencimento pode ser difícil.</p></section>'; return; }
     const g = N.filter((x) => x.pct != null).reverse();
-    el.innerHTML = `${g.length > 1 ? `<section class="card fc-card"><div class="card-head-row"><h3>Preço ÷ curva</h3><span class="muted">média de cada dia com negócio</span></div><div data-graf></div>
+    el.innerHTML = `${g.length > 1 ? `<section class="card"><div class="card-head-row"><h3>Preço ÷ curva</h3><span class="muted">média de cada dia com negócio</span></div><div data-graf></div>
         <p class="muted at-fonte">100% é o valor pelo contrato. Queda mostra que o mercado passou a pedir taxa maior, por juro ou por risco da empresa.</p></section>` : ""}
-      <section class="card fc-card fii-pares"><div class="card-head-row"><h3>Negócios por dia</h3><span class="muted">${d.presenca == null ? "papel com menos de três meses" : `negociada em ${d.presenca}% dos dias úteis do último ano`}</span></div>
+      <section class="card fii-pares"><div class="card-head-row"><h3>Negócios por dia</h3><span class="muted">${d.presenca == null ? "papel com menos de três meses" : `negociada em ${d.presenca}% dos dias úteis do último ano`}</span></div>
         <div class="table-wrap" data-paginar="15" tabindex="0" role="region" aria-label="Negócios por dia"><table><thead><tr><th scope="col">Data</th><th scope="col" class="num">Preço médio</th><th scope="col" class="num">Mínimo</th><th scope="col" class="num">Máximo</th><th scope="col" class="num">Preço ÷ curva</th><th scope="col" class="num">Papéis</th><th scope="col" class="num">Negócios</th></tr></thead>
         <tbody>${N.map((x) => `<tr><td>${dataBR(x.data)}</td><td class="num">R$ ${n(x.medio)}</td><td class="num">R$ ${n(x.min)}</td><td class="num">R$ ${n(x.max)}</td><td class="num">${pct(x.pct)}</td><td class="num">${n(x.quantidade, 0)}</td><td class="num">${n(x.negocios, 0)}</td></tr>`).join("")}</tbody></table></div>
         <p class="muted at-fonte">Fonte: SND, negócios registrados na B3. Diferença grande entre mínimo e máximo no mesmo dia costuma ser o ganho da corretora na venda ao cliente.</p></section>`;
@@ -180,10 +148,10 @@
     const box = el.querySelector("[data-ordenavel]"), est = { k: null, dir: -1 };
     if (box) box.querySelector("thead").onclick = (ev) => { if (Ordem.clicar(ev, est)) box.querySelector("tbody").innerHTML = Ordem.aplicar(itens, est).map(linha).join(""); };
   }
-  function parecidas(el, d) {
+  function similares(el, d) {
     if (!d.parecidas.length) { el.innerHTML = '<section class="card"><p>Não há outra debênture do mesmo índice, imposto e vencimento próximo com negócio nos últimos 30 dias.</p></section>'; return; }
-    el.innerHTML = `<section class="card fii-pares"><h3>Debêntures parecidas</h3><p class="muted">Mesmo índice e mesma regra de imposto, vencimento até um ano de diferença, das mais negociadas às menos.</p>${tabela(d.parecidas, "Debêntures parecidas")}
-      <p class="muted at-fonte">Taxa maior entre papéis parecidos quase sempre é risco maior da empresa, não oportunidade.</p></section>`;
+    el.innerHTML = `<section class="card fii-pares"><h3>Debêntures similares</h3><p class="muted">Mesmo índice e mesma regra de imposto, vencimento até um ano de diferença, das mais negociadas às menos.</p>${tabela(d.parecidas, "Debêntures similares")}
+      <p class="muted at-fonte">Taxa maior entre papéis similares quase sempre é risco maior da empresa, não oportunidade.</p></section>`;
     ordenavel(el, d.parecidas);
   }
 
@@ -193,11 +161,10 @@
     irParaAba("debentures");
   }
   $("tab-debentures").addEventListener("click", (ev) => {
-    const alvo = ev.target.closest("[data-debenture], [data-abrir], .fd-voltar");
+    const alvo = ev.target.closest("[data-debenture], [data-abrir]");
     if (!alvo) return;
     if (alvo.dataset.debenture) abrir(alvo.dataset.debenture);
-    else if (alvo.dataset.abrir) window.AtivoPagina?.abrir(alvo.dataset.abrir);
-    else abrir("");
+    else window.AtivoPagina?.abrir(alvo.dataset.abrir);
   });
   // clicar na aba Debêntures leva à lista; a ficha só abre por `abrir`
   ganchoAba("debentures", () => {

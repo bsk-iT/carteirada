@@ -502,20 +502,26 @@ def _ler_posse(am: str) -> None:
 
 
 def _etfs_com(codigo: str, cnpj: str | None) -> dict:
-    """ETFs brasileiros que têm o papel, no mês mais novo já guardado da carteira da CVM."""
+    if codigo.startswith(DEBENTURE):
+        codigo = codigo.removeprefix(DEBENTURE)
+        return etfs_com(lambda p: p["tipo"] == "Debêntures" and p["nome"] == codigo, codigo)
+    return etfs_com(lambda p: codigo == p["codigo"] or bool(cnpj and cnpj == p["chave"]), codigo, cnpj)
+
+
+def etfs_com(vale, *trechos: str | None) -> dict:
+    """ETFs brasileiros com posição que `vale` aceita, no mês mais novo já guardado da carteira da CVM.
+    `trechos`: a carteira que não contém nenhum deles no texto nem é aberta."""
     por_cnpj = {x["cnpj"]: (s + "11", x["nome"]) for s, x in etf_cvm.fundos_b3().items() if x["tipo"].startswith("ETF") and x.get("cnpj")}
-    debenture, codigo = codigo.startswith(DEBENTURE), codigo.removeprefix(DEBENTURE)
     for am in reversed(etf_cvm._meses()):
         mes = etf_cvm._mes(am)
         if not mes:
             continue
         out = []
         for c, bruto in mes.items():
-            if c not in por_cnpj or (codigo not in bruto and (not cnpj or cnpj not in bruto)):
+            if c not in por_cnpj or not any(x and x in bruto for x in trechos):
                 continue
             f = json.loads(bruto)
-            v = sum(p["valor"] for p in etf_cvm._posicoes(f)
-                    if (p["tipo"] == "Debêntures" and codigo == p["nome"] if debenture else codigo == p["codigo"] or (cnpj and cnpj == p["chave"])))
+            v = sum(p["valor"] for p in etf_cvm._posicoes(f) if vale(p))
             if v > 0 and f["pl"]:
                 out.append({"ticker": por_cnpj[c][0], "nome": por_cnpj[c][1], "valor": v, "pct": round(v / f["pl"] * 100, 2)})
         return {"mes": f"{am[:4]}-{am[4:]}", "itens": sorted(out, key=lambda x: -x["pct"])}

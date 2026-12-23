@@ -23,7 +23,7 @@ const AREAS = [
   { id: "inicio", nome: "Início", abas: [["overview", "Resumo"], ["agora", "Impacto agora"], ["noticias", "Notícias"]] },
   { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"]] },
   { id: "oportunidades", nome: "Oportunidades", abas: [["descobertas", "Descobertas do dia"], ["radar-div", "Radar de dividendos"]] },
-  { id: "mercado", nome: "Mercado", abas: [["mercado", "Explorar B3"], ["fundos", "Fundos"], ["debentures", "Debêntures"], ["pagadoras", "Pagadoras"], ["lobos", "Lente dos lobos"], ["crises", "Crises e PDFs"]] },
+  { id: "mercado", nome: "Mercado", abas: [["mercado", "Bolsa"], ["fundos", "Fundos"], ["tesouro", "Tesouro"], ["debentures", "Debêntures"], ["credito", "CRI/CRA"], ["pagadoras", "Pagadoras"], ["lobos", "Lobos"], ["crises", "Crises"]] },
   { id: "trader", nome: "Trader", abas: [["pregao", "Pregão ao vivo"], ["terminal", "Gráfico"], ["opcoes", "Opções"], ["simulacao", "Backtest e replay"]] },
   { id: "estrategias", nome: "Estratégias", abas: [["estrategias", "Métodos"], ["regra", "Criar regra"], ["carteiras-teste", "Carteiras de teste"]] },
   { id: "orcamento", nome: "Orçamento", abas: [["orcamento", "Mês"]] },
@@ -3461,7 +3461,7 @@ setInterval(()=>{
   // F5 ou reabrir o navegador: volta para a tela em que estava. O endereço guarda a tela (#/alertas, #/ativo/PETR4).
   const ROLAGEM = "carteirada_rolagem";
   const doEndereco = (s) => { try { return decodeURIComponent(s || ""); } catch (_) { return ""; } }; // "%" solto no endereço colado
-  const COM_FICHA = { fundos: () => window.Fundos, debentures: () => window.Debentures }; // telas com lista e ficha: #/fundos/<CNPJ>
+  const COM_FICHA = { fundos: () => window.Fundos, debentures: () => window.Debentures, tesouro: () => window.Tesouro, credito: () => window.Credito }; // telas com lista e ficha: #/fundos/<CNPJ>
   // Cada tela aberta entra no histórico do navegador, para a seta e o botão do mouse voltarem. A rolagem de cada
   // endereço fica guardada para a volta cair no mesmo lugar.
   const alturas = {};

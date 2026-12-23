@@ -91,9 +91,10 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 dl.fd-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 #fd-corpo, .fd-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 :is(#fd-corpo, .fd-corpo) .fii-cadastro { margin-top: 12px; }
-#tab-debentures .fii-pares td { white-space: nowrap; }
+:is(#tab-debentures, #tab-tesouro, #tab-credito) .fii-pares td { white-space: nowrap; }
+#tab-credito .cr-taxa { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .db-isenta { display: block; color: var(--text-2); font-size: 12px; }
-#tab-debentures tbody th > span.neg { display: block; font-size: 12px; }
+:is(#tab-debentures, #tab-credito) tbody th > span.neg { display: block; font-size: 12px; }
 
 .bl-tab th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .bl-tab .ind-linha.on th { background: var(--surface-2); }

@@ -303,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
     # já avisam o cache sozinhas quando mudam a carteira (lancamentos._invalidar). Antes, cada mensagem que chegava no
     # WhatsApp, de qualquer conversa, e cada consulta de um robô faziam a próxima leitura da tela esperar a conta inteira.
     SO_LEITURA |= {"/api/whatsapp/recebida", "/api/bot/acao", "/mcp", "/api/robo/mensagem",
-                   "/api/tecnica/regua", "/api/tecnica/estudos", "/api/desenhos", "/api/workspaces", "/api/fundos/baixar"}
+                   "/api/tecnica/regua", "/api/tecnica/estudos", "/api/desenhos", "/api/workspaces", "/api/fundos/baixar", "/api/credito/baixar"}
 
     ROTAS_VIVAS = {
         "/api/agora": (lambda qs: analisar_agora(), 120, "agora"),
@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(b"Carteirada-local-corrigido")
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
-        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|debentures|etf|fundos|graficos|rentabilidade)\.(css|js)", p):
+        if re.fullmatch(r"/(fii_(analise|composicao|rendimentos|pares)|acao|bdr|credito|debentures|etf|fundos|graficos|rentabilidade|tesouro)\.(css|js)", p):
             mime = "text/css" if p.endswith(".css") else "application/javascript"
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), mime + "; charset=utf-8")
         if p == "/style.css":
@@ -742,7 +742,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(benchmarks.serie(chave) if chave else {"ok": True, "itens": benchmarks.catalogo()})
         if p in ("/api/fii/analise", "/api/fii/composicao", "/api/fii/rendimentos", "/api/fii/pares"):
             tk = (qs.get("ticker") or [""])[0].strip().upper()
-            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?|DEB-[A-Z0-9]{5,8}", tk)):
+            if not re.fullmatch(r"[A-Z0-9]{4}[0-9]{1,2}", tk) and not (p == "/api/fii/analise" and re.fullmatch(r"\d{14}(-[A-Z0-9]{1,20})?|DEB-[A-Z0-9]{5,8}|TD-[A-Z]{3,7}-[0-9]{8}", tk)):
                 return self._send_json({"ok": False, "erro": "Ticker inválido."}, 400)
             if p == "/api/fii/analise":
                 from fii_analise import analise
@@ -791,6 +791,20 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/debentures/quem-tem" and debentures.CODIGO.fullmatch(cod):
                 import acao_cvm
                 return self._send_json({**acao_cvm.quem_tem(acao_cvm.DEBENTURE + cod), "ticker": cod})
+        if p in ("/api/tesouro/lista", "/api/tesouro/ficha"):
+            import titulos_publicos
+            return self._send_json(titulos_publicos.lista() if p.endswith("lista") else titulos_publicos.ficha((qs.get("ticker") or [""])[0].strip().upper()))
+        if p.startswith("/api/credito/"):
+            import credito
+            um = lambda k, padrao="": (qs.get(k) or [padrao])[0].strip()  # noqa: E731
+            if p == "/api/credito/estado":
+                return self._send_json(credito.estado())
+            if p == "/api/credito/lista":
+                pagina = um("pagina", "1")
+                return self._send_json(credito.lista(um("q")[:120], um("tipo"), um("indice"), um("atraso") == "1", um("todos") == "1", um("ordem", "volume30"),
+                                                     um("dir", "-1") != "1", int(pagina) if re.fullmatch(r"[0-9]{1,6}", pagina) else 1))
+            if p == "/api/credito/ficha":
+                return self._send_json(credito.ficha(um("ticker").upper()))
         if p == "/api/bdr/ficha":
             import bdr
             return self._send_json(bdr.ficha((qs.get("ticker") or [""])[0]))
@@ -911,6 +925,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not anterior.get("tem_segredo") or any(saved.get(k)!=cfg.get(k) for k in ("host","usuario","porta","seguranca")):
                     return self._send_json({"ok":False,"erro":"Informe a senha de aplicativo para esta conta e servidor."})
 
+        if p == "/api/credito/baixar":
+            import credito
+            return self._send_json(credito.iniciar())
         if p == "/api/fundos/baixar":
             import fundos
             return self._send_json(fundos.iniciar())

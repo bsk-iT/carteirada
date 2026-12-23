@@ -968,17 +968,22 @@ def _bruto_do_extrato(e: dict, ticker: str, credito: str) -> float:
 def _bens_renda_fixa(ano: int) -> list[dict]:
     """Renda fixa da carteira em Bens e Direitos, pelo valor aplicado (custo) em 31/12: o aplicado de hoje refeito com
     os aportes e resgates lançados depois de cada data. Título vencido antes de 31/12 entra zerado."""
+    import fundos_carteira
     import regras_ir
     try:
         from db import conectar
         with conectar() as c:
-            ativos = [dict(x) for x in c.execute("SELECT ticker, nome, quantidade, preco_medio, indexador, taxa_anual, data_aplicacao, "
+            ativos = [dict(x) for x in c.execute("SELECT ticker, nome, setor, titulo, quantidade, preco_medio, indexador, taxa_anual, data_aplicacao, "
                                                   "data_vencimento, criado_em FROM ativos WHERE classe = 'renda_fixa' AND COALESCE(exemplo, 0) = 0")]
             movs = [dict(x) for x in c.execute("SELECT ticker, data, tipo, preco_unitario FROM movimentacoes WHERE tipo IN ('aporte', 'resgate')")]
     except Exception:
         return []
     out = []
     for a in ativos:
+        if fundos_carteira.eh_fundo(a):
+            b = fundos_carteira.bem(a, ano)
+            out += [b] if b else []
+            continue
         hoje_aplicado = float(a["quantidade"] or 0) * float(a["preco_medio"] or 0)
         meus = [m for m in movs if m["ticker"] == a["ticker"]]
         def aplicado_em(dia: str) -> float:
@@ -1088,7 +1093,7 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
                      "cnpj": cnpj_de(tk, info["tipo"]) or n.get("cnpj") or "", "quantidade": b["qtd"], "situacao_anterior": round(a["custo"], 2),
                      "situacao_atual": round(b["custo"], 2), "discriminacao": disc})
     bens += _bens_renda_fixa(ano)
-    tickers = {m["ticker"].upper() for m in movs if m["tipo"] not in ("aporte", "resgate")}
+    tickers = {m["ticker"].upper() for m in movs if m["tipo"] not in ("aporte", "resgate", "cotas")}
     provs = _proventos_do_ano(ano, r["posicoes"], tickers)
     # JCP creditado e ainda não pago em 31/12: Bens e Direitos, grupo 99, código 07 (sai no ano em que for pago)
     jcp_ant: dict[str, float] = {}
@@ -1140,7 +1145,7 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
                       "Tributação Exclusiva, código 06; LCI e LCA em Isentos, código 12) e o CNPJ do emissor estão no informe do banco ou da corretora."
                       + (" Títulos sem data de aplicação (" + ", ".join(b["ticker"] for b in bens if b.get("sem_data_aplicacao")) + ") foram contados "
                          "desde o cadastro no app: informe a data no título." if any(b.get("sem_data_aplicacao") for b in bens) else ""))
-    mistos = sorted({tk for tk in {m["ticker"].upper() for m in movs if m["tipo"] not in ("aporte", "resgate") and m["data"][:4] <= str(ano)}
+    mistos = sorted({tk for tk in {m["ticker"].upper() for m in movs if m["tipo"] not in ("aporte", "resgate", "cotas") and m["data"][:4] <= str(ano)}
                      if classificar(tk).get("etf_misto")})
     if mistos:
         avisos.append(f"ETF que mistura renda fixa e ações ({', '.join(mistos)}): o app conta como ETF de ações (15% no DARF, sem isenção). "

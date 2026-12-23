@@ -705,7 +705,7 @@ def _avaliar_ativo_na_crise(ativo: dict, crise: dict, db_path: str | None = None
         }
 
     # 5) Nivel B (classe generica) se nao havia OLS calibrado
-    if cls_risco in choques_can:
+    if cls_risco in choques_can and ativo.get("setor") != "Cambial":   # a referência de exterior é bolsa, não dólar
         f = float(choques_can[cls_risco])
         return {
             "ticker": tk,

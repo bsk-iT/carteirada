@@ -36,6 +36,7 @@ SETORES_CANONICOS = {
     "etf_indice": ("ETF de Índice", "ETFs", "Diversificado"),
     "renda_fixa_soberana": ("Renda Fixa Soberana (Tesouro)", "Renda Fixa", "Títulos Públicos"),
     "renda_fixa_credito": ("Renda Fixa Bancária / Crédito Privado", "Renda Fixa", "CDB / LCI / Debênture"),
+    "fundo_investimento": ("Fundos de Investimento", "Fundos", "Carteira gerida por terceiros"),
     "criptoativo": ("Criptoativos", "Ativos Digitais", "Ativo Digital Global"),
     "outros": ("Outros / Não Classificado", "Geral", "Indefinido"),
 }
@@ -727,6 +728,13 @@ def identificar_ativo(
             "fonte_classificacao": "regra_renda_fixa",
             "data_classificacao": now,
         }
+
+    if classe == "fundo":
+        setor_nome, subsetor, cat_op = SETORES_CANONICOS["fundo_investimento"]
+        return {"ativo_id": f"FUNDO:{tk}", "ticker": tk, "emissor_id": f"BR_FUNDO_{re.sub(r'[^A-Z0-9]+', '_', tk)}", "companhia": nome or tk, "cnpj": "",
+                "codigo_cvm": "", "bolsa": "", "pais": "BR", "moeda": "BRL", "classe": "fundo", "setor_id": "fundo_investimento", "setor_nome": setor_nome,
+                "subsetor": subsetor, "segmento": setor_informado, "categoria_operacional": cat_op, "eh_financeiro": 0, "confirmacao_adicional": 0,
+                "fonte_classificacao": "regra_fundo", "data_classificacao": now}
 
     # BDR: o setor é o da empresa de origem, e a raiz do código não diz nada (NVDC34 é a Nvidia)
     if classe == "bdr":

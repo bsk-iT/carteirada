@@ -346,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
                 noticias.append(d)
         chave_cart = (_date.today().isoformat(),
                       tuple(sorted((i.get("ticker"), i.get("quantidade"), i.get("preco_medio")) for i in cart["itens"])),
+                      # Tesouro e fundo: preço novo ou cotas acertadas mudam o gráfico sem mudar o que está no cadastro
+                      tuple(sorted((i["ticker"], m["titulos"], m["data_preco"]) for i in cart["itens"] if (m := (i.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("titulos"))),
                       assinatura_dos_historicos(i.get("ticker") for i in cart["itens"]))
         historicos = _guardado("historicos", chave_cart, lambda: {
             per: reconstruir_historico_patrimonio(cart["itens"], cart["macro"], periodo=per)
@@ -973,6 +975,10 @@ class Handler(BaseHTTPRequestHandler):
             r = tesouro.cadastrar(str(body["titulo"]), str(body.get("data_aplicacao") or ""), body.get("preco_medio"))
             if r["ok"] and os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
                 threading.Thread(target=lambda: ROTINAS.executar_processo("tesouro"), daemon=True).start()
+            return self._send_json(r, 200 if r["ok"] else 400)
+        if p == "/api/ativos" and body.get("classe") == "fundo":
+            import fundos_carteira
+            r = fundos_carteira.cadastrar(str(body.get("fundo") or ""), str(body.get("data_aplicacao") or ""), body.get("preco_medio"), body.get("cotas") or "")
             return self._send_json(r, 200 if r["ok"] else 400)
         if p == "/api/ativos":
             ticker = (body.get("ticker") or "").strip().upper()

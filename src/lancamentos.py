@@ -500,6 +500,9 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
                 r["posicao"] = sincronizar_posicao(tk, db_path=db_path)
         if len(linhas) > 1:
             r["apagadas"] = len(linhas)
+        if row["tipo"] in ("aporte", "resgate", "cotas"):
+            import fundos_carteira
+            fundos_carteira.lancamento_apagado(row["ticker"], db_path)
     _invalidar()
     return r
 
@@ -511,7 +514,12 @@ def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = ""
     """Renda fixa: aplicar mais ou resgatar muda o valor aplicado e fica registrado no livro.
     `total`: resgatou tudo. O valor recebido passa do aplicado quando houve ganho, e a aplicação sai da carteira."""
     from dividendos import registrar_movimentacao
+    import fundos_carteira
     tipo = (tipo or "").strip().lower()
+    with conectar(db_path) as conn:
+        fundo = conn.execute("SELECT * FROM ativos WHERE id = ? AND titulo LIKE 'fundos:%'", (int(ativo_id),)).fetchone()
+    if fundo:
+        return fundos_carteira.movimentar(fundo, tipo, valor, data, total, db_path)
     if tipo not in ("aporte", "resgate"):
         return {"ok": False, "erro": "Escolha aplicar ou resgatar."}
     try:

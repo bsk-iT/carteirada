@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from db import conectar, get_config, set_config
+from classes_carteira import classe_de_risco
 from lobos import consolidar_carteira
 from renda_fixa import simular_choque_juros_rf
 from sensibilidade import estimar_sensibilidade_ativo
@@ -229,6 +230,8 @@ def simular_choque_economico(
         # Caso 2: Renda Variavel / Exterior / Cripto / FII — rastreabilidade ESTRITA por fator
         sid = it.get("setor_id") or "outros"
         priors = dict(PRIORS_SETOR_CANONICO.get(sid, PRIORS_SETOR_CANONICO["outros"]))
+        if it["classe"] == "fundo" and classe_de_risco(it) != "acao_br":
+            priors = {}   # as premissas são de ações: fundo DI, multimercado e cambial ficam sem dados
         if (it.get("moeda") or it.get("moeda_canonica") or "BRL").upper() == "USD" and "USDBRL" not in priors:
             priors["USDBRL"] = 1.0
 

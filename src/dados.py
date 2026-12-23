@@ -749,7 +749,7 @@ def reconstruir_historico_patrimonio(
 
     # 3) Carrega serie real de cada ativo de renda variavel (SEM preencher datas anteriores a 1a cotacao!)
     from lobos import valor_rf_por_dia   # lobos importa este módulo
-    renda_fixa = {id(it): valor_rf_por_dia(it, selic, ipca, db_path) for it in itens_consolidados if it["classe"] == "renda_fixa"}
+    renda_fixa = {id(it): valor_rf_por_dia(it, selic, ipca, db_path) for it in itens_consolidados if it["classe"] in ("renda_fixa", "fundo")}
     series_ativos = {}
     primeira_data_ativo = {}
     datas_uniao = set()
@@ -758,7 +758,7 @@ def reconstruir_historico_patrimonio(
 
     for it in itens_consolidados:
         tk = it["ticker"].upper()
-        if it["classe"] == "renda_fixa":
+        if it["classe"] in ("renda_fixa", "fundo"):
             continue
         pts = [p for p in carregar_serie_precos(tk, dias=dias + 30, db_path=db_path) if p["data"] >= data_corte]
         if len(pts) >= 2:
@@ -769,7 +769,7 @@ def reconstruir_historico_patrimonio(
             sem_historico.append(tk)
 
     # Se a carteira for 100% renda fixa, gera grade de datas uteis para curva real
-    if not datas_uniao and any(it["classe"] == "renda_fixa" for it in itens_consolidados):
+    if not datas_uniao and any(it["classe"] in ("renda_fixa", "fundo") for it in itens_consolidados):
         cur = hoje - timedelta(days=dias)
         while cur <= hoje:
             if cur.weekday() < 5:
@@ -826,7 +826,7 @@ def reconstruir_historico_patrimonio(
             qtd = float(it.get("quantidade") or 0)
             val_ref_peso = float(it.get("valor_atual") or 0)
 
-            if it["classe"] == "renda_fixa":
+            if it["classe"] in ("renda_fixa", "fundo"):
                 # antes da aplicação o título não existia na carteira; sem data, não inventa rendimento passado
                 valor_dia = renda_fixa[id(it)](d_obj)
                 if valor_dia is None:

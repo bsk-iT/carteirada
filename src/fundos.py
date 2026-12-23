@@ -339,6 +339,8 @@ def _coletar() -> None:
         with conn:
             conn.execute("INSERT OR REPLACE INTO arquivo VALUES ('conferido', '', ?)", (time.time(),))
         _ESTADO["erro"] = ""
+        import vivo
+        vivo.envelhecer()   # fundo na carteira: as telas refazem a conta com a cota nova
     except Exception as e:   # linha de execução própria: o erro precisa chegar à tela
         _ESTADO["erro"] = f"A leitura parou ({e.__class__.__name__}). O que já foi lido está guardado; tente de novo para continuar."
     finally:

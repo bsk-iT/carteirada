@@ -1199,6 +1199,7 @@ button.bn-col:focus-visible { outline: 2px solid var(--text); }
 .ca-seta { color: var(--amber); font-style: normal; }
 .ca-classe .table-wrap { padding: 0 16px 14px; }
 .ca-sub { font-size: 12px; }
+.ca-aviso-fundo { width: 200px; margin: 4px 0 0 auto; white-space: normal; }
 .ca-tk { font-weight: 700; }
 .ca-nota { font-family: inherit; font-variant-numeric: tabular-nums; border: 1px solid currentColor; background: none; padding: 2px 8px; cursor: pointer; }
 .ca-nota-alta { color: var(--up); }
@@ -2456,6 +2457,7 @@ dialog.gaveta::backdrop { background: rgba(0, 0, 0, .46); animation: gavetaFundo
 #form-add:not(.rf) .so-rf { display: none; }
 #form-add.rf .nao-rf { display: none; }
 #form-add .fld:has(> :disabled) { display: none; }
+#form-add select { padding-right: 36px; text-overflow: ellipsis; }
 .fld-dica { display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .fld-dica b { color: var(--amber); font-weight: 600; }
 /* Card "Faltam as datas": aparece em Proventos e em Imposto enquanto houver papel digitado sem data de compra */

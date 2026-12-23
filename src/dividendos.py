@@ -535,7 +535,7 @@ def registrar_movimentacao(
     tk = ticker.strip().upper()
     dt = (data or "").strip()[:10]
     tp = (tipo or "compra").strip().lower()
-    if tp not in ("compra", "venda", "desdobramento", "grupamento", "bonificacao", "aporte", "resgate",
+    if tp not in ("compra", "venda", "desdobramento", "grupamento", "bonificacao", "aporte", "resgate", "cotas",
                   "incorporacao_saida", "incorporacao_entrada", "amortizacao"):
         return {"ok": False, "erro": f"Tipo de movimentação inválido: {tp}"}
     if len(dt) == 10 and dt[2] == "/" and dt[5] == "/":

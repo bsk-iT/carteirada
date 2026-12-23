@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import re
 
-ORDEM = ["acao_br", "fii", "etf", "exterior", "cripto", "renda_fixa"]
-ROTULO = {"acao_br": "Ações", "fii": "FIIs e Fiagros", "etf": "ETFs", "exterior": "Exterior (BDR e ações lá de fora)",
+ORDEM = ["acao_br", "fii", "etf", "fundo", "exterior", "cripto", "renda_fixa"]
+ROTULO = {"acao_br": "Ações", "fii": "FIIs e Fiagros", "etf": "ETFs", "fundo": "Fundos de investimento", "exterior": "Exterior (BDR e ações lá de fora)",
           "cripto": "Cripto", "renda_fixa": "Renda fixa"}
 # o catálogo da B3 tem classes mais finas que a carteira: Fiagro e FI-Infra ficam com os FIIs, BDR fica no exterior
 _DO_CATALOGO = {"fiagro": "fii", "fi_infra": "fii", "bdr": "exterior"}
@@ -48,9 +48,15 @@ def exposicao_do_etf(ticker: str, nome: str = "") -> str:
     return "acao_br"
 
 
+# classe do fundo na CVM. Multimercado mistura tudo: não entra em bolsa, dólar nem renda fixa
+_RISCO_DO_FUNDO = {"Renda Fixa": "renda_fixa", "Ações": "acao_br", "FMP-FGTS": "acao_br", "Ações no exterior": "exterior", "Cambial": "exterior"}
+
+
 def classe_de_risco(item: dict) -> str:
-    """Classe pelo risco que o papel carrega. Só o ETF muda: vira a classe do que ele tem dentro."""
+    """Classe pelo risco que o papel carrega. ETF e fundo viram a classe do que têm dentro."""
     c = (item.get("classe") or "").strip().lower()
+    if c == "fundo":
+        return _RISCO_DO_FUNDO.get(item.get("setor") or "", "multimercado")
     if c != "etf":
         return c
     return exposicao_do_etf(item.get("ticker") or "", item.get("nome") or item.get("companhia") or "")

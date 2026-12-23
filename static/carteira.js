@@ -47,7 +47,15 @@
       : `<span class="tag" title="${c.falta_pct < 0 ? "Acima do ideal em " + n(-c.falta_pct) + " p.p." : "No ideal"}">Não</span>`;
   }
 
+  const porValor = (p) => p.classe === "renda_fixa" || p.classe === "fundo";   // aplica e resgata em reais, sem preço de bolsa
+
   function precoHtml(p) {
+    if (p.classe === "fundo") {
+      const mm = p.rf_mercado || {};
+      if (mm.motivo) return `<div class="ca-sub muted">${e(mm.motivo)}</div>`;
+      return `<span title="Fonte: ${e(mm.fonte)}">cota ${n(mm.cota, 6)}</span><div class="ca-sub muted">de ${dataBR(mm.data_preco)}</div>`
+        + (mm.avisos || []).map((a) => `<div class="ca-sub ca-aviso-fundo">${e(a)}</div>`).join("");
+    }
     if (p.classe === "renda_fixa") {
       const mm = p.rf_mercado;
       const venceu = p.rf_vencido ? `<div class="ca-sub"><span class="tag" title="O dinheiro já foi pago na sua conta e parou de render. Toque em Resgatar para tirar da carteira.">venceu em ${dataBR(p.data_vencimento)}</span></div>` : "";
@@ -70,11 +78,11 @@
       <thead><tr><th>Ativo</th><th class="num">Qtd</th><th class="num">Preço médio</th><th class="num">Preço</th><th class="num">Dia</th>
         <th class="num">Resultado</th><th class="num">Saldo</th><th class="num" title="Lentes dos Lobos que aprovam ÷ lentes calculadas">Lobos</th>
         <th class="num">% carteira</th><th class="num" title="A fatia ideal da classe dividida por igual entre os ativos dela">% ideal</th><th>Comprar?</th><th></th></tr></thead>
-      <tbody>${c.posicoes.map((p) => `<tr${p.id != null ? ` class="ca-editavel" data-lancar="" data-id="${e(p.id)}" title="${p.classe === "renda_fixa" ? "Aplicar mais ou resgatar" : "Lançar compra ou venda de " + e(p.ticker)}"` : ""}>
+      <tbody>${c.posicoes.map((p) => `<tr${p.id != null ? ` class="ca-editavel" data-lancar="" data-id="${e(p.id)}" title="${porValor(p) ? "Aplicar mais ou resgatar" : "Lançar compra ou venda de " + e(p.ticker)}"` : ""}>
         <td><button class="link-btn ca-tk" data-abrir="${e(p.ticker)}" data-titulo="${e(p.titulo)}">${e(p.ticker)}</button>${p.exemplo ? ' <span class="tag">exemplo</span>' : ""}
           <div class="muted ca-sub">${e((p.titulo ? p.nome : p.setor || p.nome) || "")}</div></td>
-        <td class="num">${qtd(p.titulo && p.rf_mercado?.titulos ? p.rf_mercado.titulos : p.quantidade)}</td>
-        <td class="num">${brl(p.preco_medio)}${p.titulo ? '<div class="ca-sub muted">aplicado</div>' : ""}</td>
+        <td class="num">${qtd(p.titulo && p.rf_mercado?.titulos ? +p.rf_mercado.titulos.toFixed(4) : p.quantidade)}</td>
+        <td class="num">${brl(p.titulo ? p.investido : p.preco_medio)}${p.titulo ? '<div class="ca-sub muted">aplicado</div>' : ""}</td>
         <td class="num" title="${e((p.fonte_preco || "") + (p.horario_preco ? " · " + p.horario_preco : ""))}">${precoHtml(p)}</td>
         <td class="num ${cls(p.variacao_dia_pct)}">${pct(p.variacao_dia_pct)}</td>
         <td class="num ${cls(p.resultado_pct)}">${pct(p.resultado_pct)}<div class="ca-sub ${cls(p.resultado_rs)}">${brl(p.resultado_rs)}</div></td>
@@ -83,7 +91,7 @@
         <td class="num">${n(p.peso_pct)}%</td>
         <td class="num">${p.ideal_pct == null ? '<span class="muted">—</span>' : n(p.ideal_pct, 1) + "%"}</td>
         <td>${comprarHtml(p)}</td>
-        <td class="num ca-acoes">${p.id != null ? (p.classe === "renda_fixa"
+        <td class="num ca-acoes">${p.id != null ? (porValor(p)
           ? `<button type="button" class="pill-btn sm" data-lancar="aporte" data-id="${e(p.id)}">Aplicar</button><button type="button" class="pill-btn sm" data-lancar="resgate" data-id="${e(p.id)}">Resgatar</button>`
           : `<button type="button" class="pill-btn sm" data-lancar="compra" data-id="${e(p.id)}">Comprar</button><button type="button" class="pill-btn sm" data-lancar="venda" data-id="${e(p.id)}">Vender</button>`) : ""}</td>
       </tr>`).join("")}</tbody></table></div>`;
@@ -112,8 +120,8 @@
     ["Equilibrada", { renda_fixa: 40, acao_br: 30, fii: 15, exterior: 15, cripto: 0 }],
     ["Mais arrojada", { renda_fixa: 15, acao_br: 45, fii: 15, exterior: 20, cripto: 5 }],
   ];
-  const ROTULOS = { acao_br: "Ações", fii: "FIIs e Fiagros", etf: "ETFs", exterior: "Exterior (BDR e ações lá de fora)", cripto: "Cripto", renda_fixa: "Renda fixa" };
-  const ORDEM = ["acao_br", "fii", "etf", "exterior", "cripto", "renda_fixa"];
+  const ROTULOS = { acao_br: "Ações", fii: "FIIs e Fiagros", etf: "ETFs", fundo: "Fundos de investimento", exterior: "Exterior (BDR e ações lá de fora)", cripto: "Cripto", renda_fixa: "Renda fixa" };
+  const ORDEM = ["acao_br", "fii", "etf", "fundo", "exterior", "cripto", "renda_fixa"];
 
   function idealHtml() {
     const al = D.alocacao || [];
@@ -133,7 +141,7 @@
     const soma = D.destaques.soma_ideal_pct;
     return `<div class="card ca-ideal-card">
       <div class="card-head-row"><div><h3>Carteira ideal</h3>
-        <p class="muted">${definido ? `Você define a fatia de cada classe; a fatia de cada ativo sai sozinha, dividida por igual dentro da classe.${soma != null && Math.abs(soma - 100) > 0.5 ? ` A soma está em ${n(soma, 1)}%: falta fechar 100%.` : ""}` : "Diga quanto quer ter em ações, FIIs, ETFs, exterior, cripto e renda fixa. O Carteirada divide por ativo e mostra o que comprar para chegar lá."}</p></div>
+        <p class="muted">${definido ? `Você define a fatia de cada classe; a fatia de cada ativo sai sozinha, dividida por igual dentro da classe.${soma != null && Math.abs(soma - 100) > 0.5 ? ` A soma está em ${n(soma, 1)}%: falta fechar 100%.` : ""}` : "Diga quanto quer ter em ações, FIIs, ETFs, fundos, exterior, cripto e renda fixa. O Carteirada divide por ativo e mostra o que comprar para chegar lá."}</p></div>
         <div class="card-acoes"><button type="button" class="pill-btn ${definido ? "pill-dark" : "pill-orange"}" data-definir-ideal>${definido ? "Ajustar carteira ideal" : "Definir carteira ideal"}</button></div></div>
       <div class="ci-legenda"><span><i class="ci-atual"></i>Quanto você tem</span><span><i class="ci-marca"></i>Quanto quer ter</span></div>
       ${(D.avisos_ideal || []).map((a) => `<p class="ci-aviso">${e(a)}</p>`).join("")}
@@ -237,7 +245,7 @@
   async function abrirLancamento(id, tipoInicial) {
     const p = D.classes.flatMap((c) => c.posicoes).find((x) => String(x.id) === String(id));
     if (!p) return;
-    if (p.classe === "renda_fixa") return abrirRendaFixa(p, tipoInicial || "aporte");
+    if (porValor(p)) return abrirRendaFixa(p, tipoInicial || "aporte");
     let S = { carteira: { quantidade: p.quantidade, preco_medio: p.preco_medio, desde: "" }, precisa_inicial: false, movimentacoes: [] };
     try { const r = await (await fetch("/api/carteira/lancamentos?ticker=" + encodeURIComponent(p.ticker), { cache: "no-store" })).json(); if (r.ok) S = r; } catch (_) {}
     let tipo = tipoInicial === "venda" ? "venda" : "compra";
@@ -320,10 +328,11 @@
 
   function abrirRendaFixa(p, tipoInicial) {
     let tipo = ["aporte", "resgate", "dados"].includes(tipoInicial) ? tipoInicial : "aporte";
-    const aplicado = (Number(p.quantidade) || 1) * (Number(p.preco_medio) || 0), hoje = hojeISO();
+    const fundo = p.classe === "fundo", cotas = p.rf_mercado?.titulos;
+    const aplicado = fundo ? p.investido : (Number(p.quantidade) || 1) * (Number(p.preco_medio) || 0), hoje = hojeISO();
     const campos = `<input type="hidden" name="id" value="${e(p.id)}"><input type="hidden" name="tipo" value="${tipo}">
-      ${alternador([["aporte", "Apliquei mais"], ["resgate", "Resgatei"], ["dados", "Dados do título"]], tipo)}
-      <label class="fld" data-rf="mov"><span>Valor, em R$</span><input name="valor" type="number" step="any" min="0" inputmode="decimal" placeholder="1.000,00"></label>
+      ${alternador([["aporte", "Apliquei mais"], ["resgate", "Resgatei"], fundo ? ["cotas", "Acertar cotas"] : ["dados", "Dados do título"]], tipo)}
+      <label class="fld" data-rf="mov"><span id="rf-valor-rotulo">Valor, em R$</span><input name="valor" type="number" step="any" min="0" inputmode="decimal" placeholder="1.000,00"></label>
       <label class="fld" data-rf="mov"><span>Data</span><input name="data" type="date" max="${hoje}" value="${hoje}"></label>
       <label class="chk fld-wide" data-rf="mov" data-rf-total><input type="checkbox" name="total" value="1"> Resgatei tudo</label>
       <div class="lc-conta" id="lc-conta" data-rf="mov"></div>
@@ -341,17 +350,31 @@
           dlg.querySelectorAll("[data-rf]").forEach((x) => { x.hidden = (x.dataset.rf === "dados") !== (tipo === "dados"); });
           dlg.querySelector("[data-rf-total]").hidden = tipo !== "resgate";
           if (p.titulo) for (const k of ["indexador", "data_vencimento"]) { form[k].disabled = true; form[k].closest(".fld").hidden = true; }   // vêm do Tesouro
+          dlg.querySelector("#rf-valor-rotulo").textContent = tipo === "cotas" ? "Cotas no extrato" : "Valor, em R$";
+          form.valor.placeholder = tipo === "cotas" ? "1.234,567890" : "1.000,00";
+          if (tipo === "cotas") {
+            const v = num(form.valor.value);
+            dlg.querySelector("#lc-conta").innerHTML = `
+              <div><small>No app</small><b class="num">${qtd(+(cotas || 0).toFixed(4))}</b><span class="num">vale ${brl(p.valor)}</span></div>
+              <i aria-hidden="true">→</i>
+              <div><small>Depois</small><b class="num">${v > 0 ? qtd(v) : "—"}</b><span class="num">${v > 0 && p.rf_mercado?.cota ? "vale " + brl(v * p.rf_mercado.cota) : "cotas do extrato"}</span></div>
+              <p class="lc-res"><span>O valor aplicado não muda. Use a data do extrato.</span></p>`;
+            form.querySelector('button[type="submit"]').textContent = "Acertar cotas";
+            return;
+          }
           const total = tipo === "resgate" && form.total.checked;
-          const v = num(form.valor.value), depois = total ? 0 : tipo === "resgate" ? aplicado - v : aplicado + v, passou = depois < -0.005;
+          // no fundo, o resgate leva o custo na proporção das cotas; na renda fixa, o valor recebido inteiro
+          const v = num(form.valor.value), depois = total ? 0 : tipo === "resgate" ? (fundo ? (v < p.valor ? aplicado * (1 - v / p.valor) : -1) : aplicado - v) : aplicado + v, passou = depois < -0.005;
           dlg.querySelector("#lc-conta").innerHTML = `
             <div><small>Aplicado hoje</small><b class="num">${brl(aplicado)}</b><span class="num">vale ${brl(p.valor)}</span></div>
             <i aria-hidden="true">→</i>
-            <div class="${passou ? "lc-erro" : ""}"><small>Depois</small><b class="num">${passou ? "—" : brl(Math.max(0, depois))}</b><span class="num">${passou ? "maior que o aplicado: se resgatou tudo, marque acima" : depois <= 0.005 && v > 0 ? "sai da carteira" : "valor aplicado"}</span></div>`;
+            <div class="${passou ? "lc-erro" : ""}"><small>Depois</small><b class="num">${passou ? "—" : brl(Math.max(0, depois))}</b><span class="num">${passou ? `maior que o ${fundo ? "saldo" : "aplicado"}: se resgatou tudo, marque acima` : depois <= 0.005 && v > 0 ? "sai da carteira" : "valor aplicado"}</span></div>`;
           form.querySelector('button[type="submit"]').textContent = tipo === "dados" ? "Salvar dados" : tipo === "resgate" ? "Lançar resgate" : "Lançar aplicação";
         };
         dlg.addEventListener("click", (ev) => {
           const b = ev.target.closest("[data-lc]");
           if (!b) return;
+          if ((tipo === "cotas") !== (b.dataset.lc === "cotas")) form.valor.value = "";   // reais não viram cotas
           tipo = b.dataset.lc; form.tipo.value = tipo;
           dlg.querySelectorAll("[data-lc]").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", x === b); });
           pinta();
@@ -368,7 +391,7 @@
         } else {
           const r = await post("/api/carteira/renda-fixa/movimentar", v);
           if (!r.ok) { dlg.erro(r.erro || "Não deu para lançar."); return false; }
-          window.toast?.(r.zerou ? `${p.ticker} resgatado por inteiro e fora da carteira.` : `${v.tipo === "resgate" ? "Resgate" : "Aplicação"} lançada. Aplicado agora: ${brl(r.aplicado)}.`, "ok");
+          window.toast?.(r.zerou ? `${p.ticker} resgatado por inteiro e fora da carteira.` : v.tipo === "cotas" ? `Cotas de ${p.ticker} acertadas pelo extrato.` : `${v.tipo === "resgate" ? "Resgate lançado" : "Aplicação lançada"}. Aplicado agora: ${brl(r.aplicado)}.`, "ok");
         }
         carregar(); carregarEstado();
       },
@@ -550,6 +573,7 @@
     const lb = ev.target.closest("[data-lobos]");
     if (lb && lb.closest("#cart-avancada") && window.AtivoPagina) { window.AtivoPagina.abrir(lb.dataset.lobos, "lobos"); return; }
     const ab = ev.target.closest("[data-abrir]");
+    if (ab?.dataset.titulo?.startsWith("fundos:") && window.Fundos) { window.Fundos.abrir(ab.dataset.titulo.slice(7)); return; }
     if (ab?.dataset.titulo?.startsWith("tesouro:") && window.Tesouro) { window.Tesouro.abrir(ab.dataset.titulo.slice(8)); return; }
     if (ab && ab.closest("#cart-avancada") && window.AtivoPagina) { window.AtivoPagina.abrir(ab.dataset.abrir); return; }
     const ed = ev.target.closest("[data-lancar]");

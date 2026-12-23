@@ -9,6 +9,7 @@ from dados import carregar_serie_precos, registrar_snapshot_patrimonio
 from lobos_v2 import filosofias_qualitativas
 from classes_carteira import classe_de_risco
 from tesouro import avaliador, eh_tesouro, vencimento
+import fundos_carteira
 
 CLASSES_ROTULO = {
     "acao_br": "Ações Brasil",
@@ -16,6 +17,7 @@ CLASSES_ROTULO = {
     "renda_fixa": "Renda Fixa",
     "exterior": "Exterior / Dólar",
     "etf": "ETFs",
+    "fundo": "Fundos de investimento",
     "cripto": "Cripto",
 }
 
@@ -59,9 +61,10 @@ def _curva_rf(ativo: dict, tranches: list[tuple[str, float]], selic: float, ipca
 
 def valor_rf_por_dia(ativo: dict, selic: float, ipca: float, db_path: str | None = None):
     """Função dia -> valor da aplicação naquele dia, ou None antes dela. Mesma conta do patrimônio de hoje."""
-    tranches = _tranches_rf(ativo, float(ativo.get("investido") or 0), db_path)
+    fundo = ativo["classe"] == "fundo"
+    tranches = [(ativo["data_aplicacao"], ativo["investido"])] if fundo else _tranches_rf(ativo, float(ativo.get("investido") or 0), db_path)
     primeira = min((str(d)[:10] for d, _ in tranches if d), default="")
-    mercado = avaliador(ativo, tranches, db_path) if ((ativo.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("valor_mercado") is not None else None
+    mercado = (fundos_carteira.avaliador(ativo, db_path) if fundo else avaliador(ativo, tranches, db_path)) if ((ativo.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("valor_mercado") is not None else None
 
     def no_dia(dia) -> float | None:
         if not primeira or dia.isoformat() < primeira:
@@ -116,14 +119,18 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
     tem_exemplos = False
 
     for r in rows:
-        d = enriquecer_ativo(dict(r), db_path=db_path)
+        d = dict(r)
+        fundo = fundos_carteira.eh_fundo(d)
+        if fundo:
+            d["classe"] = "fundo"
+        d = enriquecer_ativo(d, db_path=db_path)
         if d["exemplo"]:
             tem_exemplos = True
         qtd = float(d["quantidade"] or 0)
         pm = float(d["preco_medio"] or 0)
         investido = qtd * pm
 
-        if d["classe"] == "renda_fixa":
+        if d["classe"] in ("renda_fixa", "fundo"):
             dia = _parse_date(d.get("data_aplicacao"))   # cadastro antigo pode ter 01/01/2025; daqui em diante, só 2025-01-01
             d["data_aplicacao"], d["data_vencimento"] = dia.isoformat() if dia else "", vencimento(d, db_path)
             rf = avaliar_renda_fixa(
@@ -140,7 +147,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
             )
             # quanto R$ 1 da primeira aplicação vale hoje; sobre R$ 1 milhão, para o centavo arredondado não pesar
             rf["indice_curva"] = _curva_rf(d, [(d["data_aplicacao"], 1e6)], selic, ipca, db_path=db_path) / 1e6
-            tranches = _tranches_rf(d, investido, db_path)
+            tranches = [(d["data_aplicacao"], investido)] if fundo else _tranches_rf(d, investido, db_path)
             if len(tranches) > 1:
                 rf["valor_curva"] = round(_curva_rf(d, tranches, selic, ipca, db_path=db_path), 2)
                 rf["rendimento_curva_rs"] = round(rf["valor_curva"] - investido, 2)
@@ -161,6 +168,12 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                     rf["diferenca_mercado_curva_rs"] = round(valor_atual - rf["valor_curva"], 2)
                     d["origem_preco"] = f"Tesouro Direto · preço de resgate de {mm['data_preco'][8:10]}/{mm['data_preco'][5:7]}"
                     d["status_preco"] = "OBSERVADO"
+            if fundo:
+                rf["mercado"] = mm = fundos_carteira.avaliador(d, db_path)(date.today())
+                d["origem_preco"], d["status_preco"] = "Sem cota (usando o valor aplicado)", "INDISPONIVEL"
+                if mm.get("valor_mercado") is not None:
+                    valor_atual, investido = mm["valor_mercado"], mm["aplicado"]
+                    d["origem_preco"], d["status_preco"] = f"Cota da CVM de {mm['data_preco'][8:10]}/{mm['data_preco'][5:7]}", "OBSERVADO"
             # líquido se resgatasse hoje: IOF até o 29º dia e IR regressivo de cada aporte pela idade dele
             # (LCI, LCA, CRI, CRA, LIG, debênture incentivada e poupança: isentos de IR)
             try:
@@ -196,6 +209,8 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 }
             except Exception:
                 pass
+            if fundo:   # parte do imposto já saiu no come-cotas, e a alíquota depende do prazo da carteira do fundo
+                rf.pop("imposto_resgate", None)
             preco_usado = (valor_atual / qtd) if qtd > 0 else valor_atual
             d["taxa_estimada_aa"] = rf["taxa_efetiva_aa"]
             d["preco_referencia"] = round(preco_usado, 2)
@@ -271,6 +286,8 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
     exposicao = {"renda_variavel": 0.0, "renda_fixa": 0.0, "exterior": 0.0}
     for it in itens:
         cr = it["classe_risco"]
+        if cr == "multimercado":
+            continue
         chave = "renda_fixa" if cr == "renda_fixa" else ("exterior" if cr == "exterior" else "renda_variavel")
         exposicao[chave] += it["valor_atual"]
     pct = lambda v: (v / total_atual * 100.0) if total_atual > 0 else 0.0
@@ -335,7 +352,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
 
 def _calcular_markowitz_carteira(itens: list[dict], db_path: str | None = None) -> dict:
     """Alinha retornos históricos reais dos ativos de RV e calcula Markowitz."""
-    rv = [it for it in itens if it["classe"] != "renda_fixa" and float(it.get("valor_atual") or 0) > 0]
+    rv = [it for it in itens if it["classe"] not in ("renda_fixa", "fundo") and float(it.get("valor_atual") or 0) > 0]
     if len(rv) < 2:
         return {"status": "INDISPONIVEL", "motivo": "Necessário ao menos 2 ativos de renda variável com histórico."}
 

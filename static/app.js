@@ -453,7 +453,7 @@ function renderGauge(classes, total) {
   document.getElementById("gauge-legend").innerHTML = legend.join("");
 }
 
-const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", fip: "FIP", etf: "ETF", bdr: "BDR", acao_eua: "Ação EUA", cripto: "Cripto", renda_fixa: "Renda fixa", unit: "Unit", indice: "Índice", fundo: "Fundo" };
+const ROTULO_CLASSE = { acao_br: "Ação", fii: "FII", fiagro: "Fiagro", fi_infra: "FI-Infra", fip: "FIP", etf: "ETF", bdr: "BDR", acao_eua: "Ação EUA", cripto: "Cripto", fundo: "Fundo", renda_fixa: "Renda fixa", unit: "Unit", indice: "Índice", fundo: "Fundo" };
 function rotuloClasse(c) { return c === "pendente" ? "Classe pendente" : ROTULO_CLASSE[c] || String(c || "").replace(/_/g, " "); }
 
 function nivelConcentracao(hhi) {
@@ -946,16 +946,43 @@ document.addEventListener("click", (ev) => {
 // os campos de renda fixa só aparecem quando a classe é renda fixa
 // com um título do Tesouro escolhido, bastam a data e o valor: o resto vem do Tesouro
 function ajustarCadastro() {
-  const f = document.getElementById("form-add"), rf = f.classe.value === "renda_fixa";
-  f.classList.toggle("rf", rf);
+  const f = document.getElementById("form-add"), rf = f.classe.value === "renda_fixa", fundo = f.classe.value === "fundo";
+  f.classList.toggle("rf", rf || fundo);
   if (rf) carregarTitulosTesouro();
-  const tesouro = rf && f.titulo.value !== "";
-  for (const k of ["ticker", "nome", "quantidade", "setor", "indexador", "taxa_anual", "data_vencimento"]) f[k].disabled = tesouro;
+  const escolhido = fundo || (rf && f.titulo.value !== "");
+  for (const k of ["ticker", "nome", "quantidade", "setor", "indexador", "taxa_anual", "data_vencimento"]) f[k].disabled = escolhido;
+  for (const k of ["fundo_busca", "fundo", "cotas"]) f[k].disabled = !fundo;
   f.titulo.disabled = !rf;
-  f.data_aplicacao.required = tesouro;
-  f.data_aplicacao.max = tesouro ? new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : "";
-  document.getElementById("add-preco-rotulo").textContent = tesouro ? "Quanto você aplicou, em R$" : "Preço médio pago, em R$";
+  f.data_aplicacao.required = escolhido;
+  f.data_aplicacao.max = escolhido ? new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : "";
+  document.getElementById("add-preco-rotulo").textContent = escolhido ? "Quanto você aplicou, em R$" : "Preço médio pago, em R$";
 }
+(function () {
+  const f = document.getElementById("form-add"), dica = document.getElementById("add-fundo-dica");
+  let relogio = 0, seq = 0;
+  const lista = async (q, todos) => (await fetch("/api/fundos/lista?" + new URLSearchParams({ q, ordem: "cotistas", todos }))).json();
+  const vazio = (texto) => { f.fundo.innerHTML = `<option value="">${esc(texto)}</option>`; };
+  async function buscar() {
+    const q = f.fundo_busca.value.trim(), n = ++seq;
+    if (q.length < 3) { vazio("Busque pelo nome acima"); dica.textContent = ""; return; }
+    let r = {}, est = {};
+    try {
+      r = await lista(q, "");
+      if (!r.total) r = await lista(q, "1");   // exclusivo, com poucos cotistas ou sem cota recente
+      if (!r.total) est = await (await fetch("/api/fundos/estado")).json();
+    } catch (_) { r = { erro: true }; }
+    if (n !== seq) return;
+    if (!r.total) {
+      vazio("Nenhum fundo encontrado");
+      dica.textContent = r.erro ? "A busca não respondeu. Tente de novo." : est.pronto ? "Confira o nome ou use o CNPJ do fundo, que está no extrato." : "Baixe antes a base da CVM em Mercado, Fundos.";
+      return;
+    }
+    f.fundo.innerHTML = r.itens.map((x) => `<option value="${esc(x.chave)}">${esc(x.nome)} · ${esc(x.chave.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, "$1.$2.$3/$4-$5"))}</option>`).join("");
+    dica.textContent = r.total > r.itens.length ? `${fmtNum(r.total, 0)} fundos com esse nome. Aqui estão os ${r.itens.length} com mais cotistas; o CNPJ do extrato acha o certo.` : "Confira o CNPJ com o do seu extrato.";
+  }
+  f.fundo_busca.addEventListener("input", () => { clearTimeout(relogio); relogio = setTimeout(buscar, 300); });
+  f.addEventListener("reset", () => { clearTimeout(relogio); seq++; vazio("Busque pelo nome acima"); dica.textContent = ""; });
+})();
 let _titulosTesouro = null;
 function carregarTitulosTesouro() {
   const sel = document.getElementById("form-add").titulo, dica = document.getElementById("add-titulo-dica");
@@ -984,6 +1011,9 @@ document.getElementById("form-add").addEventListener("submit", async (e) => {
   const num = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 6 });
   if (resp.titulos) {
     window.toast?.(`${resp.nome}: ${resp.somou_titulo ? "somei" : "entraram"} ${num(resp.titulos)} títulos a ${fmtBRL(resp.pu)}, taxa ${resp.taxa_texto}.${resp.dia_preco !== body.data_aplicacao ? ` Sem preço no dia da aplicação: usei o de ${resp.dia_preco.split("-").reverse().join("/")}.` : ""}`, "ok", 9000);
+  } else if (resp.dia_cota) {
+    window.toast?.(resp.total ? `${resp.nome}: ficou com ${num(resp.cotas)} cotas, como no extrato.`
+      : `${resp.nome}: ${resp.somou_fundo ? "somei" : "entraram"} ${num(resp.cotas)} cotas a ${fmtNum(resp.cota, 6)}.${resp.provisoria ? " A CVM ainda não publicou a cota do dia: usei a última, e o app acerta quando ela sair." : ""}`, "ok", 9000);
   } else if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
     window.toast?.(`${tk} já estava na carteira: somei na posição. Agora são ${num(resp.quantidade)}, preço médio ${fmtBRL(resp.preco_medio)}.`, "ok", 9000);
     if (resp.sem_data > 0) window.toast?.(`${num(resp.sem_data)} de ${tk} ainda estão sem data. Informe em Proventos, no card "Faltam as datas".`, "info", 12000);
@@ -1342,7 +1372,7 @@ document.querySelectorAll("#cal-escopo .f-pill").forEach((b) => b.addEventListen
   CAL.escopo = b.dataset.escopo; CAL.dia = null; carregarCalendarioDiv();
 }));
 
-const ROTULO_MOV = window.ROTULO_MOV = { incorporacao_saida: "incorporação: saiu", incorporacao_entrada: "incorporação: entrou", amortizacao: "amortização", bonificacao: "bonificação" };
+const ROTULO_MOV = window.ROTULO_MOV = { incorporacao_saida: "incorporação: saiu", incorporacao_entrada: "incorporação: entrou", amortizacao: "amortização", bonificacao: "bonificação", cotas: "cotas conferidas" };
 async function carregarMovimentacoesUI() {
   const r = await fetch("/api/movimentacoes");
   const d = await r.json();
@@ -1376,7 +1406,7 @@ async function carregarMovimentacoesUI() {
     </tr>` : `<tr>
       <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong>${/^posição inicial/.test(m.observacao || "") ? `<small class="mov-nota">${esc(m.observacao)}</small>` : ""}</td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(ROTULO_MOV[m.tipo] || String(m.tipo || "").replace(/_/g, " "))}</span></td>
       ${corretoraCel(m)}${m.tipo === "amortizacao" ? `<td class="num muted">—</td><td class="num">${fmtBRL(m.preco_unitario)} por cota</td><td class="num muted">—</td>`
-        : /^incorporacao/.test(m.tipo) ? `<td class="num">${qtd(m.quantidade)}</td><td class="num muted">—</td><td class="num muted">—</td>`
+        : /^(incorporacao|cotas$)/.test(m.tipo) ? `<td class="num">${qtd(m.quantidade)}</td><td class="num muted">—</td><td class="num muted">—</td>`
         : `<td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>`}${custosCel(m)}
       <td class="num"><button type="button" class="link-btn mov-apagar" data-mov-apagar="${m.id}">apagar</button></td>
     </tr>`).join("") || `<tr><td colspan="9" class="muted">${filtro ? "Nenhum lançamento de " + esc(filtro) + "." : "Nenhuma operação lançada ainda. Importe o extrato da B3 ou lance a primeira compra."}</td></tr>`}</tbody></table>`;
@@ -1875,7 +1905,7 @@ document.getElementById("form-carteira-importar")?.addEventListener("submit", as
 
 
 /* ---------- Proventos: atalhos com os ativos da carteira ---------- */
-const itensCarteira = () => (ESTADO?.carteira?.itens || []).filter((i) => i.classe !== "renda_fixa");
+const itensCarteira = () => (ESTADO?.carteira?.itens || []).filter((i) => !["renda_fixa", "fundo"].includes(i.classe));
 function pintarChipsCarteira() {
   const chips = (acao) => itensCarteira().map((i) => `<button type="button" class="pv-chip" data-${acao}="${esc(i.ticker)}">${window.logoHtml ? window.logoHtml(i.ticker) : ""}${esc(i.ticker)}</button>`).join("");
   const pv = document.getElementById("pv-chips");

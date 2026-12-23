@@ -248,8 +248,7 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
             for mv in eventos[pend[ip]]:
                 tk, t, x = mv["ticker"].upper(), mv["tipo"], float(mv["quantidade"] or 0)
                 import livro
-                if t not in ("aporte", "resgate"):   # aporte e resgate de renda fixa mudam o valor aplicado, não a quantidade
-                    qtd[tk] = livro.aplicar(qtd.get(tk, 0.0), t, x)
+                qtd[tk] = livro.aplicar(qtd.get(tk, 0.0), t, x)
                 if t == "compra":
                     aplicado += abs(mv["valor_total"] or x * (mv["preco_unitario"] or 0))
                 elif t == "venda":
@@ -268,7 +267,8 @@ def historico_mensal() -> dict:
     import json
     with conectar() as c:
         snaps = [dict(r) for r in c.execute("SELECT data, valor_total_brl AS v, total_investido_brl AS i, detalhe_json FROM snapshots_patrimonio ORDER BY data")]
-        movs = [dict(r) for r in c.execute("SELECT ticker, data, tipo, valor_total, quantidade, preco_unitario FROM movimentacoes ORDER BY data, id")]
+        movs = [dict(r) for r in c.execute("SELECT ticker, data, tipo, valor_total, quantidade, preco_unitario FROM movimentacoes "
+                                            "WHERE tipo NOT IN ('aporte', 'resgate', 'cotas') ORDER BY data, id")]   # renda fixa e fundo não são papéis do extrato
     if movs:
         try:  # grupamentos/desdobramentos/bonificações que o extrato de Negociação não traz
             import livro_eventos
@@ -391,7 +391,7 @@ def _meses_do_livro(livro: dict, snaps: list, movs: list) -> dict:
     aviso = []
     if livro["fora"]:
         aviso.append("Fora da conta por não terem série na memória da bolsa: " + ", ".join(livro["fora"]) + ".")
-    aviso.append("Renda fixa, exterior e cripto não entram nesta conta: ela mede os papéis da B3 do seu extrato.")
+    aviso.append("Renda fixa, fundos de investimento, exterior e cripto não entram nesta conta: ela mede os papéis da B3 do seu extrato.")
     return {
         "desde": f"{ini[:4]}-{ini[4:6]}-{ini[6:8]}", "medindo_desde": f"{ini[:4]}-{ini[4:6]}-{ini[6:8]}",
         "dias_registrados": len(snaps), "meses": meses, "com_proventos": True,

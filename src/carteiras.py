@@ -6,6 +6,7 @@ ou baseada em estratégia), além de simular rebalanceamento por 6 metodologias 
 nenhuma operação real.
 """
 import json
+from classes_carteira import classe_de_risco
 from db import conectar, agora_iso, hoje_iso
 from identidade import identificar_ativo
 from dados import carregar_serie_precos
@@ -208,7 +209,7 @@ def simular_rebalanceamento(
             pts = carregar_serie_precos(it["ticker"], dias=260, db_path=db_path)
             vol = volatilidade_anualizada(retornos_simples([p["preco"] for p in pts])) if len(pts) >= 20 else None
             # Se sem historico, usa volatilidade conservadora (25% RV, 2% RF)
-            v_ef = vol if (vol and vol > 0.005) else (0.02 if it.get("classe") == "renda_fixa" else 0.25)
+            v_ef = vol if (vol and vol > 0.005) else (0.02 if classe_de_risco(it) == "renda_fixa" else 0.25)
             inv_vols.append(1.0 / v_ef)
         s_iv = sum(inv_vols) or 1.0
         alvos = [(iv / s_iv) * 100.0 for iv in inv_vols]

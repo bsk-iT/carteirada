@@ -243,8 +243,13 @@
               <option value="etf">ETF (BOVA11, IVVB11, B5P211...)</option>
               <option value="exterior">Exterior (BDR ou ação lá de fora)</option>
               <option value="cripto">Cripto</option>
+              <option value="fundo">Fundo de investimento</option>
               <option value="renda_fixa">Renda fixa</option>
             </select></label>
+          <label class="fld fld-wide so-rf"><span>Buscar o fundo</span><input name="fundo_busca" type="search" placeholder="Nome, gestora ou CNPJ" autocomplete="off" disabled /></label>
+          <label class="fld fld-wide so-rf"><span>Fundo</span>
+            <select name="fundo" required disabled><option value="">Busque pelo nome acima</option></select>
+            <small class="fld-dica" id="add-fundo-dica" aria-live="polite"></small></label>
           <label class="fld fld-wide so-rf"><span>Título do Tesouro Direto</span>
             <select name="titulo"><option value="">Não é Tesouro (CDB, LCI, LCA, debênture...)</option></select>
             <small class="fld-dica" id="add-titulo-dica">Escolha o título e o app busca a taxa, o vencimento e o preço de cada dia.</small></label>
@@ -264,6 +269,8 @@
           <label class="fld so-rf"><span>Taxa ao ano (6,5 ou 110 para % do CDI)</span><input name="taxa_anual" type="number" step="any" placeholder="6,5" inputmode="decimal" /></label>
           <label class="fld so-rf"><span>Data da aplicação</span><input name="data_aplicacao" type="date" /></label>
           <label class="fld so-rf"><span>Vencimento</span><input name="data_vencimento" type="date" /></label>
+          <label class="fld fld-wide so-rf"><span>Cotas no extrato (opcional)</span><input name="cotas" type="number" step="any" min="0" inputmode="decimal" placeholder="1.234,567890" disabled />
+            <small class="fld-dica">Preencha se você aplicou há mais de seis meses: o come-cotas já pode ter reduzido a quantidade.</small></label>
           <button type="submit" class="pill-btn pill-orange">Salvar ativo</button>
         </form>
 

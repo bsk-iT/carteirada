@@ -1,7 +1,8 @@
 """Eventos corporativos lançados à mão, para o que o extrato da B3 não trouxe.
 
 - incorporação ou troca de ticker: sai um papel, entra outro no mesmo dia; o custo passa inteiro de um para o outro
-  (as mesmas linhas incorporacao_saida/incorporacao_entrada que o extrato de Movimentação gera);
+  (as mesmas linhas incorporacao_saida/incorporacao_entrada que o extrato de Movimentação gera), a não ser que a
+  pessoa informe o custo atribuído às cotas novas;
 - amortização: o fundo devolveu capital; o custo das cotas cai pelo valor por cota (a memória da bolsa deixa de
   sintetizar a amortização do mesmo dia, porque o livro já tem);
 - resgate: o fundo foi liquidado e pagou as cotas; entra como venda, como o extrato faz;
@@ -34,7 +35,28 @@ def _br(d: str) -> str:
     return f"{d[8:10]}/{d[5:7]}/{d[:4]}"
 
 
-def incorporar(antigo: str, novo: str, data: str, qtd_saida, qtd_entrada, observacao: str = "", db_path: str | None = None) -> dict:
+def corretoras_por_papel(ate: str = "9999") -> dict[str, list[str]]:
+    """Em que corretora está cada papel. Desdobramento e grupamento valem em todas; se o livro não explicar o saldo
+    (posição lançada sem corretora, por exemplo), valem todas as que aparecem nele."""
+    import imposto
+    import livro
+    from regras_ir import chave_corretora
+    saldo: dict[str, dict] = {}
+    for m in sorted(imposto._movimentos_completos(), key=lambda m: (m["data"][:10], m["tipo"] not in livro.EVENTOS_DE_QUANTIDADE)):
+        if m["data"][:10] > ate or m["tipo"] == "cotas":
+            continue
+        casas = saldo.setdefault(m["ticker"].upper(), {})
+        if m["tipo"] in livro.MULTIPLICA + livro.DIVIDE:
+            for c in casas.values():
+                c[1] = livro.aplicar(c[1], m["tipo"], m["quantidade"])
+        elif m.get("instituicao"):
+            c = casas.setdefault(chave_corretora(m["instituicao"]) or m["instituicao"], [m["instituicao"], 0.0])
+            c[1] = livro.aplicar(c[1], m["tipo"], m["quantidade"])
+    return {tk: sorted([n for n, q in casas.values() if q > 1e-9] or [n for n, _ in casas.values()]) for tk, casas in saldo.items()}
+
+
+def incorporar(antigo: str, novo: str, data: str, qtd_saida, qtd_entrada, observacao: str = "", custo=None, db_path: str | None = None) -> dict:
+    """`custo`: total atribuído às cotas novas, quando o administrador divulgou um; vazio passa o custo inteiro do papel antigo."""
     from dividendos import registrar_movimentacao
     import lancamentos as L
     a, b = (antigo or "").strip().upper(), (novo or "").strip().upper()
@@ -47,10 +69,13 @@ def incorporar(antigo: str, novo: str, data: str, qtd_saida, qtd_entrada, observ
         return {"ok": False, "erro": "Informe a data do evento (não pode ser no futuro)."}
     try:
         sai, entra = _numero(qtd_saida, "A quantidade que saiu"), _numero(qtd_entrada, "A quantidade que entrou")
+        total = None if custo is None or not str(custo).strip() else _numero(custo, "O custo das cotas novas")
     except ValueError as ex:
         return {"ok": False, "erro": str(ex)}
     if sai <= 0 or entra <= 0:
         return {"ok": False, "erro": "As duas quantidades precisam ser maiores que zero."}
+    if total is not None and total <= 0:
+        return {"ok": False, "erro": "O custo das cotas novas precisa ser maior que zero. Deixe vazio para passar o custo inteiro do papel antigo."}
     # a conta do imposto aplica a incorporação antes das compras e vendas do mesmo dia: vale o que havia na véspera
     vespera = (date.fromisoformat(d) - timedelta(days=1)).isoformat()
     tinha = L._posicao_livro(a, vespera)["qtd"]
@@ -61,11 +86,14 @@ def incorporar(antigo: str, novo: str, data: str, qtd_saida, qtd_entrada, observ
         # o imposto junta o custo de todas as saídas do dia e divide entre as entradas: duas conversões no mesmo dia se misturariam
         if conn.execute("SELECT 1 FROM movimentacoes WHERE data = ? AND tipo IN ('incorporacao_saida', 'incorporacao_entrada')", (d,)).fetchone():
             return {"ok": False, "erro": f"Já existe uma incorporação em {_br(d)}. Só dá para registrar uma por dia; apague a outra antes, se for o caso."}
+    # as cotas novas ficam na corretora das antigas; com mais de uma, não dá para saber qual
+    casas = corretoras_por_papel(vespera).get(a, [])
+    corretora = casas[0] if len(casas) == 1 else ""
     obs = (observacao or "").strip() or f"{a} → {b}"
-    r1 = registrar_movimentacao(a, d, "incorporacao_saida", sai, 0, observacao=obs, db_path=db_path)
+    r1 = registrar_movimentacao(a, d, "incorporacao_saida", sai, 0, observacao=obs, instituicao=corretora, db_path=db_path)
     if not r1.get("ok"):
         return r1
-    r2 = registrar_movimentacao(b, d, "incorporacao_entrada", entra, 0, observacao=obs, db_path=db_path)
+    r2 = registrar_movimentacao(b, d, "incorporacao_entrada", entra, (total or 0) / entra, observacao=obs, instituicao=corretora, db_path=db_path)
     if not r2.get("ok"):
         from dividendos import excluir_movimentacao
         excluir_movimentacao(r1["id"], db_path=db_path)
@@ -141,7 +169,7 @@ def anotacoes(ticker: str = "", db_path: str | None = None) -> list[dict]:
             rows = conn.execute("SELECT id, ticker, data, texto FROM anotacoes_ativo WHERE ticker = ? ORDER BY data DESC, id DESC",
                                 (ticker.strip().upper(),))
         else:
-            rows = conn.execute("SELECT id, ticker, data, texto FROM anotacoes_ativo ORDER BY data DESC, id DESC LIMIT 500")
+            rows = conn.execute("SELECT id, ticker, data, texto FROM anotacoes_ativo ORDER BY data DESC, id DESC")
         return [dict(r) for r in rows]
 
 
@@ -158,7 +186,7 @@ def lancar(body: dict, db_path: str | None = None) -> dict:
     g = lambda k: body.get(k)
     if tipo == "incorporacao":
         return incorporar(str(g("ticker") or ""), str(g("ticker_novo") or ""), str(g("data") or ""), g("quantidade"), g("quantidade_nova"),
-                          str(g("observacao") or ""), db_path=db_path)
+                          str(g("observacao") or ""), custo=g("custo"), db_path=db_path)
     if tipo == "amortizacao":
         return amortizar(str(g("ticker") or ""), str(g("data") or ""), g("valor"), str(g("observacao") or ""), db_path=db_path)
     if tipo == "resgate":

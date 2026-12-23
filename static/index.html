@@ -97,18 +97,10 @@
                     <span id="hero-delta" class="mint-badge num">+0,00%</span>
                   </div>
                 </div>
-                <div class="period-pills" id="period-pills">
-                  <button class="p-pill" data-p="1y">1 ano</button>
-                  <button class="p-pill" data-p="6m">6 meses</button>
-                  <button class="p-pill active" data-p="3m">3 meses</button>
-                  <button class="p-pill" data-p="1m">1 mês</button>
-                </div>
+                <div id="hero-per"></div>
               </div>
 
-              <div class="chart-stage" id="area-chart-wrap">
-                <div id="area-tooltip" class="chart-tooltip hidden"></div>
-                <svg id="area-chart-svg" viewBox="0 0 720 225" preserveAspectRatio="none"></svg>
-              </div>
+              <div id="hero-graf"></div>
 
               <div class="hero-foot">
                 <div class="foot-stat">
@@ -116,8 +108,7 @@
                   <strong id="hero-investido" class="num">R$ 0,00</strong>
                 </div>
                 <div class="foot-legend">
-                  <span id="hero-hist-legend"><i class="dot dot-amber"></i> Histórico real por ativo</span>
-                  <span><i class="dot dot-mint"></i> Patrimônio atual</span>
+                  <span id="hero-hist-legend"></span>
                 </div>
               </div>
             </div>
@@ -719,6 +710,39 @@
           </form>
         </div>
 
+        <div class="card pl-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Proventos um por um</h3>
+              <p class="muted">Cada provento que forma os totais desta tela. Clique num grupo para ver os pagamentos.</p>
+            </div>
+            <div class="card-acoes">
+              <label class="busca-campo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="pl-busca" type="search" placeholder="Filtrar por ativo" autocomplete="off" aria-label="Filtrar proventos por ativo"></label>
+            </div>
+          </div>
+          <div class="hist-filtros">
+            <div class="filter-pills" id="pl-situacao" role="group" aria-label="Quais proventos">
+              <button type="button" class="f-pill active" data-sit="pago" aria-pressed="true">Recebidos</button>
+              <button type="button" class="f-pill" data-sit="a_receber" aria-pressed="false">A receber</button>
+              <button type="button" class="f-pill" data-sit="manual" aria-pressed="false">Digitados por você</button>
+            </div>
+            <div class="hist-listas">
+              <span id="pl-periodo-caixa"><select id="pl-periodo" data-escolha="lista" aria-label="Período">
+                <option value="mes">Este mês</option><option value="mes_ant">Mês passado</option><option value="12m" selected>Últimos 12 meses</option>
+                <option value="ano">Este ano</option><option value="ano_ant">Ano passado</option><option value="tudo">Desde o início</option>
+              </select></span>
+              <span class="pl-estreita"><select id="pl-ordem" data-escolha="lista" aria-label="Ordenar por">
+                <option value="" selected>Ordem original</option><option value="liquido">Maior valor</option><option value="ticker">Ativo de A a Z</option>
+              </select></span>
+              <select id="pl-grupo" data-escolha="lista" aria-label="Agrupar por">
+                <option value="mes" selected>Agrupar por mês</option><option value="ticker">Agrupar por ativo</option>
+                <option value="classe">Agrupar por classe</option><option value="">Sem agrupar</option>
+              </select>
+            </div>
+          </div>
+          <div id="pl-lista" aria-live="polite"><p class="muted">Carregando seus proventos…</p></div>
+        </div>
+
         <div class="div-duas">
           <div class="card bnp-card">
             <div class="card-head-row">
@@ -767,14 +791,16 @@
               <p class="muted">Tudo o que você comprou e vendeu, em ordem. É daqui que saem o preço médio, os proventos de cada data e o imposto.</p>
             </div>
             <div class="card-acoes" id="mov-acoes">
-              <label class="busca-campo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="mov-busca" type="search" placeholder="Filtrar por ativo" autocomplete="off" autocapitalize="characters" aria-label="Filtrar por ativo" /></label>
               <button type="button" class="pill-btn" id="mov-nota">Nota de corretagem</button>
               <label class="pill-btn b3-arquivo">Importar extrato da B3
                 <input type="file" id="mov-b3-arquivo" accept=".xlsx,.csv" hidden />
               </label>
             </div>
           </div>
-          <p class="muted b3-dica">Extrato da B3: Área do Investidor → Extratos → <b>Negociação</b> (compras e vendas) e <b>Movimentação</b> (desdobramentos, grupamentos, bonificações) → baixar em Excel. Pode importar os dois e repetir: nada duplica.</p>
+          <div class="mov-barra">
+            <p class="muted b3-dica">Extrato da B3: Área do Investidor → Extratos → <b>Negociação</b> (compras e vendas) e <b>Movimentação</b> (desdobramentos, grupamentos, bonificações) → baixar em Excel. Pode importar os dois e repetir: nada duplica.</p>
+            <label class="busca-campo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="mov-busca" type="search" placeholder="Filtrar por ativo" autocomplete="off" autocapitalize="characters" aria-label="Filtrar por ativo" /></label>
+          </div>
           <div id="mov-b3-resultado"></div>
           <form id="form-mov-nova" class="add-form" data-recolher="Lançar compra ou venda" data-ajuda="Compra e venda mudam a posição da carteira e recalculam o preço médio.">
             <label class="fld"><span>Código do ativo</span><input name="ticker" placeholder="PETR4" required autocomplete="off" autocapitalize="characters" /></label>
@@ -805,6 +831,26 @@
           <div id="mov-lista-box" class="table-wrap" data-paginar="10"></div>
         </div>
 
+      </section>
+
+      <section id="tab-historico" class="view">
+        <div class="card hist-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Histórico</h3>
+              <p class="muted">Tudo o que aconteceu com os seus investimentos, do mais novo para o mais antigo.</p>
+            </div>
+            <div class="card-acoes">
+              <label class="busca-campo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="hist-busca" type="search" placeholder="Filtrar por ativo" autocomplete="off" aria-label="Filtrar o histórico por ativo"></label>
+              <button type="button" class="pill-btn pill-orange" data-hist-novo>Registrar evento</button>
+            </div>
+          </div>
+          <div class="hist-filtros">
+            <div class="filter-pills" id="hist-tipos" role="group" aria-label="O que mostrar"></div>
+            <div class="hist-listas"><select id="hist-ano" data-escolha="lista" aria-label="Ano"><option value="">Todos os anos</option></select></div>
+          </div>
+          <div id="hist-lista"><p class="muted">Carregando o histórico…</p></div>
+        </div>
       </section>
 
       <!-- ========================================================= -->
@@ -1399,10 +1445,11 @@
   <script src="/fluido.js"></script>
   <script src="/terminal_chart.js"></script>
   <script src="/graficos.js"></script>
+  <script src="/rentabilidade.js"></script>
   <script src="/ficha.js"></script>
   <script src="/app.js"></script>
-  <script src="/pregao.js"></script>
-  <script src="/rentabilidade.js"></script>
+  <script src="/historico.js"></script>
+<script src="/pregao.js"></script>
   <script src="/fii_analise.js"></script>
   <script src="/fii_composicao.js"></script>
   <script src="/fii_rendimentos.js"></script>

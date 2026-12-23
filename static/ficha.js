@@ -45,7 +45,7 @@
   }
 
   /* Cartão com cotação e rentabilidade no mesmo lugar.
-     o: {nome, series: [{id, rotulo, t, v, rent, fmt, fmtEixo, nota}], ref: "CDI"|"IBOV", padrao, pctCdi, risco, simNome, notas: [HTML]}
+     o: {nome, series: [{id, rotulo, t, v, rent, fmt, fmtEixo, nota, base: como a rentabilidade é medida}], ref: "CDI"|"IBOV", padrao, pctCdi, risco, simNome, notas: [HTML]}
      `estrangeira` marca preço em outra moeda; série com `rent` é índice de rentabilidade (compara com CDI e bolsa); sem ele, é preço. */
   function preco(el, o) {
     const series = o.series.filter((s) => s.t.length > 1);
@@ -65,7 +65,7 @@
       el.innerHTML = html();
       const vez = (el._vez = (el._vez || 0) + 1);
       const graf = el.querySelector("[data-ficha-graf]");
-      if (s.rent) Rentabilidade.montar(graf, { ticker: o.nome, t: s.t, a: s.v, desde: s.t[0], meses: m, padrao: o.padrao, risco: o.risco, pctCdi: o.pctCdi, folga: 10, nota: `Desde ${dataBR(s.t[0])}, antes do imposto.` });
+      if (s.rent) Rentabilidade.montar(graf, { ticker: o.nome, t: s.t, a: s.v, desde: s.t[0], meses: m, padrao: o.padrao, risco: o.risco, pctCdi: o.pctCdi, folga: 10, nota: s.base || `Desde ${dataBR(s.t[0])}, antes do imposto.` });
       else Grafico.montar(graf, cotacao(t, v, { fmt: s.fmt, fmtEixo: s.fmtEixo, nome: o.nome }));
       if (foco) el.querySelector(foco)?.focus({ preventScroll: true });
       if (trecho) Rentabilidade.serie(o.ref).then((b) => {
@@ -133,5 +133,5 @@
     trocar(o.abas[0][0]);
   }
 
-  window.Ficha = { PERIODOS, simulacao, cartao, cotacao, preco, indicadores, dados, carregando, erro, montar };
+  window.Ficha = { PERIODOS, meses, botoes, simulacao, cartao, cotacao, preco, indicadores, dados, carregando, erro, montar };
 })();

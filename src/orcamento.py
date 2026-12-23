@@ -252,7 +252,7 @@ def buscar(f: dict, db_path: str | None = None) -> dict:
         if tipo != "entradas":
             w = onde + (["d.categoria_id = ?"] if cat else [])
             for r in conn.execute(
-                    f"SELECT d.id, d.mes, d.data, d.valor, d.descricao, c.nome AS categoria, {_TAGS_SQL} FROM orc_despesas d "
+                    f"SELECT d.id, d.mes, d.data, d.valor, d.descricao, d.categoria_id, c.nome AS categoria, {_TAGS_SQL} FROM orc_despesas d "
                     f"LEFT JOIN orc_categorias c ON c.id = d.categoria_id {'WHERE ' + ' AND '.join(w) if w else ''}",
                     args + ([cat] if cat else [])):
                 x = dict(r, tipo="despesa", tags=sorted((r["tags"] or "").split()))
@@ -874,7 +874,19 @@ def salvar_renda(m: str, renda_base, db_path: str | None = None) -> dict:
     return {"ok": True, "mes": mm, "renda_base": v}
 
 
-def lancar_renda_extra(data: str, descricao: str, valor, db_path: str | None = None) -> dict:
+def _corrigir_movimento(conn, coluna: str, item_id: int, data: str, valor: float) -> None:
+    """Depósito ou retirada corrigido pela lista do orçamento: a meta acompanha. Recusa se o guardado ficaria negativo."""
+    mv = conn.execute(f"SELECT * FROM orc_meta_mov WHERE {coluna} = ?", (item_id,)).fetchone()
+    if not mv:
+        return
+    novo = valor if coluna == "despesa_id" else -valor
+    if _guardado(conn, mv["meta_id"]) - mv["valor"] + novo < -0.004:
+        raise _Recusa("Com esse valor, a meta ficaria com mais retiradas do que depósitos.")
+    conn.execute("UPDATE orc_meta_mov SET data = ?, valor = ? WHERE id = ?", (data, novo, mv["id"]))
+
+
+def lancar_renda_extra(data: str, descricao: str, valor, renda_id=None, db_path: str | None = None) -> dict:
+    """Lança a renda extra ou, com `renda_id`, corrige a que já existe."""
     d, t = _dia(data), (descricao or "").strip()
     try:
         v = _valor(valor)
@@ -882,14 +894,25 @@ def lancar_renda_extra(data: str, descricao: str, valor, db_path: str | None = N
         return {"ok": False, "erro": "O valor precisa ser em reais, como 350,00."}
     if not d or not t or v <= 0:
         return {"ok": False, "erro": "Informe data, descrição e um valor maior que zero."}
-    with conectar(db_path) as conn:
-        _tabelas(conn)
-        _garantir_mes(conn, d[:7])
-        cur = conn.execute("INSERT INTO orc_rendas (mes, data, descricao, valor, criado_em) VALUES (?, ?, ?, ?, ?)", (d[:7], d, t, v, agora_iso()))
-    return {"ok": True, "id": cur.lastrowid, "mes": d[:7]}
+    novo, rid = renda_id is None, _id(renda_id)
+    try:
+        with conectar(db_path) as conn:
+            _tabelas(conn)
+            _imediato(conn)
+            _garantir_mes(conn, d[:7])
+            if novo:
+                rid = conn.execute("INSERT INTO orc_rendas (mes, data, descricao, valor, criado_em) VALUES (?, ?, ?, ?, ?)", (d[:7], d, t, v, agora_iso())).lastrowid
+            elif not rid or not conn.execute("UPDATE orc_rendas SET mes = ?, data = ?, descricao = ?, valor = ? WHERE id = ?", (d[:7], d, t, v, rid)).rowcount:
+                raise _Recusa("Não encontrei essa renda.")
+            else:
+                _corrigir_movimento(conn, "renda_id", rid, d, v)
+    except _Recusa as ex:
+        return {"ok": False, "erro": str(ex)}
+    return {"ok": True, "id": rid, "mes": d[:7], "data": d, "descricao": t, "valor": v}
 
 
-def lancar_despesa(data: str, valor, categoria_id, descricao: str, tags=None, db_path: str | None = None) -> dict:
+def lancar_despesa(data: str, valor, categoria_id, descricao: str, tags=None, despesa_id=None, db_path: str | None = None) -> dict:
+    """Lança a despesa ou, com `despesa_id`, corrige a que já existe. Numa compra parcelada, corrige só aquela parcela."""
     d, t = _dia(data), (descricao or "").strip()
     try:
         v, cid = _valor(valor), int(categoria_id)
@@ -897,18 +920,27 @@ def lancar_despesa(data: str, valor, categoria_id, descricao: str, tags=None, db
         return {"ok": False, "erro": "Informe o valor em reais e a categoria."}
     if not d or not t or v <= 0:
         return {"ok": False, "erro": "Informe data, descrição e um valor maior que zero."}
+    novo, did = despesa_id is None, _id(despesa_id)
     try:
         with conectar(db_path) as conn:
             _tabelas(conn)
+            _imediato(conn)
             _garantir_mes(conn, d[:7])
             if not conn.execute("SELECT 1 FROM orc_alocacao WHERE mes = ? AND categoria_id = ?", (d[:7], cid)).fetchone():
                 raise _Recusa("Essa categoria não faz parte do orçamento desse mês.")
-            cur = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
-                               (d[:7], d, cid, v, t, agora_iso()))
-            _gravar_tags(conn, cur.lastrowid, _ler_tags(tags))
+            if novo:
+                did = conn.execute("INSERT INTO orc_despesas (mes, data, categoria_id, valor, descricao, criado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                                   (d[:7], d, cid, v, t, agora_iso())).lastrowid
+            elif not did or not conn.execute("UPDATE orc_despesas SET mes = ?, data = ?, categoria_id = ?, valor = ?, descricao = ? WHERE id = ?",
+                                             (d[:7], d, cid, v, t, did)).rowcount:
+                raise _Recusa("Não encontrei essa despesa.")
+            else:
+                _corrigir_movimento(conn, "despesa_id", did, d, v)
+            if novo or tags is not None:
+                _gravar_tags(conn, did, _ler_tags(tags))
     except _Recusa as ex:
         return {"ok": False, "erro": str(ex)}
-    return {"ok": True, "id": cur.lastrowid, "mes": d[:7]}
+    return {"ok": True, "id": did, "mes": d[:7]}
 
 
 def apagar(tabela: str, item_id: int, db_path: str | None = None) -> dict:

@@ -18,7 +18,7 @@ from db import conectar, agora_iso
 _LENTES: dict = {}
 _LOCK = threading.Lock()
 
-from classes_carteira import ORDEM as ORDEM_CLASSES, ROTULO as ROTULO_CLASSES   # a mesma lista do importador e do cadastro
+from classes_carteira import ORDEM as ORDEM_CLASSES, ROTULO as ROTULO_CLASSES, rotulo_fii   # a mesma lista do importador e do cadastro
 
 ROTULO_EXPOSICAO_ETF = {"acao_br": "ETF de bolsa Brasil", "exterior": "ETF de exterior (dólar)", "renda_fixa": "ETF de renda fixa",
                         "cripto": "ETF de cripto"}
@@ -185,7 +185,8 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
     que a pessoa tinha no fechamento anterior. Compra e venda mudam o peso do dia seguinte, nunca o retorno.
     Mede só papéis da B3 que têm série na memória da bolsa."""
     from bolsa_ajuste import ir_jcp, serie
-    tickers = sorted({m["ticker"].upper() for m in movs if m["tipo"] in ("compra", "venda", "bonificacao")})
+    import livro
+    tickers = sorted({m["ticker"].upper() for m in movs if m["tipo"] in livro.ENTRA + livro.SAI})
     series = {}
     # o preço ajustado reinveste o provento bruto (padrão de mercado, bom para o gráfico do papel); na SUA carteira o JCP
     # chega com o IR descontado: no dia ex, o retorno do papel troca o reinvestimento bruto pelo líquido
@@ -216,6 +217,10 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
     pend = sorted(eventos)
     ip = 0
     d_ant = None   # pregão anterior: o retorno de um dia vai do fechamento dele ao de hoje, e o CDI tem de cobrir o mesmo trecho
+    diario: dict[str, list] = {"t": [], "a": [], "v": []}   # rentabilidade acumulada (1 = primeira compra) e patrimônio de cada pregão
+    acumulado = 1.0
+    pago: dict[str, float] = {}
+    incompletos: set[str] = set()   # papéis que em algum dia ficaram sem preço ou vendidos sem a compra no livro
     for d in datas:
         # 1) retorno do dia com o que a pessoa tinha no fechamento anterior
         base = soma_total = soma_preco = 0.0
@@ -237,6 +242,7 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
         mes = f"{str(d)[:4]}-{str(d)[4:6]}"
         m = por_mes.setdefault(mes, {"fator": 1.0, "fator_preco": 1.0, "dias": 0, "de": None, "ate": None, "cdi_de": None})
         if base > 0:
+            acumulado *= soma_total / base
             m["fator"] *= soma_total / base
             m["fator_preco"] *= soma_preco / base
             m["dias"] += 1
@@ -247,8 +253,9 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
         while ip < len(pend) and pend[ip] <= d:
             for mv in eventos[pend[ip]]:
                 tk, t, x = mv["ticker"].upper(), mv["tipo"], float(mv["quantidade"] or 0)
-                import livro
                 qtd[tk] = livro.aplicar(qtd.get(tk, 0.0), t, x)
+                if t in livro.ENTRA and mv["preco_unitario"]:
+                    pago[tk] = float(mv["preco_unitario"])
                 if t == "compra":
                     aplicado += abs(mv["valor_total"] or x * (mv["preco_unitario"] or 0))
                 elif t == "venda":
@@ -257,16 +264,26 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
         for tk in qtd:
             if d in series.get(tk, {}):
                 ultimo_preco[tk] = series[tk][d]
-        m["patrimonio"] = sum(q * ultimo_preco[tk][0] for tk, q in qtd.items() if q > 0 and tk in ultimo_preco)
+        # papel que ainda não teve pregão na memória vale o que foi pago por ele; sem os dois, o dia fica sem preço
+        precos = {tk: ultimo_preco[tk][0] if tk in ultimo_preco else pago.get(tk) for tk, q in qtd.items() if q > 1e-6}
+        incompletos.update(tk for tk, p in precos.items() if p is None)
+        incompletos.update(tk for tk, q in qtd.items() if q < -1e-6)
+        m["patrimonio"] = sum(qtd[tk] * p for tk, p in precos.items() if p is not None)
         m["aplicado"] = aplicado
+        for k, x in (("t", _iso(d)), ("a", acumulado), ("v", m["patrimonio"])):
+            diario[k].append(x)
         d_ant = d
-    return {"inicio": inicio, "por_mes": por_mes, "medidos": sorted(series), "fora": sorted(set(tickers) - set(series))}
+    return {"inicio": inicio, "por_mes": por_mes, "medidos": sorted(series), "fora": sorted(set(tickers) - set(series)),
+            "diario": diario, "quantidades": {tk: q for tk, q in qtd.items() if q > 1e-6}, "incompletos": sorted(incompletos)}
 
 
-def historico_mensal() -> dict:
-    import json
+def _iso(d: int) -> str:
+    t = str(d)
+    return f"{t[:4]}-{t[4:6]}-{t[6:8]}"
+
+
+def _movimentos_da_bolsa() -> list[dict]:
     with conectar() as c:
-        snaps = [dict(r) for r in c.execute("SELECT data, valor_total_brl AS v, total_investido_brl AS i, detalhe_json FROM snapshots_patrimonio ORDER BY data")]
         movs = [dict(r) for r in c.execute("SELECT ticker, data, tipo, valor_total, quantidade, preco_unitario FROM movimentacoes "
                                             "WHERE tipo NOT IN ('aporte', 'resgate', 'cotas') ORDER BY data, id")]   # renda fixa e fundo não são papéis do extrato
     if movs:
@@ -275,6 +292,42 @@ def historico_mensal() -> dict:
             movs = livro_eventos.completar(movs)
         except Exception:
             pass
+    return movs
+
+
+def patrimonio_diario(itens: list[dict], macro: dict) -> dict:
+    """Patrimônio de cada dia, para o gráfico do Início.
+
+    Quando as compras e vendas lançadas explicam toda a carteira de hoje, vale o que a pessoa tinha de fato em cada
+    dia. Se falta alguma, aplicar as cotas de hoje ao passado é o melhor que dá para fazer, e a tela avisa."""
+    from dados import reconstruir_historico_patrimonio
+    em_reais = [it for it in itens if it["classe"] in ("renda_fixa", "fundo")]
+    bolsa: dict[str, float] = {}
+    for it in itens:
+        if it["classe"] not in ("renda_fixa", "fundo"):
+            bolsa[it["ticker"].upper()] = bolsa.get(it["ticker"].upper(), 0.0) + float(it.get("quantidade") or 0)
+    from lobos import valor_rf_por_dia
+    selic, ipca = (float((macro.get(k) or {}).get("valor") or padrao) for k, padrao in (("selic", 12.0), ("ipca_12m", 4.5)))
+    curvas = [valor_rf_por_dia(it, selic, ipca) for it in em_reais]
+    com_data = all(c(date.today()) is not None for c in curvas)   # aplicação sem data: não dá para saber desde quando existe
+    livro = historico_pelo_livro(_movimentos_da_bolsa()) if bolsa and com_data else None
+    if (livro and not livro["fora"] and not livro["incompletos"] and livro["quantidades"].keys() == bolsa.keys()
+            and all(abs(livro["quantidades"][k] - q) < 1e-6 for k, q in bolsa.items())):
+        t, v = livro["diario"]["t"], livro["diario"]["v"]
+        if curvas:
+            v = [x + sum(c(date.fromisoformat(d)) or 0 for c in curvas) for d, x in zip(t, v)]
+        return {"real": True, "t": t, "v": [round(x, 2) for x in v], "ativos_sem_historico": [], "aviso": None}
+    h = reconstruir_historico_patrimonio(itens, macro, periodo="max")
+    pontos = [p for p in h["simulacao_retrospectiva"] if p["valor"] is not None]
+    return {"real": False, "t": [p["data"] for p in pontos], "v": [p["valor"] for p in pontos], "cobertura": [p["cobertura_pct"] for p in pontos],
+            "ativos_sem_historico": h.get("ativos_sem_historico") or [], "aviso": h.get("aviso")}
+
+
+def historico_mensal() -> dict:
+    import json
+    with conectar() as c:
+        snaps = [dict(r) for r in c.execute("SELECT data, valor_total_brl AS v, total_investido_brl AS i, detalhe_json FROM snapshots_patrimonio ORDER BY data")]
+    movs = _movimentos_da_bolsa()
     livro = historico_pelo_livro(movs) if movs else None
     if livro:
         return _meses_do_livro(livro, snaps, movs)
@@ -287,18 +340,29 @@ def historico_mensal() -> dict:
             s["pos"] = None
     medindo_desde = next((s["data"] for s in snaps if s["pos"]), None)
     por_mes: "OrderedDict[str, dict]" = OrderedDict()
+    diario: dict[str, list] = {"t": [], "a": []}
+    medido = False
     anterior = None
     for s in snaps:
         m = por_mes.setdefault(s["data"][:7], {"mes": s["data"][:7], "fator": 1.0, "dias": 0, "de": None, "ate": None, "ultimo": s})
         m["ultimo"] = s
+        if s["pos"]:
+            if not medido:   # a curva começa no dia de onde sai a primeira medição, não num trecho parado em zero
+                diario = {"t": diario["t"][-1:], "a": diario["a"][-1:]}
+            diario["t"].append(s["data"])
+            diario["a"].append(diario["a"][-1] if diario["a"] else 1.0)
         if anterior is not None and anterior["pos"] and s["pos"]:
             r = _retorno_do_dia(anterior["pos"], s["pos"])
             if r is not None:
                 m["fator"] *= 1 + r
+                diario["a"][-1] *= 1 + r
+                medido = True
                 m["dias"] += 1
                 m["de"] = m["de"] or anterior["data"]
                 m["ate"] = s["data"]
         anterior = s
+    if not medido:
+        diario = {"t": [], "a": []}
     meses = []
     acum = acum_cdi = 1.0
     for mes, m in por_mes.items():
@@ -345,7 +409,7 @@ def historico_mensal() -> dict:
     if not movs:
         avisos.append("Sem livro de compras e vendas: importe o extrato da B3 para ter o histórico desde a primeira compra.")
     return {
-        "desde": snaps[0]["data"], "medindo_desde": medindo_desde, "dias_registrados": len(snaps), "meses": meses,
+        "desde": snaps[0]["data"], "medindo_desde": medindo_desde, "dias_registrados": len(snaps), "meses": meses, "diario": diario,
         "aportes": [{**v, "compras": round(v["compras"], 2), "vendas": round(v["vendas"], 2)} for v in aportes.values()],
         "fonte_aportes": fonte_aportes,
         "metodo": "Encadeada dia a dia: cada dia compara o preço por unidade dos papéis que estavam na carteira nos dois dias. "
@@ -358,19 +422,16 @@ def _meses_do_livro(livro: dict, snaps: list, movs: list) -> dict:
     meses = []
     acum = acum_p = acum_cdi = 1.0
     hoje = date.today().strftime("%Y-%m")
-    def iso(i):
-        t = str(i)
-        return f"{t[:4]}-{t[4:6]}-{t[6:8]}"
     for mes, m in livro["por_mes"].items():
         r = (m["fator"] - 1) * 100 if m["dias"] else None
         rp = (m["fator_preco"] - 1) * 100 if m["dias"] else None
-        cdi = _cdi_entre(iso(m.get("cdi_de") or m["de"]), iso(m["ate"])) if m["dias"] else None
+        cdi = _cdi_entre(_iso(m.get("cdi_de") or m["de"]), _iso(m["ate"])) if m["dias"] else None
         acum *= m["fator"] if m["dias"] else 1
         acum_p *= m["fator_preco"] if m["dias"] else 1
         if cdi is not None:
             acum_cdi *= 1 + cdi / 100
         meses.append({
-            "mes": mes, "de": iso(m["de"]) if m["de"] else None, "ate": iso(m["ate"]) if m["ate"] else None, "dias_medidos": m["dias"],
+            "mes": mes, "de": _iso(m["de"]) if m["de"] else None, "ate": _iso(m["ate"]) if m["ate"] else None, "dias_medidos": m["dias"],
             "rentabilidade_pct": round(r, 2) if r is not None else None,
             "rentabilidade_preco_pct": round(rp, 2) if rp is not None else None,
             "cdi_pct": round(cdi, 2) if cdi is not None else None,
@@ -387,14 +448,14 @@ def _meses_do_livro(livro: dict, snaps: list, movs: list) -> dict:
             x["compras"] += valor
         elif mv["tipo"] == "venda":
             x["vendas"] += valor
-    ini = str(livro["inicio"])
     aviso = []
     if livro["fora"]:
         aviso.append("Fora da conta por não terem série na memória da bolsa: " + ", ".join(livro["fora"]) + ".")
     aviso.append("Renda fixa, fundos de investimento, exterior e cripto não entram nesta conta: ela mede os papéis da B3 do seu extrato.")
     return {
-        "desde": f"{ini[:4]}-{ini[4:6]}-{ini[6:8]}", "medindo_desde": f"{ini[:4]}-{ini[4:6]}-{ini[6:8]}",
+        "desde": _iso(livro["inicio"]), "medindo_desde": _iso(livro["inicio"]),
         "dias_registrados": len(snaps), "meses": meses, "com_proventos": True,
+        "diario": {"t": livro["diario"]["t"], "a": [round(x, 6) for x in livro["diario"]["a"]]},
         "aportes": [{**v, "compras": round(v["compras"], 2), "vendas": round(v["vendas"], 2)} for v in aportes.values()],
         "fonte_aportes": "livro de compras e vendas (extrato da B3)",
         "metodo": "Reconstruída desde a primeira compra do extrato da B3: em cada pregão, o retorno de cada papel pelo preço ajustado "
@@ -431,6 +492,19 @@ def visao_avancada() -> dict:
         renda = {}
     renda_por_tk = {i.get("ticker"): i for i in (renda.get("itens") or [])}
 
+    from eventos_manuais import corretoras_por_papel
+    corretoras = corretoras_por_papel()
+    from fii_cvm import classificacoes
+    fiis = [it["ticker"].upper() for it in cart["itens"] if it["classe"] == "fii"]
+    rotulos = {**ROTULO_CLASSES, "fii": rotulo_fii(fiis)}
+    tipos_fii = classificacoes(fiis) if fiis else {}
+
+    def setor(it: dict) -> str | None:
+        """ETF não tem setor: vale o que ele carrega. No FII, o tipo pela carteira declarada à CVM; o setor do cadastro chama todos de tijolo."""
+        if it["classe"] == "fii":
+            tipo = (tipos_fii.get(it["ticker"].upper()) or {}).get("rotulo")
+            return f"FII · {tipo.removesuffix(' · Outros')}" if tipo else "FII"
+        return (ROTULO_EXPOSICAO_ETF.get(it.get("classe_risco") or "") if it["classe"] == "etf" else None) or it.get("setor_nome") or it.get("setor")
     classes: dict[str, dict] = {}
     posicoes = []
     for it in cart["itens"]:
@@ -443,9 +517,8 @@ def visao_avancada() -> dict:
             comprar = {"sim": falta > 0.5, "falta_pct": round(falta, 2), "falta_rs": round(max(falta, 0) / 100 * total, 2)}
         preco = it.get("preco_publico") or it.get("preco_referencia")
         p = {
-            "ticker": tk, "nome": it.get("nome"), "classe": cl,
-            # ETF: no lugar do setor (que ETF não tem), o que ele carrega
-            "setor": (ROTULO_EXPOSICAO_ETF.get(it.get("classe_risco") or "") if cl == "etf" else None) or it.get("setor_nome") or it.get("setor"),
+            "ticker": tk, "nome": it.get("nome"), "classe": cl, "corretoras": corretoras.get(tk.upper(), []),
+            "setor": setor(it),
             "quantidade": it.get("quantidade"), "preco_medio": it.get("preco_medio"), "preco": preco,
             "variacao_dia_pct": it.get("variacao_pct"), "valor": it.get("valor_atual"), "investido": it.get("investido"),
             "resultado_rs": it.get("lucro_rs"), "resultado_pct": it.get("lucro_pct"), "peso_pct": peso, "ideal_pct": ideal,
@@ -466,7 +539,7 @@ def visao_avancada() -> dict:
             "rf_vencido": (it.get("renda_fixa_detalhe") or {}).get("vencido"), "titulo": it.get("titulo") or "",
         }
         posicoes.append(p)
-        c = classes.setdefault(cl, {"classe": cl, "rotulo": ROTULO_CLASSES.get(cl, it.get("classe_rotulo") or cl), "ativos": 0,
+        c = classes.setdefault(cl, {"classe": cl, "rotulo": rotulos.get(cl, it.get("classe_rotulo") or cl), "ativos": 0,
                                     "valor": 0.0, "investido": 0.0, "resultado_rs": 0.0, "ideal_pct": None, "posicoes": []})
         c["ativos"] += 1
         c["valor"] += p["valor"] or 0.0
@@ -497,7 +570,7 @@ def visao_avancada() -> dict:
         atual = c["peso_pct"] if c else 0.0
         falta = None if ideal is None else round(ideal - atual, 2)
         alocacao.append({
-            "classe": cl, "rotulo": ROTULO_CLASSES[cl], "ativos": c["ativos"] if c else 0, "valor": c["valor"] if c else 0.0,
+            "classe": cl, "rotulo": rotulos[cl], "ativos": c["ativos"] if c else 0, "valor": c["valor"] if c else 0.0,
             "atual_pct": atual, "ideal_pct": ideal, "falta_pct": falta,
             "falta_rs": None if falta is None else round(falta / 100 * total, 2),
             "definido_por": "classe" if cl in ideal_classe else ("papel" if ideal is not None else None),

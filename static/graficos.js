@@ -71,12 +71,12 @@
         const volta = baixo.map((v, i) => `L${(X(i) * 10).toFixed(1)},${Y(v).toFixed(2)}`).reverse().join("");
         return `<path d="${caminho(topos[k])}${volta}Z" style="fill:${s.cor}" class="gr-area"/><path d="${caminho(topos[k])}" fill="none" style="stroke:${s.cor}" class="gr-linha fina"/>`;
       }).join("");
-      const cortes = o.barras ? x.map((_, i) => i) : [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (n - 1))))];
+      const cortes = o.barras ? x.map((_, i) => i).filter((i) => n <= 24 || i % (2 * Math.ceil(n / 16)) === 0) : [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (n - 1))))];
       const marca = o.marcar != null ? x.indexOf(o.marcar) : -1;
       tela.innerHTML = `<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           ${eixo.map((v) => `<line x1="0" x2="1000" y1="${Y(v)}" y2="${Y(v)}" class="gr-grade${v === 0 && lo < 0 ? " zero" : ""}"/>`).join("")}${formas}</svg>
         ${eixo.map((v) => `<span class="gr-y" style="top:${Y(v)}%">${e(fmtEixo(v))}</span>`).join("")}
-        ${cortes.map((i, k) => `<span class="gr-x${o.barras ? (n > 6 && k % 2 ? ` meio${n > 12 ? " denso" : ""}` : "") : i === 0 ? " ini" : i === n - 1 ? " fim" : k % 2 ? " meio" : ""}" style="left:${X(i)}%">${e(eixoX(x[i]))}</span>`).join("")}
+        ${cortes.map((i, k) => `<span class="gr-x${o.barras ? (n > 24 ? (i ? "" : " ini") + (k % 2 ? " meio" : "") : n > 6 && k % 2 ? ` meio${n > 12 ? " denso" : ""}` : "") : i === 0 ? " ini" : i === n - 1 ? " fim" : k % 2 ? " meio" : ""}" style="left:${X(i)}%">${e(eixoX(x[i]))}</span>`).join("")}
         ${marca >= 0 ? `<i class="gr-marca" style="left:${X(marca)}%"></i>` : ""}
         <i class="gr-cruz"></i>${vis.map((s) => `<i class="gr-ponto" style="background:${s.cor}"></i>`).join("")}<div class="gr-tip" aria-live="polite"></div>`;
     }
@@ -136,17 +136,117 @@
 
   // ------------------------------------------------------------ ordenação
   const DIR = { 1: "ascending", "-1": "descending" };
+  // número começa do maior, texto começa do A; o terceiro clique volta à ordem original
+  function girar(th, k, est) {
+    const primeira = th.classList.contains("num") ? -1 : 1;
+    if (est.k !== k) { est.k = k; est.dir = primeira; }
+    else if (est.dir === primeira) est.dir = -primeira;
+    else est.k = null;
+  }
+
+  /* Tabela que já vem pronta no HTML: o título de cada coluna vira o mesmo botão de ordenar das outras tabelas, lendo o
+     valor do texto da célula (ou de `data-v`, quando o texto não serve). */
+  const FORA = ".ind-tab, .fii-a-mapa, .pg-tt, .opc-tab, [data-sem-ordem]";   // comparação lado a lado, mapa e fluxo ao vivo: a ordem é o conteúdo
+  const ACESSORIO = "small, .ca-sub, .ir-sub, .tk-logo, .so-leitor, .ca-corretora, .tag";
+  const MESES = "jan fev mar abr mai jun jul ago set out nov dez".split(" ");
+  const LIGADAS = new WeakMap(), LEMBRADAS = new Map();   // a escolha sobrevive quando a tela é redesenhada
+
+  function texto(td) {
+    const ler = (pula) => {
+      const andar = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      let t = "";
+      for (let n = andar.nextNode(); n; n = andar.nextNode()) if (!pula || !n.parentElement.closest(ACESSORIO)) t += window.textoReal?.(n) ?? n.data;
+      return t.replace(/\s+/g, " ").trim();
+    };
+    return ler(true) || ler(false);
+  }
+  // null = sem valor; NaN = é texto
+  function numero(s) {
+    const t = s.replace(/\s*[*?]$/, "");
+    if (!t || /^[—–-]$/.test(t)) return null;
+    const ano = (a) => (a.length === 2 ? 2000 + +a : +a);
+    let m = /^(\d{2})\/(\d{2})\/(\d{4}|\d{2})\b/.exec(t);
+    if (m) return ano(m[3]) * 10000 + m[2] * 100 + +m[1];
+    m = /^([a-z]{3})\/(\d{4}|\d{2})\b/i.exec(t);
+    if (m && MESES.includes(m[1].toLowerCase())) return ano(m[2]) * 100 + MESES.indexOf(m[1].toLowerCase());
+    m = /^(\d+)\/(\d+)$/.exec(t);
+    if (m) return +m[2] ? m[1] / m[2] : 0;
+    m = /^([+−-]?)\s*(?:R\$|US\$)?\s*([+−-]?)\s*(\d[\d.]*(?:,\d+)?)\s*(mil|mi|bi|tri)?\s*(?:%|x|p\.p\.)?(?:\s*a\.a\.)?$/i.exec(t);
+    if (!m) return NaN;
+    const milhar = m[3].includes(",") || /^\d{1,3}(\.\d{3})+$/.test(m[3]);
+    const v = Number(milhar ? m[3].replace(/\./g, "").replace(",", ".") : m[3]) * ({ mil: 1e3, mi: 1e6, bi: 1e9, tri: 1e12 }[(m[4] || "").toLowerCase()] || 1);
+    return /[−-]/.test(m[1] + m[2]) ? -v : v;
+  }
+  // `data-v` é número do JavaScript ("1.125" é um e pouco); o texto da célula é número brasileiro
+  const valor = (td) => { const v = td.dataset.v; return v == null ? numero(texto(td)) : v === "" || Number.isNaN(+v) ? null : +v; };
+  const paginada = (tab) => { const p = tab.closest("[data-paginar]")?._pag; return p?.corpo() === tab.tBodies[0] ? p : null; };
+  const linhasDe = (tab) => paginada(tab)?.todas() || [...tab.tBodies[0].rows];
+  const iguais = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  function reordenar(tab, st, mantemPagina) {
+    let ordem = st.base;
+    if (st.est.k != null) {
+      const col = +st.est.k, blocos = [];
+      // linha de uma célula só (detalhe que abre embaixo) anda junto com a de cima
+      for (const r of st.base) if (blocos.length && r.cells.length === 1 && r.cells[0].colSpan > 1) blocos.at(-1).r.push(r); else blocos.push({ r: [r] });
+      const celulas = blocos.map((b) => b.r[0].cells[col]), nums = celulas.map((td) => (td ? valor(td) : null));
+      const ehNumero = tab.tHead.rows[0].cells[col].classList.contains("num") || nums.every((v) => v === null || !Number.isNaN(v));
+      blocos.forEach((b, i) => { b.v = nums[i] === null ? null : ehNumero ? (Number.isNaN(nums[i]) ? null : nums[i]) : texto(celulas[i]); });
+      ordem = window.Ordem.aplicar(blocos, st.est, (b) => b.v).flatMap((b) => b.r);
+    }
+    st.feita = ordem;
+    const p = paginada(tab);
+    if (p) p.trocar(ordem, mantemPagina); else tab.tBodies[0].replaceChildren(...ordem);
+  }
+  const pintarSetas = (tab, est) => tab.tHead.querySelectorAll("th[data-ord-col]").forEach((x) => x.setAttribute("aria-sort", est.k === x.dataset.ordCol ? DIR[est.dir] : "none"));
+
+  function ligarTabelas(raiz) {
+    const vistas = new Map();
+    raiz.querySelectorAll(".table-wrap table").forEach((tab) => {
+      const cab = tab.tHead?.rows;
+      if (!cab || cab.length !== 1 || tab.tBodies.length !== 1 || cab[0].cells.length < 2 || tab.matches(FORA) || tab.querySelector("thead [data-ord]")) return;
+      let st = LIGADAS.get(tab);
+      const base = `${tab.closest(".view, dialog")?.id || ""}|${[...cab[0].cells].map((c) => c.textContent.trim()).join("|")}`;
+      const nth = vistas.get(base) || 0;
+      vistas.set(base, nth + 1);
+      if (!st || !tab.tHead.querySelector(".ord-btn")) {
+        const chave = base + "#" + nth;
+        if (!LEMBRADAS.has(chave)) LEMBRADAS.set(chave, { k: null, dir: 1 });
+        st = { est: LEMBRADAS.get(chave) };
+        LIGADAS.set(tab, st);
+        [...cab[0].cells].forEach((th, i) => {
+          if (!th.textContent.trim() || th.querySelector("button, input")) return;
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "ord-btn";
+          b.append(...th.childNodes);
+          th.append(b);
+          th.scope = "col"; th.dataset.ordCol = i;
+        });
+        pintarSetas(tab, st.est);
+      }
+      const agora = linhasDe(tab);
+      if (st.feita && iguais(agora, st.feita)) return;
+      st.base = agora;
+      if (st.est.k != null) reordenar(tab, st, true); else st.feita = agora;
+    });
+  }
+  document.addEventListener("click", (ev) => {
+    const th = ev.target.closest(".ord-btn")?.closest("th[data-ord-col]"), tab = th?.closest("table"), st = tab && LIGADAS.get(tab);
+    if (!st) return;
+    girar(th, th.dataset.ordCol, st.est);
+    pintarSetas(tab, st.est);
+    reordenar(tab, st, false);
+  });
+
   window.Ordem = {
+    ligarTabelas, numero, valor,
     // colunas: [chave, rótulo, "num" | ""]
     cabecalho: (colunas, est) => `<tr>${colunas.map(([k, rot, tipo]) => `<th scope="col" data-ord="${e(k)}"${tipo ? ' class="num fc-num"' : ""} aria-sort="${est.k === k ? DIR[est.dir] : "none"}"><button type="button" class="ord-btn">${e(rot)}</button></th>`).join("")}</tr>`,
-    // devolve true se o clique foi num cabeçalho; número começa do maior, texto começa do A
+    // devolve true se o clique foi num cabeçalho
     clicar(ev, est) {
       const th = ev.target.closest("th[data-ord]");
       if (!th || !ev.target.closest(".ord-btn")) return false;
-      const k = th.dataset.ord, primeira = th.classList.contains("num") ? -1 : 1;
-      if (est.k !== k) { est.k = k; est.dir = primeira; }
-      else if (est.dir === primeira) est.dir = -primeira;
-      else est.k = null;
+      girar(th, th.dataset.ord, est);
       th.parentElement.querySelectorAll("th[data-ord]").forEach((x) => x.setAttribute("aria-sort", est.k === x.dataset.ord ? DIR[est.dir] : "none"));
       return true;
     },

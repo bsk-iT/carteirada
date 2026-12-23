@@ -24,6 +24,19 @@ class TestCdiNoMesmoTrecho(unittest.TestCase):
             ca._meses_do_livro(livro, [], movs)
         self.assertIn(("2025-01-31", "2025-02-04"), chamadas)
 
+    def test_papel_que_entrou_por_troca_de_codigo_conta(self):
+        # AAAA11 vira BBBB11: as cotas novas seguem no patrimônio e na rentabilidade
+        def serie(tk):
+            datas, preco = ([20240304, 20240305], [100.0, 100.0]) if tk == "AAAA11" else ([20240305, 20240306], [100.0, 110.0])
+            return {"ok": True, "datas": datas, "nominal": preco, "ajustado_total": preco, "ajustado_desdobramento": preco}
+        movs = [{"ticker": "AAAA11", "data": "2024-03-04", "tipo": "compra", "quantidade": 10, "preco_unitario": 100.0, "valor_total": 1000.0},
+                {"ticker": "AAAA11", "data": "2024-03-05", "tipo": "incorporacao_saida", "quantidade": 10, "preco_unitario": 0, "valor_total": 0},
+                {"ticker": "BBBB11", "data": "2024-03-05", "tipo": "incorporacao_entrada", "quantidade": 10, "preco_unitario": 0, "valor_total": 0}]
+        with mock.patch("bolsa_ajuste.serie", side_effect=serie):
+            livro = ca.historico_pelo_livro(movs)
+        self.assertEqual(livro["quantidades"], {"BBBB11": 10.0})
+        self.assertEqual(livro["diario"]["v"], [1000.0, 1000.0, 1100.0])
+        self.assertAlmostEqual(livro["diario"]["a"][-1], 1.1)
 
     def test_jcp_reinvestido_pelo_liquido(self):
         # JCP de R$ 1 numa ação de R$ 10, data ex em 03/02/2025 (15% de IR): preço cai para 9, ajustado bruto sobe 0%.

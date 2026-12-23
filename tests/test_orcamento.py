@@ -189,6 +189,32 @@ class TestOrcamento(unittest.TestCase):
         self.assertTrue(O.apagar_filtro(fid)["ok"])
         self.assertFalse(O.apagar_filtro(fid)["ok"])
 
+    def test_editar_despesa_muda_de_mes_e_mantem_o_que_nao_veio(self):
+        import orcamento as O
+        c1, c2 = [c["id"] for c in O.mes("2026-03")["categorias"]][:2]
+        i = O.lancar_despesa("2026-03-05", "100", c1, "mercado", tags="#casa")["id"]
+        self.assertEqual(O.lancar_despesa("2026-04-06", "1.250,40", c2, "mercado grande", despesa_id=str(i))["id"], i)
+        self.assertEqual(O.mes("2026-03")["despesas"], [])
+        d, = O.mes("2026-04")["despesas"]
+        self.assertEqual((d["id"], d["data"], d["valor"], d["categoria_id"], d["descricao"], d["tags"]), (i, "2026-04-06", 1250.4, c2, "mercado grande", ["casa"]))
+        O.lancar_despesa("2026-04-06", "10", c2, "mercado", tags="", despesa_id=i)
+        self.assertEqual(O.mes("2026-04")["despesas"][0]["tags"], [])
+        # correção recusada não muda nem vira lançamento novo
+        for ruim in ({"despesa_id": 999}, {"despesa_id": 0}, {"despesa_id": ""}, {"despesa_id": "x"}, {"despesa_id": i, "valor": "0"}, {"despesa_id": i, "categoria_id": 999}):
+            v = {"valor": "5", "categoria_id": c1, **ruim}
+            self.assertFalse(O.lancar_despesa("2026-04-07", v["valor"], v["categoria_id"], "x", despesa_id=v["despesa_id"])["ok"], ruim)
+        self.assertEqual([(x["id"], x["valor"]) for x in O.mes("2026-04")["despesas"]], [(i, 10.0)])
+
+    def test_editar_renda_extra(self):
+        import orcamento as O
+        i = O.lancar_renda_extra("2026-03-10", "freela", "800")["id"]
+        self.assertTrue(O.lancar_renda_extra("2026-04-01", "freela site", "950,50", renda_id=i)["ok"])
+        self.assertEqual(O.mes("2026-03")["rendas"], [])
+        self.assertEqual(O.mes("2026-04")["rendas"], [{"id": i, "data": "2026-04-01", "descricao": "freela site", "valor": 950.5}])
+        for ruim in (999, 0, "", "x"):
+            self.assertFalse(O.lancar_renda_extra("2026-04-01", "x", "1", renda_id=ruim)["ok"], ruim)
+        self.assertEqual(len(O.mes("2026-04")["rendas"]), 1)
+
     def test_numero_que_chega_como_numero_nao_vira_milhar(self):
         from dividendos import numero_digitado
         self.assertEqual(numero_digitado(0.125), 0.125)

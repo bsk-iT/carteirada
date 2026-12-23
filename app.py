@@ -47,7 +47,7 @@ def assinatura_dos_historicos(tickers) -> tuple:
                 lote)]
         macro = tuple(conn.execute("SELECT COUNT(*), MAX(data) FROM macro_historico").fetchone())
         fotos = tuple(conn.execute("SELECT COUNT(*), MAX(data) FROM snapshots_patrimonio").fetchone())
-        movs = conn.execute("SELECT COUNT(*) FROM movimentacoes").fetchone()[0]
+        movs = tuple(conn.execute("SELECT COUNT(*), MAX(id) FROM movimentacoes").fetchone())   # trocar a posição inicial por uma compra não muda a contagem
     return (tuple(sorted(series)), macro, fotos, movs)
 
 
@@ -349,14 +349,16 @@ class Handler(BaseHTTPRequestHandler):
                       # Tesouro e fundo: preço novo ou cotas acertadas mudam o gráfico sem mudar o que está no cadastro
                       tuple(sorted((i["ticker"], m["titulos"], m["data_preco"]) for i in cart["itens"] if (m := (i.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("titulos"))),
                       assinatura_dos_historicos(i.get("ticker") for i in cart["itens"]))
-        historicos = _guardado("historicos", chave_cart, lambda: {
-            per: reconstruir_historico_patrimonio(cart["itens"], cart["macro"], periodo=per)
-            for per in ("1m", "3m", "6m", "1y")
-        })
+        # o patrimônio de cada dia sai da memória da bolsa: numa instalação nova ela chega depois da carteira
+        import bolsa_ajuste
+        import bolsa_historica
+        import carteira_avancada
+        patrimonio = _guardado("patrimonio", (chave_cart, bolsa_ajuste._assinatura_arquivo(bolsa_historica.caminho_banco())),
+                               lambda: carteira_avancada.patrimonio_diario(cart["itens"], cart["macro"]))
         # as crises dependem da carteira e dos históricos: antes a chave era só o dia, e um ativo novo só entrava amanhã
         crises_hoje = _guardado("crises", chave_cart, simular_crises_historicas)
         return {
-            "versao": "3.0", "carteira": cart, "historicos": historicos, "noticias": noticias,
+            "versao": "3.0", "carteira": cart, "patrimonio_diario": patrimonio, "noticias": noticias,
             "lobos": lentes_lobos(), "fundamentos": listar_fundamentos_carteira(), "crises": crises_hoje,
             "semelhanca": analisar_semelhanca_macro(), "documentos": listar_documentos(),
         }
@@ -415,6 +417,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "nota.js"), "application/javascript; charset=utf-8")
         if p == "/privacidade.js":
             return self._send_file(os.path.join(STATIC_DIR, "privacidade.js"), "application/javascript; charset=utf-8")
+        if p == "/historico.js":
+            return self._send_file(os.path.join(STATIC_DIR, "historico.js"), "application/javascript; charset=utf-8")
         if p == "/eventos.js":
             return self._send_file(os.path.join(STATIC_DIR, "eventos.js"), "application/javascript; charset=utf-8")
         if p == "/orcamento.js":
@@ -1183,9 +1187,10 @@ class Handler(BaseHTTPRequestHandler):
             import orcamento
             acao = p.rsplit("/", 1)[-1]
             res = (orcamento.salvar_renda(str(body.get("mes") or ""), body.get("renda_base")) if acao == "renda"
-                   else orcamento.lancar_renda_extra(str(body.get("data") or ""), str(body.get("descricao") or ""), body.get("valor")) if acao == "renda-extra"
+                   else orcamento.lancar_renda_extra(str(body.get("data") or ""), str(body.get("descricao") or ""), body.get("valor"),
+                                                      renda_id=body.get("id")) if acao == "renda-extra"
                    else orcamento.lancar_despesa(str(body.get("data") or ""), body.get("valor"), body.get("categoria_id"), str(body.get("descricao") or ""),
-                                                 tags=body.get("tags")) if acao == "despesa"
+                                                 tags=body.get("tags"), despesa_id=body.get("id")) if acao == "despesa"
                    else orcamento.salvar_categorias(str(body.get("mes") or ""), body.get("categorias") or []) if acao == "categorias"
                    # sem o campo "regras" (lista) não mexe em nada: um corpo vazio não pode apagar todas as regras
                    else (orcamento.salvar_regras(body["regras"]) if isinstance(body.get("regras"), list)
@@ -1636,6 +1641,11 @@ class Handler(BaseHTTPRequestHandler):
             if nid.isdigit():
                 import eventos_manuais
                 return self._send_json(eventos_manuais.apagar_anotacao(int(nid)))
+        if p.startswith("/api/dividendos/proventos/"):
+            pid = p.split("/")[-1]
+            if pid.isdigit():
+                from dividendos import apagar_provento_manual
+                return self._send_json(apagar_provento_manual(int(pid)))
         if p.startswith("/api/dividendos/filtros/"):
             fid = p.split("/")[-1]
             if fid.isdigit():

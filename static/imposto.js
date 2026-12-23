@@ -171,6 +171,12 @@
         return `<div class="ir-aviso"><b>${tem ? e(v.slice(0, i)) : "Geral"}</b><p>${e(t.charAt(0).toUpperCase() + t.slice(1))}</p></div>`; }).join("")}</div></div>`;
   }
 
+  function regrasHtml() {
+    return `<div class="card"><p class="ir-ajuda">As regras da Receita que esta conta segue, para pessoa física no mercado à vista da B3.</p>
+      <div class="ir-regras-grade">${(AP.regras || []).map((g) => `<section class="ir-regras"><h4>${e(g.grupo)}</h4><dl>${g.itens.map((r) => `<div>
+        <dt>${e(r.assunto)}</dt>${r.aliquota ? `<dd class="num ir-aliquota">${e(r.aliquota)}</dd>` : ""}<dd class="ir-frases">${r.frases.map((f) => `<p>${e(f)}</p>`).join("")}</dd></div>`).join("")}</dl></section>`).join("")}</div></div>`;
+  }
+
   function veredito(r) {
     const venc = AP.meses.filter((m) => m.darf && m.darf.vencido).length;
     if (AP.meses.some((m) => m.incompleto)) return `${ANO}: cálculo incompleto, faltam compras no livro (veja os meses marcados)`;
@@ -237,7 +243,7 @@
     if (!abas.some(([k]) => k === ABA)) ABA = "meses";
     const prej = pz.comum + pz.day_trade + pz.fii;
     root.innerHTML = `
-      <div class="ir-topo"><div class="opc-ativos">${AP.anos.map((a) => `<button class="opc-chip ${a === ANO ? "on" : ""}" data-ano="${a}">${a}</button>`).join("")}</div>
+      <div class="ir-cabeca"><div class="filter-pills" role="group" aria-label="Ano da apuração">${AP.anos.map((a) => `<button type="button" class="f-pill ${a === ANO ? "active" : ""}" data-ano="${a}" aria-pressed="${a === ANO}">${a}</button>`).join("")}</div>
         <p class="ir-veredito ${r.darf_total ? "deve" : "ok"}">${veredito(r)}</p></div>
       ${fd}
       ${bonusCardHtml()}
@@ -255,7 +261,7 @@
       </div>
       <div class="abas-pasta" role="tablist">${abas.map(([k, t]) => `<button role="tab" aria-selected="${k === ABA}" class="${k === ABA ? "on" : ""}" data-ir-aba="${k}">${t}</button>`).join("")}</div>
       ${ABA === "meses" ? mesesHtml() : ABA === "declaracao" ? declaracaoHtml() : ABA === "proventos" ? proventosHtml() : ABA === "conferir" ? conferirHtml(avisos)
-        : `<div class="card"><p class="ir-ajuda">As regras da Receita que esta conta segue, em texto corrido.</p><pre class="ir-regras">${e(AP.regras)}</pre></div>`}`;
+        : regrasHtml()}`;
     window.ligarRecolherPaginar?.(root);
   }
 

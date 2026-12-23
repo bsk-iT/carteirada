@@ -1,6 +1,6 @@
 let ESTADO = null;
 let MERCADO = null;
-let PERIODO = "3m";
+let PERIODO = "1A";
 let FILTRO_MERCADO = "todos";
 let BUSCA_MERCADO = "";
 let FILTRO_NOTICIA = "todas";
@@ -21,7 +21,7 @@ const esc = (s) =>
 /* Navegação em 6 áreas; cada área tem abas internas (nenhuma tela foi removida). */
 const AREAS = [
   { id: "inicio", nome: "Início", abas: [["overview", "Resumo"], ["agora", "Impacto agora"], ["noticias", "Notícias"]] },
-  { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"]] },
+  { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["historico", "Histórico"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"]] },
   { id: "oportunidades", nome: "Oportunidades", abas: [["descobertas", "Descobertas do dia"], ["radar-div", "Radar de dividendos"]] },
   { id: "mercado", nome: "Mercado", abas: [["mercado", "Bolsa"], ["fundos", "Fundos"], ["tesouro", "Tesouro"], ["debentures", "Debêntures"], ["credito", "CRI/CRA"], ["cripto", "Cripto"], ["pagadoras", "Pagadoras"], ["lobos", "Lobos"], ["crises", "Crises"]] },
   { id: "trader", nome: "Trader", abas: [["pregao", "Pregão ao vivo"], ["terminal", "Gráfico"], ["opcoes", "Opções"], ["simulacao", "Backtest e replay"]] },
@@ -193,120 +193,32 @@ function renderOverview() {
 }
 
 function renderAreaChart() {
-  const svg = document.getElementById("area-chart-svg");
-  const tip = document.getElementById("area-tooltip");
-  const leg = document.getElementById("hero-hist-legend");
-  const totalAtual = ESTADO.carteira.resumo.total_atual || 0;
-  const hist = (ESTADO.historicos || {})[PERIODO] || null;
-  const serie = ((hist && hist.simulacao_retrospectiva) || []).filter((pt) => pt.valor != null);
-
-  // cobertura menor que 100%: a linha soma só os ativos que já têm histórico, então fica abaixo do patrimônio.
-  // A legenda diz isso com todas as letras (antes só "54,8% cobertura", e parecia que o gráfico estava errado).
-  const faltam = (hist && hist.ativos_sem_historico) || [];
-  const inteira = !!hist && hist.status !== "INDISPONIVEL" && Number(hist.cobertura_pct) >= 99.95 && !faltam.length;
-  if (leg && hist) {
-    const texto = hist.status === "INDISPONIVEL" ? "Histórico indisponível"
-      : inteira ? "Simulação retrospectiva real (100% cobertura)"
-      : `Linha com ${fmtNum(hist.cobertura_pct, 1)}% da carteira` + (faltam.length ? `: falta o histórico de ${faltam.slice(0, 4).join(", ")}${faltam.length > 4 ? ` e mais ${faltam.length - 4}` : ""}, chegando` : "");
-    leg.innerHTML = `<i class="dot dot-amber"></i> ${esc(texto)}`;
-    leg.title = hist.aviso || "";
+  const box = document.getElementById("hero-graf"), leg = document.getElementById("hero-hist-legend");
+  const per = document.getElementById("hero-per");
+  if (!per.querySelector(`.on[data-hero-per="${PERIODO}"]`)) per.innerHTML = Ficha.botoes(Ficha.PERIODOS.map(([k]) => [k, k]), PERIODO, "Período", "hero-per");
+  const h = ESTADO.patrimonio_diario || {}, total = ESTADO.carteira.resumo.total_atual || 0, faltam = h.ativos_sem_historico || [];
+  if (!((h.t || []).length > 1)) {
+    leg.textContent = "";
+    box.innerHTML = `<p class="muted">${ESTADO.carteira.itens.length ? "O gráfico aparece quando o histórico de preços dos seus ativos chegar." : "Cadastre um ativo para ver o seu patrimônio dia a dia."}</p>`;
+    return;
   }
-
-  let pontos = [];
-  if (serie.length >= 2) {
-    pontos = serie.map((pt) => ({ label: pt.label, short: pt.short, valor: pt.valor }));
-    // A linha termina no patrimônio de agora, o mesmo número do topo. Antes terminava no último fechamento que
-    // cada ativo tinha: bastava um histórico atrasado um dia (ou o pregão aberto) para o gráfico dizer um valor
-    // e o topo dizer outro. Só com cobertura inteira: com a linha parcial, emendar o total daria um salto falso.
-    if (inteira && totalAtual > 0) {
-      const d = new Date(), hoje = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const agora = { label: "Hoje, agora", short: "hoje", valor: totalAtual, agora: true };
-      if (serie[serie.length - 1].data === hoje) pontos[pontos.length - 1] = agora; else pontos.push(agora);
-    }
-  } else {
-    pontos = [
-      { label: "Investido", short: "Investido", valor: ESTADO.carteira.resumo.total_investido || totalAtual },
-      { label: "Hoje", short: "Hoje", valor: totalAtual },
-    ];
-  }
-
-  const W = 720, H = 225, padL = 12, padR = 56, padT = 26, padB = 28;
-  const vals = pontos.map((p) => p.valor);
-  const minV = Math.min(...vals) * 0.985;
-  const maxV = Math.max(...vals) * 1.015;
-  const span = maxV - minV || 1;
-
-  const coords = pontos.map((p, i) => ({
-    ...p,
-    x: padL + (i / Math.max(1, pontos.length - 1)) * (W - padL - padR),
-    y: padT + (1 - (p.valor - minV) / span) * (H - padT - padB),
-  }));
-
-  const lineD = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-  const areaD = `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${H - padB} L${coords[0].x.toFixed(1)},${H - padB} Z`;
-
-  let gridHtml = "";
-  for (let g = 0; g <= 3; g++) {
-    const gy = padT + (g / 3) * (H - padT - padB);
-    const gv = maxV - (g / 3) * span;
-    gridHtml += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" style="stroke:var(--chart-grid)" stroke-dasharray="3 4"/>`;
-    if (maxV > minV || g === 3) gridHtml += `<text x="${W - padR + 8}" y="${gy + 4}" style="fill:var(--muted)" font-size="10.5" font-family="ui-monospace,Menlo,monospace">${fmtCompact(maxV > minV ? gv : maxV)}</text>`;
-  }
-
-  const stepX = Math.max(1, Math.floor(coords.length / 5));
-  let xLabels = "";
-  coords.forEach((c, i) => {
-    const ultimo = i === coords.length - 1;
-    // a última data sempre aparece; a anterior some se ficar colada nela
-    if (ultimo || (i % stepX === 0 && coords.length - 1 - i >= stepX * 0.6)) {
-      xLabels += `<text x="${c.x}" y="${H - 6}" style="fill:var(--muted)" font-size="10.5" font-family="ui-monospace,Menlo,monospace" text-anchor="${ultimo ? "end" : i === 0 ? "start" : "middle"}">${esc(c.short)}</text>`;
-    }
+  const i0 = Math.max(0, Rentabilidade.inicio(h.t, Ficha.meses(PERIODO))), x = h.t.slice(i0), v = h.v.slice(i0);
+  const cobertura = h.real ? 100 : h.cobertura.slice(i0).reduce((s, c) => s + c, 0) / x.length, inteira = cobertura >= 99.95 && !faltam.length;
+  // A linha termina no patrimônio de agora, o mesmo número do topo. Só com cobertura inteira: com a linha parcial, emendar o total daria um salto falso.
+  const hoje = hojeLocalIso();
+  if (inteira && total > 0) { if (x.at(-1) === hoje) v[v.length - 1] = total; else { x.push(hoje); v.push(total); } }
+  leg.textContent = h.real ? "Quanto você tinha em cada dia, pelas suas compras e vendas"
+    : inteira ? "As cotas que você tem hoje, com o preço de cada dia"
+    : `Linha com ${fmtNum(cobertura, 1)}% da carteira` + (faltam.length ? `: falta o histórico de ${faltam.slice(0, 4).join(", ")}${faltam.length > 4 ? ` e mais ${faltam.length - 4}` : ""}` : "");
+  leg.title = h.aviso || "";
+  if (box.querySelector(".gr-tela.lendo")) return;   // preço novo não apaga a leitura de quem está com o mouse no gráfico
+  const longo = x.length > 280;
+  Grafico.montar(box, {
+    x, altura: 260, fmt: fmtBRL, titulo: (d) => (d === hoje && inteira ? "Hoje, agora" : fmtDataBR(d)), aria: `Patrimônio de ${fmtDataBR(x[0])} até hoje`,
+    eixoX: (d) => (longo ? d.slice(5, 7) + "/" + d.slice(0, 4) : d.slice(8, 10) + "/" + d.slice(5, 7)),
+    fmtEixo: (y) => "R$ " + (y >= 1000 ? `${fmtNum(y / 1000, y % 1000 ? 1 : 0)} mil` : fmtNum(y, 0)),
+    series: [{ id: "patrimonio", nome: "Patrimônio", cor: "var(--amber)", v, area: true }],
   });
-
-  const focus = coords[coords.length - 1];
-  svg.innerHTML = `
-    <defs>
-      <linearGradient id="amberArea" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" style="stop-color:var(--amber)" stop-opacity="0.16"/>
-        <stop offset="75%" style="stop-color:var(--amber)" stop-opacity="0.03"/>
-        <stop offset="100%" style="stop-color:var(--bg)" stop-opacity="0"/>
-      </linearGradient>
-    </defs>
-    ${gridHtml}
-    <path d="${areaD}" fill="url(#amberArea)"/>
-    <path d="${lineD}" fill="none" style="stroke:var(--amber)" stroke-width="1.6" stroke-linejoin="round"/>
-    ${focus.agora ? `<circle cx="${focus.x}" cy="${focus.y}" r="3" style="fill:var(--up)"/>` : ""}
-    <circle id="chart-dot-glow" cx="${focus.x}" cy="${focus.y}" r="0" fill="none"/>
-    <circle id="chart-dot" cx="${focus.x}" cy="${focus.y}" r="3.5" style="fill:var(--bg);stroke:var(--amber)" stroke-width="1.6"/>
-    ${xLabels}
-  `;
-
-  function showPoint(c) {
-    const dot = svg.querySelector("#chart-dot");
-    const glow = svg.querySelector("#chart-dot-glow");
-    if (dot && glow) {
-      dot.setAttribute("cx", c.x); dot.setAttribute("cy", c.y);
-      glow.setAttribute("cx", c.x); glow.setAttribute("cy", c.y);
-    }
-    tip.classList.remove("hidden");
-    tip.innerHTML = `<span style="color:var(--muted)">${esc(c.label)} ↗</span><strong>${fmtBRL(c.valor)}</strong>`;
-    tip.style.left = Math.min(82, Math.max(18, (c.x / W) * 100)) + "%";
-  }
-  // o cartão só aparece com o mouse sobre o gráfico; ao sair, some e o ponto volta para o último valor
-  tip.classList.add("hidden");
-  const wrap = svg.parentElement;
-  wrap.onmouseleave = () => { showPoint(focus); tip.classList.add("hidden"); };
-
-  svg.onmousemove = (e) => {
-    const rect = svg.getBoundingClientRect();
-    const mx = ((e.clientX - rect.left) / rect.width) * W;
-    let best = coords[0], bestD = Infinity;
-    for (const c of coords) {
-      const d = Math.abs(c.x - mx);
-      if (d < bestD) { bestD = d; best = c; }
-    }
-    showPoint(best);
-  };
 }
 
 function renderBarsChart(itens) {
@@ -471,30 +383,33 @@ function renderCarteira() {
   renderGauge(markowitz.classes, resumo.total_atual);
 
   const alertasHtml = markowitz.alertas.length
-    ? markowitz.alertas.map((a) => `<div class="alert-item">${esc(a)}</div>`).join("")
-    : '<p class="pos" style="font-size:13px">Sem alertas críticos de concentração.</p>';
+    ? `<h4 class="bloco-tit">Pontos de atenção</h4><ul class="risco-atencao">${markowitz.alertas.map((a) => `<li>${esc(a).replace(/(\d)\.(\d+%)/g, "$1,$2")}</li>`).join("")}</ul>`
+    : '<p class="risco-ok pos">Nenhum ponto de atenção na concentração.</p>';
   const mv = markowitz.media_variancia || {};
   const temMv = mv.status === "CALCULADO";
   const nEf = markowitz.n_efetivo_emissores;
-  const celulas = [
-    { rot: "Maior posição", val: `${fmtNum(markowitz.maior_peso_pct, 1)}%`, sub: esc(markowitz.maior_ativo || "—"), cls: markowitz.maior_peso_pct >= 25 ? "ambar" : "" },
-    { rot: "Vale por quantos ativos", val: nEf != null ? fmtNum(nEf, 1) : "—", sub: "se todos tivessem o mesmo peso. Quanto maior, mais espalhado está o seu dinheiro" },
-  ];
-  if (temMv) {
-    celulas.push({ rot: "Quanto a bolsa da carteira balança", val: `${fmtNum(mv.carteira_atual.volatilidade_anual_pct, 1)}%`, sub: "variação típica em um ano (volatilidade)" });
-    celulas.push({ rot: "Ganho por diversificar", val: `−${fmtNum(mv.carteira_atual.beneficio_diversificacao_pp, 1)} p.p.`, cls: "pos", sub: "de risco a menos do que teria com os papéis separados" });
-  }
-  document.getElementById("markowitz-box").innerHTML = `
-    <p class="risco-frase">${esc(String(markowitz.diagnostico || "").replace(/\s*\(HHI[^)]*\)/, ""))}${nEf != null ? `: na prática, a sua carteira se comporta como se tivesse <strong>${fmtNum(nEf, 1)} ativos</strong> de peso igual.` : "."}</p>
-    ${UI.faixa(celulas)}
-    ${alertasHtml}
+  const maiores = [...itens].sort((a, b) => b.peso_pct - a.peso_pct).slice(0, 5), resto = itens.length - maiores.length;
+  const somaMaiores = maiores.reduce((s, i) => s + i.peso_pct, 0);
+  document.getElementById("markowitz-box").innerHTML = itens.length ? `
+    <div class="risco-corpo">
+      <div>
+        <p class="risco-frase">${nEf != null ? `Seus ${itens.length} ativos equivalem a <strong>${fmtNum(nEf, 1)} de peso igual</strong>. Quanto mais perto de ${itens.length}, mais espalhado está o dinheiro.` : esc(String(markowitz.diagnostico || "").replace(/\s*\(HHI[^)]*\)/, "")) + "."}</p>
+        ${temMv ? `<dl class="risco-fatos">
+          <div><dt>Quanto a parte em bolsa balança em um ano</dt><dd class="num">${fmtNum(mv.carteira_atual.volatilidade_anual_pct, 1)}%</dd></div>
+          <div><dt>Risco que a mistura desses papéis já tirou</dt><dd class="num pos">−${fmtNum(mv.carteira_atual.beneficio_diversificacao_pp, 1)} p.p.</dd></div></dl>` : ""}
+        ${alertasHtml}
+      </div>
+      <div class="risco-maiores"><h4>Maiores posições</h4>
+        ${UI.ranking(maiores.map((i) => ({ id: i.ticker, rot: i.ticker, valor: i.peso_pct })), { clicavel: true, total: 100, titulo: "Maiores posições" })}
+        ${resto > 0 ? `<p>${resto === 1 ? "O outro ativo soma" : `Os outros ${resto} somam`} <span class="num">${fmtNum(Math.max(0, 100 - somaMaiores), 1)}%</span></p>` : ""}</div>
+    </div>
     <details class="risco-conta"><summary>Como essa conta é feita</summary>
       <div class="muted">
         <p>Índice de concentração (HHI) por emissor <strong>${markowitz.hhi_por_emissor ?? markowitz.hhi}</strong> e por setor <strong>${markowitz.hhi_por_setor ?? "—"}</strong>. Abaixo de 1.500 é espalhado; acima de 2.500 é concentrado.</p>
         ${temMv ? `<p>Risco pela média-variância de Markowitz: <code>${esc(mv.como_calculamos?.formula || "")}</code>, com ${mv.n_observacoes} pregões em comum de ${mv.n_ativos} ativos de renda variável. Menor risco possível com estes mesmos papéis: ${fmtNum(mv.minima_variancia_teorica.volatilidade_anual_pct, 1)}% ao ano.</p>
         <p>Quem mais pesa no risco: ${(mv.contribuicao_risco || []).slice(0, 5).map((c) => `${esc(c.ticker)} ${fmtNum(c.contribuicao_risco_pct, 1)}%`).join(" · ")}.</p>
         <p>Limite da conta: ${esc(mv.como_calculamos?.limitacoes || "")}</p>` : `<p>Risco por média-variância: ${esc(mv.motivo || "indisponível")}.</p>`}
-      </div></details>`;
+      </div></details>` : '<p class="muted">Com ativos na carteira, aqui aparece se o dinheiro está espalhado ou concentrado.</p>';
 
   const q = BUSCA.toLowerCase();
   const filtrados = q
@@ -859,12 +774,12 @@ document.getElementById("top-abas")?.addEventListener("click", (e) => { const b 
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-goto]"); if (b) irParaAba(b.dataset.goto); });
 document.querySelectorAll("[data-area-ir]").forEach((b) => b.addEventListener("click", () => irParaArea(b.dataset.areaIr)));
 
-document.getElementById("period-pills").addEventListener("click", (e) => {
-  const p = e.target.dataset?.p;
+document.getElementById("hero-per").addEventListener("click", (e) => {
+  const p = e.target.closest("[data-hero-per]")?.dataset.heroPer;
   if (!p) return;
   PERIODO = p;
-  document.querySelectorAll(".p-pill").forEach((x) => x.classList.toggle("active", x.dataset.p === p));
   renderAreaChart();
+  document.querySelector(`[data-hero-per="${p}"]`).focus({ preventScroll: true });
 });
 
 document.querySelectorAll("#tab-noticias .f-pill").forEach((b) =>
@@ -1359,19 +1274,19 @@ async function carregarCalendarioDiv() {
     cel += `<button class="cal-cel${iso === hoje ? " hoje" : ""}${itens.length ? " tem" : ""}${CAL.dia === iso ? " sel" : ""}${fds}" data-dia="${iso}"><span class="cal-n">${dd}</span>${chips}${mais}</button>`;
   }
   box.innerHTML = cab + cel;
-  const pagMes = CAL.eventos.filter((e) => (e.data_pagamento || "").startsWith(CAL.mes));
-  const totalMes = pagMes.reduce((s, e) => s + (e.valor_liquido || 0), 0);
-  renderDiaCal(CAL.dia, CAL.escopo === "carteira" && pagMes.length
-    ? `${pagMes.length} ${pagMes.length === 1 ? "pagamento" : "pagamentos"} neste mês${totalMes ? ` · você recebe <strong class="num">${fmtBRL(totalMes)}</strong>` : ""}`
-    : `${CAL.eventos.length} evento(s) neste mês`);
+  renderDiaCal(CAL.dia);
 }
-function renderDiaCal(dia, resumoMes) {
+function renderDiaCal(dia) {
   const el = document.getElementById("cal-dia");
   if (!el) return;
   const lista = dia ? CAL.eventos.filter((e) => e.data_com === dia || e.data_pagamento === dia || (!e.data_com && !e.data_pagamento && e.data_ex === dia)) : CAL.eventos;
   const fmtD = (x) => (x ? `${x.slice(8, 10)}/${x.slice(5, 7)}/${x.slice(2, 4)}` : "—");
-  const titulo = dia ? `Dia ${fmtD(dia)}` : (resumoMes || "");
-  const linhas = lista.slice(0, dia ? 200 : 12).map((e) => `<tr>
+  const [ano, mes] = CAL.mes.split("-"), minha = CAL.escopo === "carteira";
+  const pagos = lista.filter((e) => (e.data_pagamento || "").startsWith(dia || CAL.mes));
+  const total = minha ? pagos.reduce((s, e) => s + (e.valor_liquido || 0), 0) : 0;
+  const conta = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
+  const verbo = pagos.every((e) => e.status_pagamento === "PAGAMENTO_CONFIRMADO") ? "Você recebeu" : "Você recebe";
+  const linhas = lista.map((e) => `<tr>
       <td><strong>${esc(e.ticker)}</strong></td><td class="muted">${esc(TIPO_PT[e.tipo_evento] || e.tipo_evento)}</td>
       <td class="num">${fmtD(e.data_com)}</td><td class="num">${fmtD(e.data_pagamento)}</td>
       <td class="num" title="Valor exato: R$ ${fmtNum(e.valor_por_ativo, 8)}">R$ ${Number(e.valor_por_ativo || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</td>
@@ -1380,10 +1295,12 @@ function renderDiaCal(dia, resumoMes) {
       <td class="num">${e.quantidade_elegivel === 0 ? '<span class="muted" title="Pelo seu extrato, você não tinha o ativo na data-com">sem direito</span>' : e.valor_liquido != null ? `<strong>${fmtBRL(e.valor_liquido)}</strong>` : "—"}</td>
       <td>${e.status_pagamento === "PAGAMENTO_CONFIRMADO" ? '<span class="tag tag-ok">pago</span>' : '<span class="tag">a pagar</span>'}</td></tr>`).join("");
   el.innerHTML = lista.length
-    ? `<div class="cal-dia-cab"><strong>${titulo}</strong>${dia ? ' <button class="link-btn" id="cal-limpa-dia">ver o mês todo</button>' : ""}</div>
-       <div class="table-wrap"><table><thead><tr><th>Ativo</th><th>Tipo</th><th class="num">Data-com</th><th class="num">Pagamento</th><th class="num">Por cota</th><th class="num">Sem imposto</th><th class="num">Imposto de renda</th><th class="num">Cai na conta</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>
-       ${!dia && lista.length > 12 ? `<p class="muted" style="text-align:center">Mostrando 12 de ${lista.length}. Clique num dia para ver só ele.</p>` : ""}`
+    ? `<div class="cal-dia-cab"><div><h4>${dia ? `Proventos do dia ${fmtD(dia)}` : `Proventos de ${MESES_PT[mes - 1].toLowerCase()} de ${ano}`}</h4>
+         <p>${pagos.length ? conta(pagos.length, "pagamento", "pagamentos") : conta(lista.length, "provento com data-com", "proventos com data-com")}${dia ? ' · <button class="link-btn" id="cal-limpa-dia">ver o mês todo</button>' : ""}</p></div>
+         ${total ? `<div class="cal-total">${verbo}<b class="num">${fmtBRL(total)}</b></div>` : ""}</div>
+       <div class="table-wrap" data-paginar="12"><table><thead><tr><th>Ativo</th><th>Tipo</th><th class="num">Data-com</th><th class="num">Pagamento</th><th class="num">Por cota</th><th class="num">Sem imposto</th><th class="num">Imposto de renda</th><th class="num">Cai na conta</th><th>Situação</th></tr></thead><tbody>${linhas}</tbody></table></div>`
     : `<p class="muted" style="text-align:center">${CAL.escopo === "carteira" ? "Nenhum provento da sua carteira neste mês." : "Nenhum provento na bolsa neste mês."}</p>`;
+  window.ligarRecolherPaginar?.(el);
 }
 document.getElementById("div-calendario-box")?.addEventListener("click", (e) => {
   const b = e.target.closest("[data-dia]");
@@ -1434,7 +1351,7 @@ async function carregarMovimentacoesUI() {
       <td class="num"><button type="button" class="link-btn mov-apagar" data-nota-apagar="${m.id}">apagar</button></td>
     </tr>` : `<tr>
       <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong>${/^posição inicial/.test(m.observacao || "") ? `<small class="mov-nota">${esc(m.observacao)}</small>` : ""}</td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(ROTULO_MOV[m.tipo] || String(m.tipo || "").replace(/_/g, " "))}</span></td>
-      ${corretoraCel(m)}${m.tipo === "amortizacao" ? `<td class="num muted">—</td><td class="num">${fmtBRL(m.preco_unitario)} por cota</td><td class="num muted">—</td>`
+      ${corretoraCel(m)}${m.tipo === "amortizacao" ? `<td class="num muted">—</td><td class="num" data-v="${m.preco_unitario}">${fmtBRL(m.preco_unitario)} por cota</td><td class="num muted">—</td>`
         : /^(incorporacao|cotas$)/.test(m.tipo) ? `<td class="num">${qtd(m.quantidade)}</td><td class="num muted">—</td><td class="num muted">—</td>`
         : `<td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>`}${custosCel(m)}
       <td class="num"><button type="button" class="link-btn mov-apagar" data-mov-apagar="${m.id}">apagar</button></td>
@@ -1561,6 +1478,8 @@ async function carregarDividendos() {
   const cardDatas = window.FaltamDatas?.cardHtml(est.recebidos_ano
     ? `Enquanto isso, os proventos deles são estimados com a quantidade de hoje: ${fmtBRL(est.recebidos_ano)} do recebido em ${new Date().getFullYear()} é estimativa, e o imposto não conta estimativa.`
     : "Sem a data de compra, os proventos desses papéis são estimados com a quantidade de hoje, e o imposto não conta estimativa.") || "";
+  const comImposto = [["Recebido em " + new Date().getFullYear(), ind.recebidos_ano_bruto, ind.recebidos_ano_ir, ind.recebidos_ano],
+    ["A receber", ind.anunciados_bruto, ind.anunciados_ir, ind.anunciados], ["Desde o início", ind.acumulados_bruto, ind.acumulados_ir, ind.acumulados]].filter((x) => x[2] > 0);
   const pct = (v) => (v != null ? fmtNum(v, 2) + "%" : "—");
   const mensal = ((dd.series || {}).mensal || []).map((m) => m.valor);
   const fontes = ((dd.participacao || {}).por_empresa || []).map((x) => ({ id: x.chave, rot: x.chave, valor: x.valor }));
@@ -1579,17 +1498,13 @@ async function carregarDividendos() {
       { rot: "Rende sobre o custo", val: pct(ind.yoc_carteira_pct), sub: selic ? "a barra cheia é a Selic" : "ao ano", mini: UI.medidor(ind.yoc_carteira_pct, selic) },
       { rot: "Desde o início", val: UI.dinheiro(ind.acumulados), sub: anual.length ? `ano a ano, desde ${anual[0].periodo}` : "tudo já recebido", mini: UI.barras(anual.map((a) => a.valor)) },
     ])}
-    <div class="ir-bloco"><span class="regua-titulo">Com e sem imposto de renda</span><div class="ir-grade">${[
-        ["Recebido em " + new Date().getFullYear(), ind.recebidos_ano_bruto, ind.recebidos_ano_ir, ind.recebidos_ano],
-        ["A receber", ind.anunciados_bruto, ind.anunciados_ir, ind.anunciados],
-        ["Desde o início", ind.acumulados_bruto, ind.acumulados_ir, ind.acumulados],
-      ].map(([rot, bruto, ir, liq]) => `<div class="ir-item"><small>${rot}</small><div class="ir-conta">
-          <span><i>Sem imposto</i><b class="num">${fmtBRL(bruto ?? liq)}</b></span><em>−</em>
-          <span><i>Imposto retido</i><b class="num">${fmtBRL(ir || 0)}</b></span><em>=</em>
-          <span class="liq"><i>Cai na conta</i><b class="num">${fmtBRL(liq)}</b></span></div></div>`).join("")}</div>
-      <p class="ir-nota">O imposto é o que a fonte pagadora já desconta (no JCP, por exemplo). Os valores do topo da tela são os que caem na conta.</p></div>
-    ${fontes.length ? `<div class="regua-bloco"><span class="regua-titulo">De onde veio a sua renda</span>${UI.regua(fontes, { clicavel: true, titulo: "Renda por ativo", fmt: (f) => fmtBRL(f.valor) })}</div>` : ""}
+    ${fontes.length ? `<div class="regua-bloco"><h4 class="bloco-tit">De onde veio a sua renda</h4>${UI.ranking(fontes, { clicavel: true, titulo: "Renda por ativo, desde o início", fmt: (f) => fmtBRL(f.valor) })}</div>` : ""}
+    ${comImposto.length ? `<div class="regua-bloco"><h4 class="bloco-tit">Imposto que a fonte já descontou</h4><div class="table-wrap"><table class="div-ir" data-sem-ordem>
+        <thead><tr><th></th><th class="num">Antes do imposto</th><th class="num">Imposto retido</th><th class="num">Caiu na conta</th></tr></thead>
+        <tbody>${comImposto.map(([rot, bruto, ir, liq]) => `<tr><th scope="row">${rot}</th><td class="num">${fmtBRL(bruto)}</td><td class="num">− ${fmtBRL(ir)}</td><td class="num"><b>${fmtBRL(liq)}</b></td></tr>`).join("")}</tbody></table></div></div>`
+      : ind.acumulados ? '<p class="div-isento">Nenhum imposto foi retido: tudo o que os seus ativos pagaram caiu inteiro na conta.</p>' : ""}
     ${dd.modo_elegibilidade === "SIMULACAO_POSICAO_ATUAL" && !cardDatas ? `<p class="muted div-aviso">Sem compras e vendas registradas, parte da conta usa a posição de hoje. Registre o extrato para o valor exato.</p>` : ""}`;
+  window.pintarProventosLista?.(dd.lancamentos || []);
   pintarChipsCarteira();
   simularBolaDeNeve(true);
   // a armadilha já abre com a carteira inteira auditada, do mais arriscado ao mais seguro
@@ -3647,10 +3562,10 @@ async function montarCarteiraDoExtrato(btn) {
   }
 }
 
-document.getElementById("div-dashboard-box")?.addEventListener("click", (e) => {
+["div-dashboard-box", "markowitz-box"].forEach((id) => document.getElementById(id)?.addEventListener("click", (e) => {
   const f = e.target.closest("[data-regua]");
   if (f) abrirRaioX(f.dataset.regua);
-});
+}));
 
 // Radar de dividendos: escolher classe ou ordem já aplica, sem botão
 document.getElementById("form-radar-filtros")?.addEventListener("change", (e) => {

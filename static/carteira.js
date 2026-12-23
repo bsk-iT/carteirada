@@ -12,7 +12,7 @@
   const dataBR = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "—");
 
   let D = null, carregando = false;
-  const abertas = new Set();   // toda classe começa fechada; abre quem o investidor clicar
+  let abertas = null;   // classes abertas; com uma classe só, ela já começa aberta
 
   async function carregar() {
     const box = $("cart-avancada");
@@ -21,6 +21,7 @@
     if (!D) box.innerHTML = '<div class="card"><p class="muted">Montando a carteira avançada…</p></div>';
     try {
       D = await (await fetch("/api/carteira/avancada", { cache: "no-store" })).json();
+      if (D.ok) abertas ??= new Set(D.classes.length === 1 ? [D.classes[0].classe] : []);
       render();
     } catch (err) {
       box.innerHTML = `<div class="card"><p class="neg">Não deu para montar a carteira avançada (${e(err.message)}).</p></div>`;
@@ -89,7 +90,7 @@
         <th class="num">Resultado</th><th class="num">Saldo</th><th class="num" title="Lentes dos Lobos que aprovam ÷ lentes calculadas">Lobos</th>
         <th class="num">% carteira</th><th class="num" title="A fatia ideal da classe dividida por igual entre os ativos dela">% ideal</th><th>Comprar?</th><th></th></tr></thead>
       <tbody>${c.posicoes.map((p) => `<tr${p.id != null ? ` class="ca-editavel" data-lancar="" data-id="${e(p.id)}" title="${porValor(p) ? "Aplicar mais ou resgatar" : "Lançar compra ou venda de " + e(p.ticker)}"` : ""}>
-        <td><button class="link-btn ca-tk" data-abrir="${e(p.ticker)}" data-titulo="${e(p.titulo)}">${e(p.ticker)}</button>${p.exemplo ? ' <span class="tag">exemplo</span>' : ""}
+        <td><button class="link-btn ca-tk" data-abrir="${e(p.ticker)}" data-titulo="${e(p.titulo)}">${e(p.ticker)}</button>${p.exemplo ? ' <span class="tag">exemplo</span>' : ""}${p.corretoras?.length ? `<span class="ca-corretora" title="Corretora">${e(p.corretoras.join(", "))}</span>` : ""}
           <div class="muted ca-sub">${e((p.titulo ? p.nome : p.setor || p.nome) || "")}</div></td>
         <td class="num">${qtd(p.titulo && p.rf_mercado?.titulos ? +p.rf_mercado.titulos.toFixed(4) : p.quantidade)}</td>
         <td class="num">${brl(p.titulo ? p.investido : p.preco_medio)}${p.titulo ? '<div class="ca-sub muted">aplicado</div>' : ""}</td>
@@ -113,11 +114,10 @@
       return `<div class="ca-classe${aberta ? " aberta" : ""}">
         <button class="ca-classe-topo" data-classe="${e(c.classe)}" aria-expanded="${aberta}">
           <strong class="ca-classe-nome">${e(c.rotulo)}</strong>
-          <span><small>Ativos</small><b class="num">${c.ativos}</b></span>
           <span><small>Valor</small><b class="num">${brl(c.valor)}</b></span>
           <span><small>Resultado</small><b class="num ${cls(c.resultado_pct)}">${pct(c.resultado_pct)}</b></span>
           <span><small>% carteira / ideal</small><b class="num">${n(c.peso_pct, 1)}% / ${c.ideal_pct != null ? n(c.ideal_pct, 1) + "%" : "—"}</b></span>
-          <i class="ca-seta">${aberta ? "▴" : "▾"}</i>
+          <em class="ca-ver">${aberta ? "Recolher" : `Ver ${c.ativos} ${c.ativos === 1 ? "ativo" : "ativos"}`}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></em>
         </button>
         ${aberta ? tabelaClasse(c) : ""}
       </div>`;
@@ -423,55 +423,33 @@
     removerDaCarteira(d, p);
   }
 
-  /* Gráfico de linhas simples em SVG: acumulado da carteira × CDI, mês a mês. */
-  function linhasSvg(ms) {
-    const W = 760, H = 230, pl = 46, pr = 12, pt = 14, pb = 26;
-    const serie = (k) => ms.map((m) => (m[k] == null ? null : Number(m[k])));
-    const a = serie("acumulado_pct"), c = serie("cdi_acumulado_pct");
-    const vals = [...a, ...c, 0].filter((v) => v != null);
-    if (ms.length < 2 || vals.length < 3) return '<p class="muted ca-vazio">Poucos meses medidos para desenhar a curva. Ela aparece sozinha conforme os meses fecham.</p>';
-    let lo = Math.min(...vals), hi = Math.max(...vals);
-    if (hi - lo < 1) { hi += 1; lo -= 1; }
-    const x = (i) => pl + (i * (W - pl - pr)) / (ms.length - 1);
-    const y = (v) => pt + ((hi - v) * (H - pt - pb)) / (hi - lo);
-    const path = (arr) => arr.map((v, i) => (v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(" ");
-    const ticks = [];
-    const passo = Math.pow(10, Math.floor(Math.log10((hi - lo) / 3 || 1)));
-    for (let t = Math.ceil(lo / passo) * passo; t <= hi; t += passo * Math.ceil((hi - lo) / passo / 4)) ticks.push(t);
-    const cada = Math.max(1, Math.ceil(ms.length / 8));
-    const ultimo = ms.length - 1;
-    return `<svg class="ca-linhas" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rentabilidade acumulada da carteira comparada ao CDI">
-      ${ticks.map((t) => `<line x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}" class="ca-grade${Math.abs(t) < 1e-9 ? " zero" : ""}"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end" class="ca-eixo">${n(t, passo < 1 ? 1 : 0)}%</text>`).join("")}
-      ${ms.map((m, i) => (i % cada === 0 || i === ultimo ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" class="ca-eixo">${mesBR(m.mes)}</text>` : "")).join("")}
-      <polyline points="${path(c)}" class="ca-l-cdi"/>
-      <polyline points="${path(a)}" class="ca-l-cart"/>
-      ${a[ultimo] != null ? `<circle cx="${x(ultimo)}" cy="${y(a[ultimo])}" r="4" class="ca-p-cart"/>` : ""}
-    </svg>`;
+  // A rentabilidade usa o mesmo cartão das fichas de ativo (ficha.js): períodos, índices para comparar, tabela e risco.
+  function montarGraficos() {
+    const h = D.historico || {}, ap = h.aportes || [], { t = [], a = [] } = h.diario || {};
+    if (t.length > 1) Ficha.preco($("ca-g-rent"), {
+      nome: "Carteira", series: [{ id: "carteira", rotulo: "Rentabilidade", t, v: a, rent: true,
+        base: `Desde ${dataBR(t[0])}, ${h.com_proventos ? "com os proventos reinvestidos, o JCP já sem o imposto" : "só pela variação do preço"}.` }], ref: "CDI", simNome: "Na sua carteira", risco: true, pctCdi: true,
+      padrao: ["CDI", D.classes.length === 1 && D.classes[0].classe === "fii" ? "IFIX" : "IBOV"], notas: [h.aviso && e(h.aviso), extratoSemCarteira() && "Conta feita pelo seu extrato da B3, não pela carteira de exemplo."],
+    });
+    if (!ap.length) return;
+    // mês sem compra nem venda entra com zero: senão dois aportes separados por meio ano ficariam colados
+    const por = new Map(ap.map((a) => [a.mes, a])), meses = [], hoje = hojeISO().slice(0, 7);
+    for (let [a, m] = ap[0].mes.split("-").map(Number), k = ap[0].mes; k <= hoje;) { meses.push(k); m === 12 ? (a++, m = 1) : m++; k = `${a}-${String(m).padStart(2, "0")}`; }
+    const vendas = ap.some((a) => a.vendas > 0);
+    Grafico.montar($("ca-g-aportes"), {
+      x: meses, barras: true, titulo: mesBR, altura: 240, aria: "Compras e vendas por mês", fmt: (v) => brl(Math.abs(v)),
+      fmtEixo: (v) => "R$ " + (Math.abs(v) >= 1000 ? `${n(Math.abs(v) / 1000, v % 1000 ? 1 : 0)} mil` : n(Math.abs(v), 0)),   // com R$ o modo privacidade também esconde a escala
+      series: [{ id: "compras", nome: "Compras", cor: "var(--up)", v: meses.map((m) => por.get(m)?.compras || 0) },
+        ...(vendas ? [{ id: "vendas", nome: "Vendas", cor: "var(--down)", v: meses.map((m) => -(por.get(m)?.vendas || 0)) }] : [])],
+    });
   }
-  /* Aportes: barra para cima = compras, para baixo = vendas. */
-  function aportesSvg(ap) {
-    if (!ap.length) return '<p class="muted ca-vazio">Nenhum aporte registrado ainda.</p>';
-    const W = 760, H = 170, pl = 46, pr = 12, pt = 10, pb = 24;
-    const mx = Math.max(1, ...ap.map((a) => Math.max(a.compras || 0, a.vendas || 0)));
-    const meio = pt + (H - pt - pb) / 2;
-    const esc_ = (v) => (v / mx) * ((H - pt - pb) / 2);
-    const bw = Math.max(3, Math.min(26, ((W - pl - pr) / ap.length) * 0.62));
-    const x = (i) => pl + ((i + 0.5) * (W - pl - pr)) / ap.length;
-    const cada = Math.max(1, Math.ceil(ap.length / 8));
-    return `<svg class="ca-aportes" viewBox="0 0 ${W} ${H}" role="img" aria-label="Compras e vendas por mês">
-      <line x1="${pl}" x2="${W - pr}" y1="${meio}" y2="${meio}" class="ca-grade zero"/>
-      <text x="${pl - 6}" y="${pt + 8}" text-anchor="end" class="ca-eixo">${brl(mx).replace(",00", "")}</text>
-      ${ap.map((a, i) => `<g><title>${mesBR(a.mes)}: compras ${brl(a.compras)} · vendas ${brl(a.vendas)}</title>
-        <rect x="${x(i) - bw / 2}" y="${meio - esc_(a.compras || 0)}" width="${bw}" height="${esc_(a.compras || 0)}" rx="3" class="ca-b-compra"/>
-        <rect x="${x(i) - bw / 2}" y="${meio}" width="${bw}" height="${esc_(a.vendas || 0)}" rx="3" class="ca-b-venda"/></g>
-        ${i % cada === 0 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" class="ca-eixo">${mesBR(a.mes)}</text>` : ""}`).join("")}
-    </svg>`;
-  }
+
+  // posições ainda de exemplo + histórico vindo do extrato importado: os dois números medem carteiras diferentes, então a tela diz qual é qual
+  const extratoSemCarteira = () => /livro/.test((D.historico || {}).fonte_aportes || "") && (D.classes || []).some((c) => (c.posicoes || []).some((p) => p.exemplo));
 
   function rentHtml() {
     const h = D.historico || {};
-    const crono = (h.meses || []).slice();
-    const ms = crono.slice().reverse();
+    const ms = (h.meses || []).slice().reverse();
     const maxV = Math.max(1, ...ms.map((m) => m.patrimonio || 0));
     const linhas = ms.map((m) => `<tr>
       <td>${mesBR(m.mes)}${m.parcial ? ' <span class="muted">(parcial)</span>' : ""}</td>
@@ -481,26 +459,20 @@
       <td class="num ${cls(m.acumulado_pct)}">${pct(m.acumulado_pct)}</td>
       <td class="num">${pct(m.cdi_acumulado_pct)}</td>
       <td class="num">${brl(m.patrimonio)}</td>
-      <td><div class="ca-barra" title="Aplicado ${brl(m.aplicado)} · ganho ${brl(m.ganho)}">
+      <td data-v="${m.ganho}"><div class="ca-barra" title="Aplicado ${brl(m.aplicado)} · ganho ${brl(m.ganho)}">
         <i class="ca-aplicado" style="width:${(Math.min(m.aplicado, m.patrimonio) / maxV) * 100}%"></i>
         <i class="${m.ganho >= 0 ? "ca-ganho" : "ca-perda"}" style="width:${(Math.abs(m.ganho) / maxV) * 100}%"></i></div></td>
     </tr>`).join("");
     const apCrono = (h.aportes || []).slice();
     const ap = apCrono.slice().reverse();
-    const ult = crono[crono.length - 1] || {};
     const totC = apCrono.reduce((s, a) => s + (a.compras || 0), 0), totV = apCrono.reduce((s, a) => s + (a.vendas || 0), 0);
-    return `<div class="ca-graf-grid">
-      <div class="card">
-        <div class="ca-graf-cab"><h3>Rentabilidade × CDI</h3>
-          <span class="muted">${h.medindo_desde ? "medindo desde " + dataBR(h.medindo_desde) : "registro desde " + dataBR(h.desde)}${/livro/.test(h.fonte_aportes || "") && D.classes.some((c) => c.posicoes.some((p) => p.exemplo)) ? " · pelo seu extrato da B3, não pela carteira de exemplo" : ""}</span></div>
-        <div class="ca-graf-num"><span><i class="ca-leg-l cart"></i>Carteira <b class="num ${cls(ult.acumulado_pct)}">${pct(ult.acumulado_pct)}</b></span>
-          <span><i class="ca-leg-l cdi"></i>CDI <b class="num">${pct(ult.cdi_acumulado_pct)}</b></span></div>
-        ${linhasSvg(crono)}
-        ${h.aviso ? `<p class="muted ca-aviso">${e(h.aviso)}</p>` : ""}
+    return `<div class="ca-graficos">
+      <div class="card ca-rent">
+        <div id="ca-g-rent">${h.diario?.t?.length > 1 ? "" : `<h3>Rentabilidade</h3><p class="muted ca-vazio">Poucos dias medidos para desenhar a curva. Ela aparece sozinha conforme os dias passam.${h.aviso ? " " + e(h.aviso) : ""}</p>`}</div>
         <details class="ca-metodo"><summary>Ver mês a mês</summary>
           <div class="table-wrap" data-paginar="12"><table class="ca-tab">
             <thead><tr><th>Mês</th><th class="num">Carteira${h.com_proventos ? " (com proventos)" : ""}</th>${h.com_proventos ? '<th class="num">Só preço</th>' : ""}<th class="num">CDI</th><th class="num">Acumulado</th><th class="num">CDI acum.</th>
-              <th class="num">Patrimônio</th><th>Aplicado <span class="ca-leg ca-aplicado"></span> × ganho <span class="ca-leg ca-ganho"></span></th></tr></thead>
+              <th class="num">Patrimônio</th><th><span class="ca-leg ca-aplicado"></span>Aplicado <span class="ca-leg ca-ganho"></span>Ganho <span class="ca-leg ca-perda"></span>Perda</th></tr></thead>
             <tbody>${linhas || '<tr><td colspan="8" class="muted">Ainda sem meses registrados.</td></tr>'}</tbody></table></div>
           <p class="muted">${e(h.metodo || "")}</p>
         </details>
@@ -509,7 +481,7 @@
         <div class="ca-graf-cab"><h3>Aportes por mês</h3><span class="muted">${e(h.fonte_aportes || "")}</span></div>
         <div class="ca-graf-num"><span><i class="ca-leg-l compra"></i>Compras <b class="num">${brl(totC)}</b></span>
           <span><i class="ca-leg-l venda"></i>Vendas <b class="num">${brl(totV)}</b></span></div>
-        ${aportesSvg(apCrono)}
+        <div id="ca-g-aportes">${ap.length ? "" : '<p class="muted ca-vazio">Nenhum aporte registrado ainda.</p>'}</div>
         ${ap.length ? `<details class="ca-metodo"><summary>Ver tabela</summary><div class="table-wrap" data-paginar="12"><table class="ca-tab"><thead><tr><th>Mês</th><th class="num">Compras</th><th class="num">Vendas</th><th class="num">Líquido</th></tr></thead>
           <tbody>${ap.map((a) => `<tr><td>${mesBR(a.mes)}</td><td class="num pos">${brl(a.compras)}</td><td class="num neg">${brl(a.vendas)}</td><td class="num">${brl(a.compras - a.vendas)}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
       </div>
@@ -519,8 +491,7 @@
   function render() {
     const box = $("cart-avancada");
     if (!box || !D) return;
-    // posições ainda de exemplo + histórico vindo do extrato importado: os dois números medem carteiras diferentes, então o rótulo diz qual é qual
-    const misturado = /livro/.test((D.historico || {}).fonte_aportes || "") && (D.classes || []).some((c) => (c.posicoes || []).some((p) => p.exemplo));
+    const misturado = extratoSemCarteira();
     // os cards de alocação e risco são do HTML fixo (app.js desenha dentro deles): guarda antes de redesenhar
     const estoque = document.getElementById("cart-graficos");
     ["card-alocacao", "card-risco"].forEach((id) => { const c = document.getElementById(id); if (c && box.contains(c) && estoque) estoque.appendChild(c); });
@@ -554,14 +525,15 @@
       </div>
       <div class="card ca-pos">
         <div class="card-head-row"><div><h3>Suas posições</h3>
-          <p class="muted">${totalAtivos} ${totalAtivos === 1 ? "ativo" : "ativos"} em ${D.classes.length} ${D.classes.length === 1 ? "classe" : "classes"}. Clique na classe para abrir. A posição muda por compra ou venda lançada, e o histórico fica guardado.</p></div>
+          <p class="muted">${totalAtivos} ${totalAtivos === 1 ? "ativo" : "ativos"} em ${D.classes.length} ${D.classes.length === 1 ? "classe" : "classes"}. Para mudar uma posição, lance uma compra ou venda: o histórico fica guardado.</p></div>
           <div class="card-acoes"><button type="button" class="pill-btn pill-orange" data-add-ativo>Adicionar ativo</button></div></div>
         ${classesHtml()}
-        <p class="muted ca-regra">${e(D.regra_nota)}</p>
+        ${abertas.size ? `<p class="muted ca-regra">Lobos: ${e(D.regra_nota.replace(/^Nota = /, ""))}</p>` : ""}
       </div>
       ${idealHtml()}
       ${rentHtml()}
       <div id="ca-risco-slot"></div>`;
+    montarGraficos();
     const aloc = document.getElementById("card-alocacao"), risco = document.getElementById("card-risco");
     if (aloc) document.getElementById("ca-aloc-slot")?.appendChild(aloc);
     // a rosca fica ao lado do cartão "Patrimônio": os dois mostram o mesmo retrato (antes cada um vinha de uma

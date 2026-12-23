@@ -482,6 +482,13 @@ def cancelar_provento(provento_id: int, db_path: str | None = None) -> dict:
     return {"ok": cur.rowcount > 0, "id": provento_id, "status": "CANCELADO", "status_evento": "EVENTO_CANCELADO"}
 
 
+def apagar_provento_manual(provento_id: int, db_path: str | None = None) -> dict:
+    """Só o que a pessoa digitou: o que vem da bolsa voltaria na próxima sincronização."""
+    with conectar(db_path) as conn:
+        n = conn.execute("DELETE FROM proventos WHERE id = ? AND fonte = 'manual'", (int(provento_id),)).rowcount
+    return {"ok": True} if n else {"ok": False, "erro": "Só dá para apagar provento que você digitou."}
+
+
 def recalcular_elegibilidade_proventos(ticker: str = "", db_path: str | None = None) -> int:
     """Recalcula `quantidade_elegivel` e `status_direito` dos proventos a partir de `movimentacoes`."""
     tk_u = ticker.strip().upper()
@@ -686,11 +693,11 @@ def listar_movimentacoes(ticker: str = "", db_path: str | None = None) -> list[d
     with conectar(db_path) as conn:
         if ticker.strip():
             rows = conn.execute(
-                "SELECT * FROM movimentacoes WHERE UPPER(ticker) = ? ORDER BY data DESC, id DESC LIMIT 500",
+                "SELECT * FROM movimentacoes WHERE UPPER(ticker) = ? ORDER BY data DESC, id DESC",
                 (ticker.strip().upper(),),
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM movimentacoes ORDER BY data DESC, id DESC LIMIT 500").fetchall()
+            rows = conn.execute("SELECT * FROM movimentacoes ORDER BY data DESC, id DESC").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1130,6 +1137,15 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
     por_ano: dict[str, float] = {}
     proximos = []
     pre: list[tuple] = []
+    lancamentos: list[dict] = []   # um por um, com os mesmos valores que formam os totais
+
+    def anotar_linha(d: dict, situacao: str, qtd: float = 0.0, bruto_l: float = 0.0, liquido_l: float = 0.0, classe: str = "", motivo: str = "",
+                     pago: bool = False) -> None:
+        lancamentos.append({
+            "id": d["id"], "ticker": d["ticker"].upper(), "tipo": d["tipo_evento"], "data_com": d["data_com"],
+            "pagamento": (d["data_pagamento"] or d["data_com"] or "")[:10], "quantidade": round(qtd, 6), "pago": pago,
+            "por_cota": d["valor_por_ativo"], "moeda": (d["moeda"] or "BRL").upper(), "bruto": round(bruto_l, 6), "liquido": round(liquido_l, 6),
+            "classe": classe, "situacao": situacao, "manual": d["fonte"] == "manual", "motivo": motivo})
 
     for r in rows:
         d = dict(r)
@@ -1138,6 +1154,8 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
         fora_da_carteira = it is None
         if fora_da_carteira:
             if tk not in no_livro:
+                if d["fonte"] == "manual":   # digitado errado fica à vista: senão a pessoa não acha para apagar
+                    anotar_linha(d, "nao_conta", motivo="Este papel não está na carteira nem em Compras e vendas.")
                 continue
             it = {}
         tp = d["tipo_evento"]
@@ -1160,6 +1178,9 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 estimado = True
 
         if qtd_el <= 0:
+            if d["fonte"] == "manual":
+                anotar_linha(d, "nao_conta", motivo="Você não tinha este papel nessa data." if d["data_com"] or d["data_ex"]
+                             else "Falta a data-com: sem ela não dá para saber quantas cotas você tinha.")
             continue
         pre.append((d, tk, it, fora_da_carteira, tp, d_pag, qtd_el, estimado))
 
@@ -1188,6 +1209,8 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
             fx = _cambio_historico_em(d_pag, db_path=db_path)
             if fx is None:
                 sem_cambio_qtd += 1
+                if d["fonte"] == "manual":
+                    anotar_linha(d, "nao_conta", qtd_el, motivo="Falta a cotação do dólar nesse dia.")
                 continue
             val_brl = liq_orig * fx
             bruto_brl = bruto_orig * fx
@@ -1195,14 +1218,19 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
             val_brl = liq_orig
             bruto_brl = bruto_orig
 
-        # Amortizacao / bonificacao / restituicao de capital NAO entram como renda ordinaria
-        if tp in TIPOS_NAO_ORDINARIA and tp != "distribuicao_extraordinaria":
-            nao_ordinarios_total += val_brl
-            continue
-
+        cl_nm = it.get("classe_rotulo") or it.get("classe") or "Já vendidos"
         # P0.4: NUNCA marcar como pago automaticamente so porque a data passou; exige PAGAMENTO_CONFIRMADO!
         st_pag = (d.get("status_pagamento") or "").upper()
         eh_pago_confirmado = (st_pag == "PAGAMENTO_CONFIRMADO") or (d["status"] == "PAGO" and bool(d.get("data_pagamento")))
+        # Amortizacao / bonificacao / restituicao de capital NAO entram como renda ordinaria
+        if tp in TIPOS_NAO_ORDINARIA and tp != "distribuicao_extraordinaria":
+            nao_ordinarios_total += val_brl
+            anotar_linha(d, "capital", qtd_el, bruto_brl, val_brl, cl_nm, "Devolução de capital: não é renda e fica fora dos totais.",
+                         eh_pago_confirmado)
+            continue
+
+        anotar_linha(d, "pago" if eh_pago_confirmado else "a_receber", qtd_el, bruto_brl, val_brl, cl_nm,
+                     "Estimado com a quantidade de hoje: falta a data da compra." if estimado else "", eh_pago_confirmado)
         if eh_pago_confirmado:
             acumulados_total += val_brl
             bruto["total"] += bruto_brl
@@ -1234,7 +1262,6 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
             por_empresa[tk] = por_empresa.get(tk, 0.0) + val_brl
             st_nm = it.get("setor_nome") or it.get("setor") or ("Já vendidos" if fora_da_carteira else "Outros")
             por_setor[st_nm] = por_setor.get(st_nm, 0.0) + val_brl
-            cl_nm = it.get("classe_rotulo") or it.get("classe") or "Já vendidos"
             por_classe[cl_nm] = por_classe.get(cl_nm, 0.0) + val_brl
 
             if len(d_pag) >= 7:
@@ -1316,6 +1343,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
             "anunciados_bruto": round(bruto["anunciados"], 2), "anunciados_ir": round(bruto["anunciados"] - anunciados_total, 2),
         },
         "proximos_pagamentos": proximos[:20],
+        "lancamentos": lancamentos,
         "participacao": {
             "por_empresa": [{"chave": k, "valor": round(v, 2)} for k, v in sorted(por_empresa.items(), key=lambda x: x[1], reverse=True)],
             "por_setor": [{"chave": k, "valor": round(v, 2)} for k, v in sorted(por_setor.items(), key=lambda x: x[1], reverse=True)],
@@ -1455,7 +1483,7 @@ def _calendario_mes(mes: str, escopo: str, db_path: str | None = None) -> dict:
             d = dict(r)
             if d["ticker"].upper() in tks:
                 eventos.append({k: d.get(k) for k in ("ticker", "tipo_evento", "data_com", "data_ex", "data_pagamento",
-                                                      "valor_por_ativo", "valor_liquido", "quantidade_elegivel",
+                                                      "valor_por_ativo", "valor_bruto", "imposto_retido", "valor_liquido", "quantidade_elegivel",
                                                       "status_pagamento", "fonte")})
     eventos.sort(key=lambda e: (e.get("data_pagamento") or e.get("data_com") or e.get("data_ex") or "", e["ticker"]))
     return {"ok": True, "mes": mes, "escopo": escopo, "total_eventos": len(eventos), "eventos": eventos}

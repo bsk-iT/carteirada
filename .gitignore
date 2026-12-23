@@ -1,15 +1,23 @@
 # Dados pessoais, banco local e logs
 data/
 *.db
-*.sqlite
-*.sqlite3
+*.sqlite*
 *.log
 # Arquivos pessoais soltos fora de data/: extratos, notas de corretagem, planilhas e credenciais
 *.csv
 *.xlsx
 *.xls
 *.ofx
+*.qif
+*.sta
+*.mt940
 *.pdf
+[Ee]xtrato*.txt
+*.zip
+*.bak
+*.key
+*.pem
+credentials*.json
 .env
 .env.*
 whatsapp/sessao/

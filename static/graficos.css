@@ -48,13 +48,12 @@
 .gr-legenda button:focus-visible, .ord-btn:focus-visible, .rt-menu summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 
 .ord-btn {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0; font: inherit; color: inherit; letter-spacing: inherit;
+  position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0; font: inherit; color: inherit; letter-spacing: inherit;
   text-transform: inherit; background: none; border: 0; cursor: pointer; white-space: nowrap;
 }
 .ord-btn:hover, th[aria-sort$="ending"] .ord-btn { color: var(--text); }
-/* a seta fica do lado de fora do alinhamento do número: o rótulo termina na mesma linha dos valores */
-.ord-btn::after { content: "↕"; font-size: 11px; opacity: .45; }
-th.num .ord-btn { flex-direction: row-reverse; }
+/* a seta fica sempre à direita e ocupa o respiro da célula: assim o rótulo de número termina na mesma linha dos valores */
+.ord-btn::after { content: "↕"; position: absolute; left: calc(100% + 3px); font-size: 11px; opacity: .45; }
 th[aria-sort="ascending"] .ord-btn::after { content: "↑"; opacity: 1; }
 th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 
@@ -72,6 +71,7 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 .rt-tab { margin-top: 18px; overflow-x: auto; }
 .rt-tab table { width: 100%; }
 .rt-tab td, .rt-tab th { white-space: nowrap; }
+.rt-tab tbody tr:last-child th { border-bottom: 0; }
 .rt-risco { margin-top: 22px; }
 .rt-risco h4 { margin: 0; font-size: 14px; }
 
@@ -87,7 +87,7 @@ th[aria-sort="descending"] .ord-btn::after { content: "↓"; opacity: 1; }
 /* nove telas em Mercado: com o espaço normal a última ficaria escondida em notebook */
 @media (min-width: 1024px) and (max-width: 1500px) { .top-abas[data-area="mercado"] .subnav-aba { padding-inline: 11px; } }
 /* ficha comum de fundos, Tesouro, debêntures, CRI/CRA e cripto (ficha.js): mesmas medidas da página da Bolsa */
-.ficha-ativo, #subnav:has(.at-head), #tab-ativo { --muted: var(--text-2); }
+.ficha-ativo, #subnav:has(.at-head), #tab-ativo, #cart-avancada, #cal-dia { --muted: var(--text-2); }
 .ficha-ativo:not([hidden]), .ficha-corpo { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .ficha-ativo > .at-voltar { padding-left: var(--pad); }
 .ficha-ativo > .at-abas { align-self: center; max-width: 100%; }

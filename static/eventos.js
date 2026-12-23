@@ -3,11 +3,11 @@
 (function () {
   const e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const brl = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const num = (v) => { const t = String(v ?? "").trim().replace(/^R\$\s?/, ""); return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t) || 0; };
+  const num = (v) => { const t = String(v ?? "").trim().replace(/^R\$\s?/, ""); return Number(t.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t) || 0; };   // "6.500" é seis mil e quinhentos, como no servidor
   const hojeISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const TIPOS = [["incorporacao", "Incorporação"], ["amortizacao", "Amortização"], ["resgate", "Resgate"], ["anotacao", "Anotação"]];
   const AJUDA = {
-    incorporacao: "Um papel virou outro (fusão, incorporação, troca de código). O custo passa inteiro para o papel novo: não é venda e não paga imposto.",
+    incorporacao: "Um papel virou outro (fusão, incorporação, troca de código). O custo passa inteiro para o papel novo: não é venda e não paga imposto. Se o administrador informou outro custo para as cotas novas, preencha o campo.",
     amortizacao: "O fundo devolveu parte do capital. O custo das cotas cai por esse valor; a quantidade continua igual. Use a data ex do informe do fundo.",
     resgate: "O fundo foi liquidado e pagou as cotas. Entra como venda pelo valor recebido por cota, e o resultado vai para o imposto.",
     anotacao: "Só um registro na linha do tempo do ativo, como troca de gestora ou de nome. Não muda posição, preço médio nem imposto.",
@@ -25,6 +25,7 @@
       <label class="fld" data-ev-so="incorporacao resgate"><span data-ev-rot="quantidade">Quantidade</span><input name="quantidade" inputmode="decimal" autocomplete="off" placeholder="100"></label>
       <label class="fld" data-ev-so="incorporacao"><span>Código novo</span><input name="ticker_novo" placeholder="IRIM11" autocomplete="off" autocapitalize="characters"></label>
       <label class="fld" data-ev-so="incorporacao"><span>Quantidade recebida</span><input name="quantidade_nova" inputmode="decimal" autocomplete="off" placeholder="100"></label>
+      <label class="fld fld-wide" data-ev-so="incorporacao"><span>Custo total das cotas novas, em R$ (opcional)</span><input name="custo" inputmode="decimal" autocomplete="off" placeholder="vazio: passa o custo inteiro"></label>
       <label class="fld" data-ev-so="amortizacao resgate"><span data-ev-rot="valor">Valor por cota, em R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="2,50"></label>
       <label class="fld fld-wide"><span data-ev-rot="observacao">Observação (opcional)</span><textarea name="observacao" rows="2" maxlength="500"></textarea></label>
       <div class="lc-conta ev-conta" id="ev-conta"></div>`;
@@ -50,7 +51,7 @@
           conta.hidden = t === "anotacao";
           conta.innerHTML = t === "incorporacao"
             ? `<div><small>Sai</small><b class="num">${q ? q.toLocaleString("pt-BR") : "—"}</b><span>${e(a)}</span></div><i aria-hidden="true">→</i>
-               <div><small>Entra</small><b class="num">${num(form.quantidade_nova.value) ? num(form.quantidade_nova.value).toLocaleString("pt-BR") : "—"}</b><span>${e(b)}, com o custo de ${e(a)}</span></div>`
+               <div><small>Entra</small><b class="num">${num(form.quantidade_nova.value) ? num(form.quantidade_nova.value).toLocaleString("pt-BR") : "—"}</b><span>${e(b)}, ${num(form.custo.value) ? "por " + brl(num(form.custo.value)) : "com o custo de " + e(a)}</span></div>`
             : t === "amortizacao" ? `<p class="lc-res"><span>Abate do custo, por cota</span><b class="num">${v ? brl(v) : "—"}</b></p>`
             : `<p class="lc-res"><span>Total recebido</span><b class="num">${q && v ? brl(q * v) : "—"}</b></p>`;
           form.querySelector('button[type="submit"]').textContent = t === "anotacao" ? "Salvar anotação" : "Lançar evento";
@@ -64,11 +65,11 @@
         try { r = await (await fetch("/api/eventos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) })).json(); }
         catch (_) { r = { ok: false, erro: "O Carteirada não respondeu. Ele está aberto?" }; }
         if (!r.ok) { dlg.erro(r.erro || "Não deu para lançar o evento."); const f = dlg.querySelector("form"); f.scrollTop = f.scrollHeight; return false; }
-        window.toast?.(r.tipo === "incorporacao" ? `${r.antigo} virou ${r.novo}: o custo passou para o papel novo.`
+        window.toast?.(r.tipo === "incorporacao" ? `${r.antigo} virou ${r.novo}, a preço médio de ${brl(r.posicao_novo?.preco_medio)}.`
           : r.tipo === "amortizacao" ? `Amortização de ${r.ticker} lançada: o preço médio caiu para ${brl(r.posicao?.preco_medio)}.`
           : r.tipo === "resgate" ? `Resgate de ${r.ticker} lançado como venda. Resultado: ${(r.resultado > 0 ? "+" : "") + brl(r.resultado)}.`
           : `Anotação salva no histórico de ${r.ticker}.`, "ok");
-        window.carregarMovimentacoesUI?.(); window.carregarEstado?.();
+        window.carregarMovimentacoesUI?.(); window.carregarHistorico?.(); window.carregarEstado?.();
         aoSalvar?.(r);
       },
     });

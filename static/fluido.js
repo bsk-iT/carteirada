@@ -719,6 +719,8 @@ window.tituloPainel = function (el, texto) {
       aplicar();
     }
     box.addEventListener("paginar:inicio", () => { pagina = 0; });
+    // a ordenação do cabeçalho vale para a lista inteira, não só para a página à vista
+    box._pag = { todas: () => { ler(); return todas; }, corpo: conteiner, trocar: (linhas, mantem) => { todas = linhas; ultimo = todas.length; if (!mantem) pagina = 0; aplicar(); } };
     obs = new MutationObserver(ler);
     obs.observe(box, { childList: true, subtree: true });
     ler();
@@ -729,6 +731,7 @@ window.tituloPainel = function (el, texto) {
     r.querySelectorAll(".main-wrap form, form[data-recolher]").forEach(ficha);
     r.querySelectorAll(".main-wrap select").forEach(escolha);
     r.querySelectorAll("[data-paginar]").forEach((b) => { if (!b.dataset.paginando) { b.dataset.paginando = "1"; paginar(b); } });
+    window.Ordem?.ligarTabelas(document.querySelector(".main-wrap") || document);
   }
   window.ligarRecolherPaginar = ligar;
   function iniciar() {
@@ -800,7 +803,18 @@ window.tituloPainel = function (el, texto) {
         <b class="num">${pct >= 10 ? pct.toFixed(0) : pct.toFixed(1).replace(".", ",")}%</b><span>${esc(f.rot)}</span>${fmt(f, pct) ? `<small class="num">${fmt(f, pct)}</small>` : ""}</${tag}>`;
     }).join("")}</div>`;
   }
-  window.UI = { dinheiro, faixa, regua, traco, barras, medidor, esc };
+  /* ranking: do maior para o menor, com barra comparada ao primeiro. Todos os itens ficam à vista, em colunas.
+     itens: [{id, rot, valor}] · opts: {clicavel, titulo, fmt(f), total (quando a lista não é o todo)} */
+  function ranking(itens, opts = {}) {
+    const fs = (itens || []).filter((f) => Number(f.valor) > 0).sort((a, b) => b.valor - a.valor);
+    const total = opts.total || fs.reduce((t, f) => t + Number(f.valor), 0);
+    if (!fs.length || !total) return "";
+    const tag = opts.clicavel ? "button" : "div";
+    return `<ol class="rank"${opts.titulo ? ` aria-label="${esc(opts.titulo)}"` : ""}>${fs.map((f) => `<li><${tag} class="rank-item"${opts.clicavel ? ` type="button" data-regua="${esc(f.id)}"` : ""}>
+      <b>${esc(f.rot)}</b><span class="rank-barra" aria-hidden="true"><i style="width:${((f.valor / fs[0].valor) * 100).toFixed(1)}%"></i></span>
+      ${opts.fmt ? `<span class="num rank-valor">${opts.fmt(f)}</span>` : ""}<span class="num rank-pct">${((f.valor / total) * 100).toFixed(1).replace(".", ",")}%</span></${tag}></li>`).join("")}</ol>`;
+  }
+  window.UI = { dinheiro, faixa, regua, ranking, traco, barras, medidor, esc };
 
   // números de destaque já desenhados como texto: apaga os centavos
   const RE = /^([-+−]?\s?R\$\s?[\d.]+),(\d{2})$/;

@@ -3,7 +3,7 @@
    As telas se redesenham sozinhas o tempo todo; um observador mascara o que aparece de novo. */
 (function () {
   const CHAVE = "carteirada_privado";
-  const RAIZES = "#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #tab-dividendos, #tab-imposto, #tab-metas, #tab-orcamento, dialog.gaveta, .toasts";
+  const RAIZES = "#tab-overview, #tab-agora, #tab-carteira, #tab-lancamentos, #tab-historico, #tab-dividendos, #tab-imposto, #tab-metas, #tab-orcamento, dialog.gaveta, .toasts";
   const DINHEIRO = /R\$\s?[-+]?\d[\d.]*(,\d+)?(\s?(mil|mi|bi|tri)\b|[kM](?![a-zA-Z]))?/g, TEM = /R\$\s?[-+]?\d/;
   const MASCARA = "R$ •••••";
   const originais = new Map();   // nó de texto → texto de verdade, para devolver quando desliga
@@ -11,6 +11,7 @@
   let teto = 4000;
   const raiz = document.documentElement;
   const ligado = () => raiz.classList.contains("privado");
+  window.textoReal = (no) => originais.get(no);   // a ordenação das tabelas precisa do valor, mesmo escondido na tela
 
   function mascarar(no) {
     if (no.nodeType !== 3 || !TEM.test(no.data)) return;

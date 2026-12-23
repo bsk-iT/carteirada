@@ -701,7 +701,7 @@ def reconstruir_historico_patrimonio(
       capitalização na curva real para renda fixa.
     - `benchmarks`: Ibovespa e Dólar no mesmo eixo de datas para comparação explícita.
     """
-    dias_map = {"1m": 30, "3m": 90, "6m": 180, "1y": 365}
+    dias_map = {"1m": 30, "3m": 90, "6m": 180, "1y": 365, "max": 3653}
     dias = dias_map.get(periodo, 90)
     hoje = date.today()
     data_corte = (hoje - timedelta(days=dias)).strftime("%Y-%m-%d")

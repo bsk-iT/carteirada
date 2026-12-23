@@ -87,6 +87,20 @@ class TestMetas(unittest.TestCase):
         self.assertEqual(mes["gasto"], 80.0)
         self.assertFalse(O.movimentar_meta({"meta_id": mid, "tipo": "deposito", "data": HOJE, "valor": "1", "categoria_id": self.inv})["ok"])
 
+    def test_editar_deposito_e_retirada_pela_lista_acerta_a_meta(self):
+        import orcamento as O
+        mid = O.salvar_meta({"nome": "Viagem", "alvo": "1000"})["id"]
+        O.movimentar_meta({"meta_id": mid, "tipo": "deposito", "data": HOJE, "valor": "100", "categoria_id": self.inv})
+        O.movimentar_meta({"meta_id": mid, "tipo": "retirada", "data": HOJE, "valor": "30"})
+        m = O.mes(HOJE[:7])
+        dep, ret = m["despesas"][0]["id"], m["rendas"][0]["id"]
+        self.assertTrue(O.lancar_despesa(HOJE, "150", self.inv, "depósito", despesa_id=dep)["ok"])
+        self.assertTrue(O.lancar_renda_extra(HOJE, "retirada", "50", renda_id=ret)["ok"])
+        self.assertEqual(O.mes(HOJE[:7])["metas"][0]["guardado"], 100.0)
+        self.assertFalse(O.lancar_despesa(HOJE, "40", self.inv, "depósito", despesa_id=dep)["ok"])   # menos do que já foi retirado
+        m = O.mes(HOJE[:7])
+        self.assertEqual((m["metas"][0]["guardado"], m["despesas"][0]["valor"]), (100.0, 150.0))
+
     def test_recusa_entrada_invalida_sem_gravar(self):
         import orcamento as O
         mid = O.salvar_meta({"nome": "Casa", "alvo": "100"})["id"]

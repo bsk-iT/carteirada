@@ -18,6 +18,17 @@ ROTULO = {"acao_br": "Ações", "fii": "FIIs e Fiagros", "etf": "ETFs", "fundo":
 _DO_CATALOGO = {"fiagro": "fii", "fi_infra": "fii", "bdr": "exterior"}
 
 
+def rotulo_fii(tickers, db_path: str | None = None) -> str:
+    """Nome da classe dos fundos listados pelo que a pessoa tem: quem só tem FII não vê "Fiagro" na tela."""
+    from db import conectar
+    tks = sorted({str(t).strip().upper() for t in tickers})
+    if not tks:
+        return ROTULO["fii"]
+    with conectar(db_path) as c:
+        fiagros = c.execute(f"SELECT COUNT(*) FROM mercado_ativos WHERE classe = 'fiagro' AND ticker IN ({','.join('?' * len(tks))})", tks).fetchone()[0]
+    return "FIIs" if not fiagros else "Fiagros" if fiagros == len(tks) else ROTULO["fii"]
+
+
 def classe_da_carteira(classe_catalogo: str | None) -> str:
     """Classe que o papel ganha na carteira a partir da classe do catálogo (ou da identificação). Desconhecida vira Ação."""
     c = _DO_CATALOGO.get((classe_catalogo or "").strip().lower(), (classe_catalogo or "").strip().lower())

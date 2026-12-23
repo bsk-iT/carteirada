@@ -74,12 +74,12 @@ class TestAssinaturaDosHistoricos(ComBanco):
             c.execute("INSERT INTO cotacoes (ticker, preco_publico, variacao_pct, moeda, fonte_publica, horario_publico, atualizado_em) "
                       "VALUES ('PETR4', 40, 0, 'BRL', 'teste', '', '2026-12-19 10:00:00')")
         h = app.Handler.__new__(app.Handler)
-        antes = h._estado_pesado()["historicos"]["3m"]
+        antes = h._estado_pesado()["patrimonio_diario"]
         self.assertIn("PETR4", antes.get("ativos_sem_historico") or ["PETR4"])
         self.historico("PETR4", dias=80)
-        depois = h._estado_pesado()["historicos"]["3m"]
+        depois = h._estado_pesado()["patrimonio_diario"]
         self.assertEqual(depois["ativos_sem_historico"], [])
-        self.assertGreater(len(depois["simulacao_retrospectiva"]), 10)
+        self.assertGreater(len(depois["v"]), 10)
 
 
 class TestCamadaVivaComDadoNovo(ComBanco):

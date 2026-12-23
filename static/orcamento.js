@@ -87,7 +87,7 @@
           <tbody>${B.itens.map((x) => `<tr><td class="num mov-data"><button type="button" class="link-btn num" data-orc-ir="${x.mes}" title="Abrir ${nomeMes(x.mes)}">${dataBR(x.data)}/${x.data.slice(2, 4)}</button></td><td>${e(x.descricao)}${tagsHtml(x.tags)}</td>
             <td class="so-largo">${x.tipo === "entrada" ? `<span class="orc-selo">entrada</span>` : e(x.categoria || "—")}</td>
             <td class="num ${x.tipo === "entrada" ? "pos" : ""}">${x.tipo === "entrada" ? "+" : ""}${brl(x.valor)}</td>
-            <td class="num orc-linha-acoes">${x.tipo === "despesa" ? `<button type="button" class="link-btn" data-orc-tags="${x.id}">tags</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+            <td class="num orc-linha-acoes"><button type="button" class="link-btn" data-orc-editar="${x.tipo}/${x.id}" aria-label="Editar ${e(x.descricao)}">editar</button></td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted orc-vazio">Nada encontrado com esses filtros.</p>`}
       </div>`;
     root.innerHTML = `
@@ -113,21 +113,6 @@
         </div>` : ""}
       </div>
       ${lista}`;
-  }
-
-  function abrirTags(x) {
-    window.abrirGaveta({
-      titulo: "Tags",
-      ajuda: `${x.descricao}. Separe as tags com espaço: #viagem #casa. Apagar tudo tira as tags.`,
-      campos: `<label class="fld fld-wide"><span>Tags</span><input name="tags" autocomplete="off" value="${e((x.tags || []).map((t) => "#" + t).join(" "))}" placeholder="#viagem #casa"></label>`,
-      enviar: "Salvar tags",
-      aoEnviar: async (v, dlg) => {
-        const r = await manda("/api/orcamento/tags", { despesa_id: x.id, tags: v.tags });
-        if (!r.ok) { dlg.erro(r.erro); return false; }
-        window.toast?.("Tags salvas.", "ok");
-        carregar();
-      },
-    });
   }
 
   function abrirSalvarFiltro() {
@@ -272,7 +257,7 @@
         <div class="card-head-row"><div><h3>Despesas de ${MESES[+D.mes.slice(5, 7) - 1]}</h3></div></div>
         ${D.despesas.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th class="so-largo">Categoria</th><th class="num">Valor</th><th></th></tr></thead>
           <tbody>${D.despesas.map((x) => `<tr><td class="num mov-data">${dataBR(x.data)}</td><td>${e(x.descricao)}${x.assinatura_id ? ` <span class="orc-selo">assinatura</span>` : ""}${x.meta_id ? ` <span class="orc-selo">meta</span>` : ""}${tagsHtml(x.tags)}</td><td class="so-largo">${e(x.categoria || "—")}</td><td class="num">${brl(x.valor)}</td>
-            <td class="num orc-linha-acoes"><button type="button" class="link-btn" data-orc-tags="${x.id}">tags</button>${x.proximas ? `<span class="orc-apagar-parc"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">só esta</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="parcelas/${x.id}">esta e as ${x.proximas} próximas</button></span>`
+            <td class="num orc-linha-acoes"><button type="button" class="link-btn" data-orc-editar="despesa/${x.id}" aria-label="Editar ${e(x.descricao)}">editar</button>${x.proximas ? `<span class="orc-apagar-parc"><button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar só esta</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="parcelas/${x.id}">${x.proximas === 1 ? "apagar esta e a próxima" : `apagar esta e as ${x.proximas} próximas`}</button></span>`
               : `<button type="button" class="link-btn mov-apagar" data-orc-apagar="despesa/${x.id}">apagar</button>`}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted orc-vazio">Nenhuma despesa lançada neste mês. Use <b>Lançar despesa</b>; ela entra na categoria e o disponível se ajusta.</p>`}
       </div>`;
@@ -430,6 +415,47 @@
     });
   }
 
+  const campoReais = (v) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function abrirEditarDespesa(x) {
+    const cats = VISAO === "busca" ? LISTAS.categorias : D.categorias;
+    // categoria arquivada depois continua valendo nos meses de antes
+    const opcoes = cats.some((c) => c.id === x.categoria_id) ? cats : [{ id: x.categoria_id, nome: x.categoria || "—" }, ...cats];
+    window.abrirGaveta({
+      titulo: "Editar despesa",
+      ajuda: `${x.parcelas ? "A mudança vale só para esta parcela. " : x.assinatura_id ? "A mudança vale só para esta cobrança; as próximas seguem a assinatura. " : x.meta_id ? "É um depósito de meta: o valor guardado nela muda junto. " : ""}Mudar a data para outro mês leva a despesa para lá.`,
+      campos: `<label class="fld"><span>Valor, em R$</span><input name="valor" inputmode="decimal" autocomplete="off" value="${campoReais(x.valor)}" required></label>
+        <label class="fld"><span>Data</span><input name="data" type="date" value="${x.data}" required></label>
+        <label class="fld fld-wide"><span>Descrição</span><input name="descricao" autocomplete="off" value="${e(x.descricao)}" required></label>
+        <label class="fld fld-wide"><span>Categoria</span><select name="categoria_id">${opcoes.map((c) => `<option value="${c.id}" ${c.id === x.categoria_id ? "selected" : ""}>${e(c.nome)}</option>`).join("")}</select></label>
+        <label class="fld fld-wide"><span>Tags, separadas por espaço</span><input name="tags" autocomplete="off" value="${e((x.tags || []).map((t) => "#" + t).join(" "))}" placeholder="#viagem #casa"></label>`,
+      enviar: "Salvar despesa",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/despesa", { ...v, id: x.id });
+        if (!r.ok) { dlg.erro(r.erro || "Não deu para salvar."); return false; }
+        window.toast?.(r.mes === x.data.slice(0, 7) ? "Despesa salva." : `Despesa levada para ${nomeMes(r.mes)}.`, "ok");
+        carregar();
+      },
+    });
+  }
+
+  function abrirEditarRenda(x, aoSalvar) {
+    window.abrirGaveta({
+      titulo: "Editar renda extra", ajuda: "Mudar a data para outro mês leva a renda para lá.",
+      campos: `<label class="fld"><span>Valor, em R$</span><input name="valor" inputmode="decimal" autocomplete="off" value="${campoReais(x.valor)}" required></label>
+        <label class="fld"><span>Data</span><input name="data" type="date" value="${x.data}" required></label>
+        <label class="fld fld-wide"><span>Descrição</span><input name="descricao" autocomplete="off" value="${e(x.descricao)}" required></label>`,
+      enviar: "Salvar renda",
+      aoEnviar: async (v, dlg) => {
+        const r = await manda("/api/orcamento/renda-extra", { ...v, id: x.id });
+        if (!r.ok) { dlg.erro(r.erro || "Não deu para salvar."); return false; }
+        window.toast?.(r.mes === x.data.slice(0, 7) ? "Renda salva." : `Renda levada para ${nomeMes(r.mes)}.`, "ok");
+        aoSalvar?.(r);
+        carregar();
+      },
+    });
+  }
+
   function abrirDespesa() {
     const hoje = hojeISO(), dia = MES === hoje.slice(0, 7) ? hoje : MES + "-01";
     window.abrirGaveta({
@@ -468,13 +494,14 @@
   }
 
   function abrirRenda() {
-    const hoje = hojeISO(), dia = MES === hoje.slice(0, 7) ? hoje : MES + "-01";
+    const hoje = hojeISO(), dia = MES === hoje.slice(0, 7) ? hoje : MES + "-01", mes = MES, rendas = D.rendas;
+    const linha = (x) => `<li data-id="${x.id}"><span class="num">${dataBR(x.data)}</span><span>${e(x.descricao)}</span><span class="num lc-q">${brl(x.valor)}</span>
+            <button type="button" class="link-btn" data-orc-editar-extra aria-label="Editar ${e(x.descricao)}">editar</button><button type="button" class="link-btn mov-apagar" data-orc-apagar="renda-extra/${x.id}">apagar</button></li>`;
     const d = window.abrirGaveta({
       titulo: "Renda do mês", ajuda: `A renda base passa para os meses seguintes. Renda extra (freela, 13º, venda) vale só em ${nomeMes(MES)}.`,
       campos: `<label class="fld fld-wide"><span>Renda base, em R$</span><input name="renda_base" inputmode="decimal" autocomplete="off" value="${D.renda_base ? String(D.renda_base).replace(".", ",") : ""}" placeholder="5.000,00"></label>
         <div class="orc-extras"><strong>Renda extra</strong>
-          ${D.rendas.length ? `<ul class="lc-linhas">${D.rendas.map((x) => `<li><span class="num">${dataBR(x.data)}</span><span>${e(x.descricao)}</span><span class="num lc-q">${brl(x.valor)}</span>
-            <button type="button" class="link-btn mov-apagar" data-orc-apagar="renda-extra/${x.id}">apagar</button></li>`).join("")}</ul>` : `<p class="muted">Nenhuma neste mês.</p>`}</div>
+          ${rendas.length ? `<ul class="lc-linhas orc-rendas">${rendas.map(linha).join("")}</ul>` : `<p class="muted">Nenhuma neste mês.</p>`}</div>
         <label class="fld"><span>Extra: descrição</span><input name="extra_descricao" autocomplete="off" placeholder="Freela"></label>
         <label class="fld"><span>Extra: valor, em R$</span><input name="extra_valor" inputmode="decimal" autocomplete="off" placeholder="800,00"></label>
         <label class="fld"><span>Extra: data</span><input name="extra_data" type="date" value="${dia}"></label>`,
@@ -494,8 +521,17 @@
       },
     });
     d.addEventListener("click", async (ev) => {
+      const li = ev.target.closest("[data-orc-editar-extra]")?.closest("li");
+      if (li) {   // abre por cima: a renda base digitada e ainda não salva continua aqui
+        const i = rendas.findIndex((x) => String(x.id) === li.dataset.id);
+        return abrirEditarRenda(rendas[i], (r) => {
+          rendas[i] = { id: r.id, data: r.data, descricao: r.descricao, valor: r.valor };
+          if (r.mes === mes) li.outerHTML = linha(rendas[i]); else li.remove();
+        });
+      }
       const b = ev.target.closest("[data-orc-apagar]");
       if (!b) return;
+      if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = "apagar mesmo?"; b.classList.add("perigo"); return; }
       const r = await manda("/api/orcamento/" + b.dataset.orcApagar, null, "DELETE");
       if (!r.ok) { window.toast?.(r.erro || "Não deu para apagar.", "erro"); return; }
       b.closest("li").remove();
@@ -630,8 +666,12 @@
     if (an) { ANO = String(+ANO + +an.dataset.orcAno); return carregar(); }
     const ir = ev.target.closest("[data-orc-ir]");
     if (ir) { VISAO = "mes"; MES = ir.dataset.orcIr; return carregar(); }
-    const tg = ev.target.closest("[data-orc-tags]");
-    if (tg) return abrirTags((VISAO === "busca" ? B.itens.filter((x) => x.tipo === "despesa") : D.despesas).find((x) => String(x.id) === tg.dataset.orcTags));
+    const ed = ev.target.closest("[data-orc-editar]");
+    if (ed) {
+      const [tipo, id] = ed.dataset.orcEditar.split("/");
+      const x = (VISAO === "busca" ? B.itens.filter((i) => i.tipo === tipo) : D.despesas).find((i) => String(i.id) === id);
+      return tipo === "despesa" ? abrirEditarDespesa(x) : abrirEditarRenda(x);
+    }
     if (ev.target.closest("[data-orc-salvar-filtro]")) return abrirSalvarFiltro();
     const fs = ev.target.closest("[data-orc-filtro]");
     if (fs) { F = { ...LISTAS.filtros.find((x) => String(x.id) === fs.dataset.orcFiltro).filtro }; if (gs) gs.value = F.q || ""; gsPh(); return carregar(); }

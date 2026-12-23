@@ -7,7 +7,7 @@ from renda_fixa import _parse_date, avaliar_renda_fixa
 from quant import concentracao_multidimensional, markowitz_carteira, retornos_simples
 from dados import carregar_serie_precos, registrar_snapshot_patrimonio
 from lobos_v2 import filosofias_qualitativas
-from classes_carteira import classe_de_risco
+from classes_carteira import classe_de_risco, rotulo_fii
 from tesouro import avaliador, eh_tesouro, vencimento
 import credito_privado
 import fundos_carteira
@@ -252,7 +252,6 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
         d["valor_atual"] = round(valor_atual, 2)
         d["lucro_rs"] = round(lucro_rs, 2)
         d["lucro_pct"] = round(lucro_pct, 2)
-        d["classe_rotulo"] = CLASSES_ROTULO.get(d["classe"], d["classe"])
         d["classe_risco"] = classe_de_risco(d)   # ETF conta pelo que carrega: bolsa, dólar, renda fixa ou cripto
 
         total_atual += valor_atual
@@ -261,7 +260,9 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
         por_setor[d["setor_nome"]] = por_setor.get(d["setor_nome"], 0.0) + valor_atual
         itens.append(d)
 
+    rotulos = {**CLASSES_ROTULO, "fii": rotulo_fii((it["ticker"] for it in itens if it["classe"] == "fii"), db_path)}
     for it in itens:
+        it["classe_rotulo"] = rotulos.get(it["classe"], it["classe"])
         it["peso_pct"] = round((it["valor_atual"] / total_atual * 100.0), 2) if total_atual > 0 else 0.0
 
     # Concentracao multidimensional (ativo, emissor agrupando PETR3+PETR4, setor canonico, classe)
@@ -273,7 +274,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
     classes_lista = [
         {
             "classe": k,
-            "rotulo": CLASSES_ROTULO.get(k, k),
+            "rotulo": rotulos.get(k, k),
             "valor": round(v, 2),
             "peso_pct": round((v / total_atual * 100.0), 2) if total_atual > 0 else 0.0,
         }

@@ -3,28 +3,7 @@
 Base: livro de movimentações (extrato da B3: compras, vendas, bonificações, desdobramentos e grupamentos) e a
 memória da bolsa (proventos por tipo, com data com e data de pagamento).
 
-Regras aplicadas (pessoa física, mercado à vista na B3):
-- Operações comuns (swing trade): 15% sobre o ganho líquido do mês. Ações (ON/PN) ficam isentas no mês em que
-  o total vendido em ações, fora do day trade, não passa de R$ 20.000: o lucro e o prejuízo das ações desse mês se
-  compensam primeiro; sobrando lucro, ele é isento; sobrando prejuízo, ele fica para abater lucros tributáveis. A isenção não vale para ETF, BDR, opções,
-  FII e Fiagro. Units: tratadas sem isenção (posição conservadora, a Receita não deixa claro).
-- Day trade: 20%, com prejuízo compensado só com day trade. É compra e venda do mesmo papel no mesmo dia na MESMA
-  corretora: comprar numa e vender noutra no mesmo dia é operação comum (a venda sai do que você já tinha).
-- Direito de subscrição recebido da empresa: custo zero; a venda é lucro inteiro, a 15%, sem a isenção.
-- Opções (extrato de Negociação): 15% (20% no day trade), sem a isenção. O resultado sai quando a posição fecha: na
-  venda do que comprou, na recompra do que lançou ou no vencimento sem exercício (quem comprou perde o prêmio, quem
-  lançou ganha). Exercida, a opção não dá resultado: o prêmio entra no custo da ação comprada ou no valor da ação
-  vendida (venda coberta exercida soma o prêmio à venda, que segue a regra da ação, com isenção até R$ 20 mil).
-- FII e Fiagro: 20%, sem isenção, com prejuízo compensado só entre eles.
-- FI-Infra: ganho isento para pessoa física.
-- Prejuízo acumula entre meses e anos, separado por categoria.
-- IRRF ("dedo-duro"): 0,005% sobre as vendas comuns e 1% sobre o resultado positivo do day trade. Abate o IR do
-  mês, e o que sobra abate os meses seguintes do mesmo ano.
-- DARF código 6015, vencimento no último dia útil do mês seguinte. Abaixo de R$ 10 não se paga: soma com o mês
-  seguinte.
-- Custo: preço médio ponderado. Desdobramento e grupamento mudam a quantidade, não o custo total. Bonificação
-  soma o custo por ação que a empresa atribui (informado por você). Amortização de FII/Fiagro diminui o custo.
-- Venda sem preço no histórico (fração leiloada): pelo fechamento do dia; sem ele, fica fora com aviso.
+As regras aplicadas estão em REGRAS, que é também o que a tela e o relatório mostram.
 """
 from __future__ import annotations
 
@@ -35,6 +14,39 @@ from datetime import date, timedelta
 import regras_ir
 
 ALIQ = {"comum": 0.15, "day_trade": 0.20, "fii": 0.20}
+# (grupo, [(assunto, alíquota, [frases])]): pessoa física, mercado à vista na B3
+REGRAS = [
+    ("Quanto se paga", [
+        ("Operações comuns (swing trade)", "15%", [
+            "Sobre o ganho líquido do mês.",
+            "Ações (ON e PN) ficam isentas no mês em que o total vendido em ações, fora do day trade, não passa de R$ 20.000. O lucro e o "
+            "prejuízo das ações desse mês se compensam primeiro: sobrando lucro, ele é isento; sobrando prejuízo, ele abate lucros tributáveis.",
+            "A isenção não vale para ETF, BDR, opções, FII e Fiagro. Units entram sem isenção, por segurança: a Receita não deixa claro."]),
+        ("Day trade", "20%", [
+            "Compra e venda do mesmo papel, no mesmo dia e na mesma corretora. O prejuízo só abate lucro de day trade.",
+            "Comprar numa corretora e vender noutra no mesmo dia é operação comum: a venda sai do que você já tinha."]),
+        ("FII e Fiagro", "20%", ["Sem isenção. O prejuízo só abate lucro de FII e Fiagro."]),
+        ("FI-Infra", "Isento", ["O ganho é isento para pessoa física."]),
+        ("Direito de subscrição", "15%", ["Recebido da empresa, tem custo zero: a venda é lucro inteiro, sem a isenção."]),
+        ("Opções", "15%", [
+            "No day trade, 20%. Sem a isenção. Os negócios vêm do extrato de Negociação da B3.",
+            "O resultado sai quando a posição fecha: na venda do que comprou, na recompra do que lançou ou no vencimento sem exercício (quem "
+            "comprou perde o prêmio, quem lançou ganha).",
+            "Opção exercida não dá resultado: o prêmio entra no custo da ação comprada ou no valor da ação vendida. Na venda coberta, ele soma à "
+            "venda, que segue a regra da ação, com isenção até R$ 20 mil."]),
+    ]),
+    ("Como a conta é feita", [
+        ("Custo", "", [
+            "Preço médio ponderado. Desdobramento e grupamento mudam a quantidade, não o custo total.",
+            "Bonificação soma o custo por ação que a empresa atribui, informado por você. Amortização de FII e Fiagro diminui o custo."]),
+        ("Prejuízo", "", ["Acumula entre meses e anos, separado por categoria."]),
+        ("IR retido (“dedo-duro”)", "", [
+            "0,005% sobre as vendas comuns e 1% sobre o resultado positivo do day trade.",
+            "Abate o imposto do mês, e o que sobra abate os meses seguintes do mesmo ano."]),
+        ("DARF", "", ["Código 6015, com vencimento no último dia útil do mês seguinte. Abaixo de R$ 10 não se paga: soma com o mês seguinte."]),
+        ("Venda sem preço", "", ["Fração leiloada chega sem preço no extrato: vale o fechamento do dia. Sem ele, fica fora da conta, com aviso."]),
+    ]),
+]
 LIMITE_VENDAS_DECLARAR = 40000.0   # IRPF: soma das vendas em bolsa no ano acima disso obriga a declarar
 LIMITE_ISENCAO = 20000.0
 DARF_MINIMO = 10.0
@@ -326,19 +338,32 @@ def processar(movs: list[dict], preco_do_dia=None) -> dict:
                      for m in lista if _OPCAO.match(m["ticker"].upper()) and m["tipo"] in ("compra", "venda")}
         # eventos de quantidade primeiro (valem para o dia todo). Incorporação ou troca de código: o custo das ações que
         # saem passa inteiro para as que entram, sem venda e sem imposto (só muda o papel e a quantidade)
-        pote_incorp, entradas_incorp = 0.0, sum(float(m["quantidade"] or 0) for m in lista if m["tipo"] == "incorporacao_entrada")
+        # entrada com valor gravado traz o custo que a pessoa informou (o que o administrador atribuiu às cotas novas)
+        # e é gravada logo depois da sua saída (eventos_manuais.incorporar): o par não se mistura com outra conversão do dia
+        entradas = [m for m in lista if m["tipo"] == "incorporacao_entrada"]
+        saiu_no_par = {m["id"] - 1: 0.0 for m in entradas if float(m.get("valor_total") or 0)}
+        pote_incorp, entradas_incorp = 0.0, sum(float(m["quantidade"] or 0) for m in entradas if not float(m.get("valor_total") or 0))
         for m in sorted(lista, key=lambda m: m["tipo"] != "incorporacao_saida"):
             tk, t, x = m["ticker"].upper(), m["tipo"], float(m["quantidade"] or 0)
             p = pos.setdefault(tk, {"qtd": 0.0, "custo": 0.0})
             if t == "incorporacao_saida" and x > 0:
                 fatia = min(1.0, x / p["qtd"]) if p["qtd"] > 1e-9 else 0.0
-                pote_incorp += p["custo"] * fatia
+                if m.get("id") in saiu_no_par:
+                    saiu_no_par[m["id"]] = p["custo"] * fatia
+                else:
+                    pote_incorp += p["custo"] * fatia
                 p["custo"] -= p["custo"] * fatia
                 p["qtd"] = max(0.0, p["qtd"] - x)
                 if fatia == 0.0:
                     avisos.append(f"{tk}: saída por incorporação em {dia[8:10]}/{dia[5:7]}/{dia[:4]} sem posição no histórico; confira o extrato.")
             elif t == "incorporacao_entrada" and x > 0:
-                recebe = pote_incorp * (x / entradas_incorp) if entradas_incorp else 0.0
+                informado = float(m.get("valor_total") or 0)
+                recebe = informado or (pote_incorp * (x / entradas_incorp) if entradas_incorp else 0.0)
+                saiu = saiu_no_par[m["id"] - 1] if informado else 0.0
+                if saiu and abs(saiu - informado) > 0.005:
+                    avisos.append(f"{tk}: entrou por incorporação em {dia[8:10]}/{dia[5:7]}/{dia[:4]} com o custo que você informou, R$ {informado:.2f}. "
+                                  f"O que saiu do papel antigo tinha custo de R$ {saiu:.2f}: a diferença não entrou como lucro nem prejuízo. "
+                                  "Confira no informe do fundo.")
                 p["qtd"] += x
                 p["custo"] += recebe
                 if recebe == 0:
@@ -724,7 +749,7 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
                    "irrf_sobra_para_declaracao": round(saida[-1]["irrf"]["saldo_a_compensar"], 2) if saida else 0.0},
         "avisos": avisos,
         "bonificacoes_sem_custo": r.get("bonificacoes_sem_custo", []),
-        "regras": __doc__.split("Regras aplicadas", 1)[1].strip(),
+        "regras": [{"grupo": g, "itens": [{"assunto": a, "aliquota": q, "frases": f} for a, q, f in itens]} for g, itens in REGRAS],
     }
 
 

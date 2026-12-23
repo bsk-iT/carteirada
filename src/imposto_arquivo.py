@@ -179,8 +179,8 @@ def montar_pacote(ano: int) -> tuple[bytes, str]:
         [[p.get("ticker"), p.get("tipo"), _data(p.get("data_com")), _data(p.get("pagamento")), _n(p.get("quantidade"), 0), _brl(p.get("bruto")), _brl(p.get("liquido"))] for p in provs], {4, 5, 6})}
 <h2>Para conferir antes de declarar</h2>
 <ul>{"".join(f"<li>{e(a)}</li>" for a in avisos) or "<li>Nenhuma observação.</li>"}</ul>
-<h2>Regras que a conta segue</h2>
-<p style="white-space:pre-wrap">{e((ap or {}).get("regras") or "")}</p>
+<h2>Regras que a conta segue (pessoa física, mercado à vista na B3)</h2>
+{"".join(f'<h3>{e(g["grupo"])}</h3><ul>' + "".join(f'<li><b>{e(r["assunto"])}{": " + e(r["aliquota"]) if r["aliquota"] else ""}.</b> {e(" ".join(r["frases"]))}</li>' for r in g["itens"]) + "</ul>" for g in (ap or {}).get("regras") or [])}
 </body></html>"""
     arquivos["relatorio-para-imprimir.html"] = rel.encode("utf-8")
     arquivos["LEIA-ME.txt"] = (

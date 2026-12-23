@@ -493,8 +493,8 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
     if any(m["id"] == int(mov_id) for e in fechadas for m in movimentos_da_aplicacao(e, db_path)):
         return {"ok": False, "erro": "Este lançamento é de uma aplicação já encerrada. Para mexer nele, apague antes o resgate total."}
     if aplicacao and row["tipo"] == "aporte":
-        import debentures_carteira
-        if debentures_carteira.eh_debenture(aplicacao) and debentures_carteira.venda_ficaria_sem_papel(aplicacao, int(mov_id), db_path):
+        import credito_privado
+        if credito_privado.eh_credito_privado(aplicacao) and credito_privado.venda_ficaria_sem_papel(aplicacao, int(mov_id), db_path):
             return {"ok": False, "erro": "Sem essa compra não sobra papel para as vendas já lançadas. Apague a venda antes."}
     acompanha = {}
     for tk in tks:
@@ -570,9 +570,9 @@ def _reabrir(resgate_id: int, db_path: str | None = None) -> None:
 
 def _por_lancamento(ativo):
     """Módulo que refaz a posição pelos lançamentos, ou None na renda fixa cadastrada pela taxa."""
-    import debentures_carteira
+    import credito_privado
     import fundos_carteira
-    return fundos_carteira if fundos_carteira.eh_fundo(ativo) else debentures_carteira if debentures_carteira.eh_debenture(ativo) else None
+    return fundos_carteira if fundos_carteira.eh_fundo(ativo) else credito_privado if credito_privado.eh_credito_privado(ativo) else None
 
 
 def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = "", db_path: str | None = None, total: bool = False,

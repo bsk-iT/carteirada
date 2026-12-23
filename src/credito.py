@@ -263,9 +263,12 @@ def _coletar() -> None:
         if not lido or time.time() - float(lido[0]) > INFORME_S:
             _ESTADO.update(etapa="Lendo os informes da CVM", feito=0, total=0)
             papeis = _informes()
+            # a CVM é lida só nos dois últimos anos: os meses mais antigos já guardados continuam valendo para quem tem o papel na carteira
+            for cod, dados in c.execute("SELECT cod, dados FROM papel"):
+                if cod in papeis:
+                    papeis[cod] = _juntar(json.loads(dados), papeis[cod])
             with c:
-                c.execute("DELETE FROM papel")
-                c.executemany("INSERT INTO papel VALUES (?,?)", [(k, json.dumps(p, ensure_ascii=False)) for k, p in papeis.items()])
+                c.executemany("INSERT OR REPLACE INTO papel VALUES (?,?)", [(k, json.dumps(p, ensure_ascii=False)) for k, p in papeis.items()])
                 c.execute("INSERT OR REPLACE INTO meta VALUES ('informe', ?)", (str(time.time()),))
         fila = _dias_faltantes(c)
         _ESTADO.update(etapa="Lendo os negócios da B3", total=len(fila))
@@ -286,6 +289,8 @@ def _coletar() -> None:
             c.execute("DELETE FROM negocio WHERE data < ?", ((date.today() - timedelta(days=DIAS + 400)).isoformat(),))
             c.execute("INSERT OR REPLACE INTO meta VALUES ('conferido', ?)", (str(time.time()),))
         _ESTADO["erro"] = ""
+        import vivo
+        vivo.envelhecer()   # papel na carteira: as telas refazem a conta com o preço novo
     except Exception as e:   # linha de execução própria: o erro precisa chegar à tela
         _ESTADO["erro"] = f"A leitura parou ({e.__class__.__name__}). O que já foi lido está guardado; tente de novo para continuar."
     finally:
@@ -328,6 +333,34 @@ def _em_atraso(p: dict) -> bool:
     return (p.get("situacao") or "").lower().startswith("em atraso")
 
 
+def _conferir_unidade(p: dict) -> None:
+    """Informe em outra unidade (milhares, total no lugar do valor de um papel): nada que dependa dela aparece."""
+    p["unidade"] = bool(p.get("valor") and (not p["preco"] or 0.2 <= p["preco"] / p["valor"] <= 3))
+    if not p["unidade"]:
+        p["valor"] = None
+
+
+def guardado(cod: str) -> tuple[dict, list[dict]]:
+    """(cadastro, negócios do mais novo ao mais antigo) de um papel, mesmo já vencido. Vazio se a base não o tem."""
+    if not os.path.exists(caminho_banco()):
+        return {}, []
+    c = conectar()
+    try:
+        neg = [dict(r) for r in c.execute("SELECT * FROM negocio WHERE cod = ? ORDER BY data DESC", (cod,))]
+        r = c.execute("SELECT dados FROM papel WHERE cod = ?", (cod,)).fetchone()
+        if not r and neg and neg[0]["isin"]:   # a B3 às vezes usa outro código para o mesmo ISIN
+            r = c.execute("SELECT dados FROM papel WHERE json_extract(dados, '$.isin') = ?", (neg[0]["isin"],)).fetchone()
+    finally:
+        c.close()
+    if not r and not neg:
+        return {}, []
+    p = json.loads(r[0]) if r else {"tipo": neg[0]["tipo"], "isin": neg[0]["isin"], "securitizadora": neg[0]["emissor"], "meses": {}}
+    p.update(cod=cod, preco=neg[0]["medio"] if neg else None, indice=indice(p.get("taxa")), atraso=_em_atraso(p),
+             valor=p.get("valor") or next((x[2] for _, x in sorted(p["meses"].items(), reverse=True) if x[2]), None))   # no mês em que o papel é pago, o valor vem vazio
+    _conferir_unidade(p)
+    return p, neg
+
+
 def _base() -> dict[str, dict]:
     """Papéis com informe ou com negócio, sem os que já venceram. Fica na memória até a próxima leitura."""
     if "base" in _MEMO:
@@ -358,10 +391,7 @@ def _base() -> dict[str, dict]:
         if (p.get("venc") or "9999") < hoje or (not p["data"] and (p.get("ref") or "") < (date.today() - timedelta(days=150)).isoformat()[:7]):
             continue   # vencido, ou sem negócio e sem informe recente: já saiu do mercado
         p["indice"] = indice(p.get("taxa"))
-        # informe em outra unidade (milhares, total no lugar do valor de um papel): nada que dependa dela aparece
-        p["unidade"] = bool(p.get("valor") and (not p["preco"] or 0.2 <= p["preco"] / p["valor"] <= 3))
-        if not p["unidade"]:
-            p["valor"] = None
+        _conferir_unidade(p)
         p["atraso"] = _em_atraso(p)
         p["busca"] = _sem_acento(f"{cod} {p.get('isin') or ''} {p.get('nome') or ''} {p.get('securitizadora') or ''} {p.get('setor') or ''}")
         out2[cod] = p

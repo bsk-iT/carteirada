@@ -30,7 +30,7 @@ FREQUENCIAS_PADRAO_SEG = {
     "opcoes": 3600,             # 1 hora: cadeia de opções e posição em aberto da B3 (busca só o pregão que falta)
     "tesouro": 3600 * 3,        # 3 horas: preço de resgate do Tesouro Direto (só baixa se o arquivo mudou e se há Tesouro na carteira)
     "fundos": 3600 * 3,         # 3 horas: cotas dos fundos na CVM (só se há fundo na carteira e a base tem mais de 12 horas)
-    "debentures": 3600 * 3,     # 3 horas: preço e pagamentos das debêntures da carteira (só se o guardado tem mais de 12 horas)
+    "credito_privado": 3600 * 3,   # 3 horas: preço e pagamentos de debêntures, CRI e CRA da carteira (só se o guardado venceu)
     "balancos_cvm": 3600 * 12,  # 12 horas: DFP + ITR oficiais de todas as listadas (só relê se a CVM mudou o arquivo)
 }
 
@@ -406,9 +406,9 @@ class GerenciadorRotinas:
         if nome == "tesouro":
             from tesouro import sincronizar as sincronizar_tesouro
             return sincronizar_tesouro()
-        if nome == "debentures":
-            from debentures_carteira import sincronizar as sincronizar_debentures
-            return sincronizar_debentures()
+        if nome == "credito_privado":
+            from credito_privado import sincronizar as sincronizar_credito_privado
+            return sincronizar_credito_privado()
         if nome == "fundos":
             from fundos_carteira import sincronizar as sincronizar_fundos
             return sincronizar_fundos()
@@ -449,7 +449,7 @@ class GerenciadorRotinas:
         proximos["opcoes"] = time.time() + 20
         proximos["tesouro"] = time.time() + 30   # o patrimônio com Tesouro a mercado logo na abertura
         proximos["fundos"] = time.time() + 60
-        proximos["debentures"] = time.time() + 45
+        proximos["credito_privado"] = time.time() + 45
         while not self._stop.is_set():
             agora = time.time()
             for nome, prox in list(proximos.items()):

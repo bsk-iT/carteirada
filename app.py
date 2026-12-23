@@ -976,9 +976,9 @@ class Handler(BaseHTTPRequestHandler):
             if r["ok"] and os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
                 threading.Thread(target=lambda: ROTINAS.executar_processo("tesouro"), daemon=True).start()
             return self._send_json(r, 200 if r["ok"] else 400)
-        if p == "/api/ativos" and body.get("classe") == "debenture":
-            import debentures_carteira
-            r = debentures_carteira.cadastrar(str(body.get("papel") or ""), str(body.get("data_aplicacao") or ""), body.get("quantidade"), body.get("preco_medio"))
+        if p == "/api/ativos" and body.get("classe") in ("debenture", "credito"):
+            import credito_privado
+            r = credito_privado.cadastrar(body["classe"], str(body.get("papel") or ""), str(body.get("data_aplicacao") or ""), body.get("quantidade"), body.get("preco_medio"))
             return self._send_json(r, 200 if r["ok"] else 400)
         if p == "/api/ativos" and body.get("classe") == "fundo":
             import fundos_carteira

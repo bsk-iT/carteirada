@@ -9,6 +9,7 @@ Quem já tinha a posição cadastrada sem histórico ganha, no primeiro lançame
 """
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 from db import conectar, agora_iso
@@ -485,6 +486,16 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
                               (row["data"],)).fetchall() if str(row["tipo"]).startswith("incorporacao") else [(int(mov_id), row["ticker"])]
         tks = sorted({str(t).upper() for _, t in linhas})
         ativos = {tk: _ativo(conn, tk) for tk in tks}
+        aplicacao = conn.execute("SELECT * FROM ativos WHERE UPPER(ticker) = ? AND classe = 'renda_fixa'", (row["ticker"].upper(),)).fetchone()
+    fechadas = [e for e in encerradas(db_path) if e["ticker"].upper() == row["ticker"].upper()]
+    if any(e["resgate_id"] == int(mov_id) for e in fechadas) and (aplicacao or any(e["resgate_id"] > int(mov_id) for e in fechadas)):
+        return {"ok": False, "erro": f"{row['ticker']} já foi aplicado de novo depois desse resgate. Desfaça a aplicação mais nova antes."}
+    if any(m["id"] == int(mov_id) for e in fechadas for m in movimentos_da_aplicacao(e, db_path)):
+        return {"ok": False, "erro": "Este lançamento é de uma aplicação já encerrada. Para mexer nele, apague antes o resgate total."}
+    if aplicacao and row["tipo"] == "aporte":
+        import debentures_carteira
+        if debentures_carteira.eh_debenture(aplicacao) and debentures_carteira.venda_ficaria_sem_papel(aplicacao, int(mov_id), db_path):
+            return {"ok": False, "erro": "Sem essa compra não sobra papel para as vendas já lançadas. Apague a venda antes."}
     acompanha = {}
     for tk in tks:
         a, q = ativos[tk], _posicao_livro(tk)["qtd"]
@@ -501,8 +512,11 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
         if len(linhas) > 1:
             r["apagadas"] = len(linhas)
         if row["tipo"] in ("aporte", "resgate", "cotas"):
-            import fundos_carteira
-            fundos_carteira.lancamento_apagado(row["ticker"], db_path)
+            _reabrir(int(mov_id), db_path)
+            with conectar(db_path) as conn:
+                a = conn.execute("SELECT * FROM ativos WHERE UPPER(ticker) = ? AND classe = 'renda_fixa' AND titulo != ''", (row["ticker"].upper(),)).fetchone()
+            if a and (modulo := _por_lancamento(a)):
+                modulo.refazer(a["id"], db_path)
     _invalidar()
     return r
 
@@ -510,16 +524,67 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
 RESGATE_TOTAL = "resgate total"   # fecha a aplicação: o que veio antes não é da próxima com o mesmo código
 
 
-def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = "", db_path: str | None = None, total: bool = False) -> dict:
+def movimentos_da_aplicacao(ativo, db_path: str | None = None) -> list[dict]:
+    """Aportes, resgates e acertos desta aplicação em ordem. Ficam de fora os de outra com o mesmo código, já encerrada, e, na
+    encerrada, o próprio resgate total e o que veio depois dele."""
+    tk, fim = ativo["ticker"].upper(), (ativo["resgate_id"] if "resgate_id" in ativo.keys() else None) or 1 << 62
+    with conectar(db_path) as c:
+        movs = [dict(r) for r in c.execute(
+            "SELECT id, data, tipo, quantidade, preco_unitario FROM movimentacoes WHERE UPPER(ticker) = ? AND tipo IN ('aporte', 'resgate', 'cotas') "
+            "AND criado_em >= ? AND id < ? AND id > (SELECT COALESCE(MAX(id), 0) FROM movimentacoes WHERE UPPER(ticker) = ? AND observacao = ? AND id < ?)",
+            (tk, ativo["criado_em"] or "", fim, tk, RESGATE_TOTAL, fim))]
+    return sorted(movs, key=lambda m: (m["data"], m["id"]))   # no mesmo dia, vale a ordem em que a pessoa lançou
+
+
+def encerrar(ativo, dia: str, valor: float, quantidade: float = 1, db_path: str | None = None) -> dict:
+    """Resgate total: a aplicação sai da carteira e o cadastro dela fica guardado para a declaração."""
+    from dividendos import registrar_movimentacao
+    r = registrar_movimentacao(ativo["ticker"], dia, "resgate", quantidade, valor / quantidade, observacao=RESGATE_TOTAL, db_path=db_path)
+    if not r.get("ok"):
+        return r
+    with conectar(db_path) as c:
+        if not ativo["exemplo"]:
+            c.execute("INSERT INTO aplicacoes_encerradas VALUES (?, ?)", (r["id"], json.dumps(dict(ativo), ensure_ascii=False)))
+        c.execute("DELETE FROM ativos WHERE id = ?", (ativo["id"],))
+    _invalidar()
+    return {"ok": True, "ticker": ativo["ticker"], "aplicado": 0.0, "zerou": True}
+
+
+def encerradas(db_path: str | None = None) -> list[dict]:
+    with conectar(db_path) as c:
+        return [{**json.loads(r["dados"]), "resgate_id": r["resgate_id"], "encerrado_em": r["data"]} for r in c.execute(
+            "SELECT e.resgate_id, e.dados, m.data FROM aplicacoes_encerradas e JOIN movimentacoes m ON m.id = e.resgate_id")]
+
+
+def _reabrir(resgate_id: int, db_path: str | None = None) -> None:
+    """Apagou o resgate total: a aplicação volta, a não ser que já exista outra com o mesmo código."""
+    with conectar(db_path) as c:
+        r = c.execute("SELECT dados FROM aplicacoes_encerradas WHERE resgate_id = ?", (resgate_id,)).fetchone()
+        if not r:
+            return
+        c.execute("DELETE FROM aplicacoes_encerradas WHERE resgate_id = ?", (resgate_id,))
+        a = json.loads(r["dados"])
+        if not c.execute("SELECT 1 FROM ativos WHERE id = ? OR UPPER(ticker) = ?", (a["id"], a["ticker"].upper())).fetchone():
+            c.execute(f"INSERT INTO ativos ({', '.join(a)}) VALUES ({', '.join('?' * len(a))})", tuple(a.values()))
+
+
+def _por_lancamento(ativo):
+    """Módulo que refaz a posição pelos lançamentos, ou None na renda fixa cadastrada pela taxa."""
+    import debentures_carteira
+    import fundos_carteira
+    return fundos_carteira if fundos_carteira.eh_fundo(ativo) else debentures_carteira if debentures_carteira.eh_debenture(ativo) else None
+
+
+def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = "", db_path: str | None = None, total: bool = False,
+                          quantidade=None) -> dict:
     """Renda fixa: aplicar mais ou resgatar muda o valor aplicado e fica registrado no livro.
     `total`: resgatou tudo. O valor recebido passa do aplicado quando houve ganho, e a aplicação sai da carteira."""
     from dividendos import registrar_movimentacao
-    import fundos_carteira
     tipo = (tipo or "").strip().lower()
     with conectar(db_path) as conn:
-        fundo = conn.execute("SELECT * FROM ativos WHERE id = ? AND titulo LIKE 'fundos:%'", (int(ativo_id),)).fetchone()
-    if fundo:
-        return fundos_carteira.movimentar(fundo, tipo, valor, data, total, db_path)
+        a = conn.execute("SELECT * FROM ativos WHERE id = ? AND classe = 'renda_fixa'", (int(ativo_id),)).fetchone()
+    if a and (modulo := _por_lancamento(a)):
+        return modulo.movimentar(a, tipo, valor, data, total, db_path, quantidade)
     if tipo not in ("aporte", "resgate"):
         return {"ok": False, "erro": "Escolha aplicar ou resgatar."}
     try:
@@ -530,7 +595,6 @@ def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = ""
         return {"ok": False, "erro": "O valor precisa ser maior que zero."}
     dia = (data or "").strip()[:10] or date.today().isoformat()
     with conectar(db_path) as conn:
-        a = conn.execute("SELECT * FROM ativos WHERE id = ? AND classe = 'renda_fixa'", (int(ativo_id),)).fetchone()
         if not a:
             return {"ok": False, "erro": "Essa aplicação não existe mais."}
         from renda_fixa import _parse_date
@@ -543,10 +607,10 @@ def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = ""
         novo = aplicado + v if tipo == "aporte" else 0.0 if total else aplicado - v
         if novo < -0.005:
             return {"ok": False, "erro": f"O valor aplicado é R$ {_num(round(aplicado, 2))}. Se você resgatou tudo com o rendimento, marque \"Resgatei tudo\"."}
-        if novo <= 0.005:
-            conn.execute("DELETE FROM ativos WHERE id = ?", (a["id"],))
-        else:
+        if novo > 0.005:
             conn.execute("UPDATE ativos SET preco_medio = ? WHERE id = ?", (round(novo / q, 6), a["id"]))
-    registrar_movimentacao(a["ticker"], dia, tipo, 1, v, observacao=RESGATE_TOTAL if novo <= 0.005 else "", db_path=db_path)
+    if novo <= 0.005:
+        return encerrar(a, dia, v, db_path=db_path)
+    registrar_movimentacao(a["ticker"], dia, tipo, 1, v, db_path=db_path)
     _invalidar()
-    return {"ok": True, "ticker": a["ticker"], "aplicado": round(max(novo, 0.0), 2), "zerou": novo <= 0.005}
+    return {"ok": True, "ticker": a["ticker"], "aplicado": round(novo, 2), "zerou": False}

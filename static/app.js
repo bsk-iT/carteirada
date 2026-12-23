@@ -946,42 +946,63 @@ document.addEventListener("click", (ev) => {
 // os campos de renda fixa só aparecem quando a classe é renda fixa
 // com um título do Tesouro escolhido, bastam a data e o valor: o resto vem do Tesouro
 function ajustarCadastro() {
-  const f = document.getElementById("form-add"), rf = f.classe.value === "renda_fixa", fundo = f.classe.value === "fundo";
-  f.classList.toggle("rf", rf || fundo);
+  const f = document.getElementById("form-add"), rf = f.classe.value === "renda_fixa", papel = f.classe.value in BUSCA_PAPEL;
+  f.classList.toggle("rf", rf || papel);
   if (rf) carregarTitulosTesouro();
-  const escolhido = fundo || (rf && f.titulo.value !== "");
+  const escolhido = papel || (rf && f.titulo.value !== "");
   for (const k of ["ticker", "nome", "quantidade", "setor", "indexador", "taxa_anual", "data_vencimento"]) f[k].disabled = escolhido;
-  for (const k of ["fundo_busca", "fundo", "cotas"]) f[k].disabled = !fundo;
+  if (f.classe.value === "debenture") f.quantidade.disabled = false;
+  for (const k of ["papel_busca", "papel"]) f[k].disabled = !papel;
+  f.cotas.disabled = f.classe.value !== "fundo";
   f.titulo.disabled = !rf;
   f.data_aplicacao.required = escolhido;
   f.data_aplicacao.max = escolhido ? new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : "";
-  document.getElementById("add-preco-rotulo").textContent = escolhido ? "Quanto você aplicou, em R$" : "Preço médio pago, em R$";
+  document.getElementById("add-preco-rotulo").textContent = f.classe.value === "debenture" ? "Total pago, em R$" : escolhido ? "Quanto você aplicou, em R$" : "Preço médio pago, em R$";
 }
+// fundo e debênture: a busca do cadastro usa a lista da própria tela de Mercado
+const BUSCA_PAPEL = {
+  fundo: {
+    rotulo: "Buscar o fundo", exemplo: "Nome, gestora ou CNPJ", aba: "Fundos", ordem: "cotistas", rota: "fundos", mais: "com mais cotistas",
+    opcao: (x) => [x.chave, `${x.nome} · ${x.chave.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, "$1.$2.$3/$4-$5")}`],
+    confira: "Confira o CNPJ com o do seu extrato.", nada: "Confira o nome ou use o CNPJ do fundo, que está no extrato.",
+  },
+  debenture: {
+    rotulo: "Buscar a debênture", exemplo: "Código (PETR26), empresa ou ISIN", ordem: "volume30", rota: "debentures", mais: "mais negociadas",
+    opcao: (x) => [x.codigo, `${x.codigo} · ${x.emissor} · ${x.remuneracao || x.indice || ""} · vence em ${x.venc.split("-").reverse().join("/")}`],
+    confira: "Confira o código com o da sua corretora.", nada: "Confira o código: papel vencido ou já resgatado não aparece.",
+  },
+};
 (function () {
-  const f = document.getElementById("form-add"), dica = document.getElementById("add-fundo-dica");
-  let relogio = 0, seq = 0;
-  const lista = async (q, todos) => (await fetch("/api/fundos/lista?" + new URLSearchParams({ q, ordem: "cotistas", todos }))).json();
-  const vazio = (texto) => { f.fundo.innerHTML = `<option value="">${esc(texto)}</option>`; };
+  const f = document.getElementById("form-add"), dica = document.getElementById("add-papel-dica");
+  let relogio = 0, seq = 0, classe = "";
+  const vazio = (texto) => { f.papel.innerHTML = `<option value="">${esc(texto)}</option>`; };
+  const limpar = () => { clearTimeout(relogio); seq++; vazio("Busque pelo nome acima"); dica.textContent = ""; };
   async function buscar() {
-    const q = f.fundo_busca.value.trim(), n = ++seq;
-    if (q.length < 3) { vazio("Busque pelo nome acima"); dica.textContent = ""; return; }
-    let r = {}, est = {};
+    const q = f.papel_busca.value.trim(), n = ++seq, tipo = BUSCA_PAPEL[f.classe.value];
+    if (!tipo || q.length < 3) { limpar(); return; }
+    const lista = async (todos) => (await fetch(`/api/${tipo.rota}/lista?` + new URLSearchParams({ q, ordem: tipo.ordem, todos }))).json();
+    let r = {}, semBase = false;
     try {
-      r = await lista(q, "");
-      if (!r.total) r = await lista(q, "1");   // exclusivo, com poucos cotistas ou sem cota recente
-      if (!r.total) est = await (await fetch("/api/fundos/estado")).json();
-    } catch (_) { r = { erro: true }; }
+      r = await lista("");
+      if (r.ok && !r.total) r = await lista("1");   // fundo exclusivo ou parado, debênture sem negócio recente
+      if (r.ok && !r.total && f.classe.value === "fundo") semBase = !(await (await fetch("/api/fundos/estado")).json()).pronto;
+    } catch (_) { r = {}; }
     if (n !== seq) return;
     if (!r.total) {
-      vazio("Nenhum fundo encontrado");
-      dica.textContent = r.erro ? "A busca não respondeu. Tente de novo." : est.pronto ? "Confira o nome ou use o CNPJ do fundo, que está no extrato." : "Baixe antes a base da CVM em Mercado, Fundos.";
+      vazio("Nada encontrado");
+      dica.textContent = !r.ok ? r.erro || "A busca não respondeu. Tente de novo." : semBase ? "Baixe antes a base da CVM em Mercado, Fundos." : tipo.nada;
       return;
     }
-    f.fundo.innerHTML = r.itens.map((x) => `<option value="${esc(x.chave)}">${esc(x.nome)} · ${esc(x.chave.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, "$1.$2.$3/$4-$5"))}</option>`).join("");
-    dica.textContent = r.total > r.itens.length ? `${fmtNum(r.total, 0)} fundos com esse nome. Aqui estão os ${r.itens.length} com mais cotistas; o CNPJ do extrato acha o certo.` : "Confira o CNPJ com o do seu extrato.";
+    f.papel.innerHTML = r.itens.map((x) => { const [v, t] = tipo.opcao(x); return `<option value="${esc(v)}">${esc(t)}</option>`; }).join("");
+    dica.textContent = r.total > r.itens.length ? `${fmtNum(r.total, 0)} encontrados. Aqui estão os ${r.itens.length} ${tipo.mais}: detalhe a busca para achar o certo.` : tipo.confira;
   }
-  f.fundo_busca.addEventListener("input", () => { clearTimeout(relogio); relogio = setTimeout(buscar, 300); });
-  f.addEventListener("reset", () => { clearTimeout(relogio); seq++; vazio("Busque pelo nome acima"); dica.textContent = ""; });
+  f.papel_busca.addEventListener("input", () => { clearTimeout(relogio); relogio = setTimeout(buscar, 300); });
+  f.classe.addEventListener("change", () => {
+    if (classe !== f.classe.value) { classe = f.classe.value; f.papel_busca.value = ""; limpar(); }
+    const tipo = BUSCA_PAPEL[classe];
+    if (tipo) { document.getElementById("add-papel-rotulo").textContent = tipo.rotulo; f.papel_busca.placeholder = tipo.exemplo; }
+  });
+  f.addEventListener("reset", limpar);
 })();
 let _titulosTesouro = null;
 function carregarTitulosTesouro() {
@@ -1004,7 +1025,7 @@ document.getElementById("form-add").addEventListener("submit", async (e) => {
   const body = Object.fromEntries(new FormData(e.target).entries());
   let resp = {};
   try { resp = await (await fetch("/api/ativos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); } catch (_) {}
-  const tk = String(resp.nome || body.ticker || "").toUpperCase();
+  const tk = String((resp.debentures ? resp.ticker : resp.nome) || body.ticker || "").toUpperCase();
   if (resp.ok === false) { window.toast?.(resp.erro || `Não deu para salvar ${tk}. Tente de novo.`, "erro", 9000); return; }   // o que a pessoa digitou fica no formulário
   e.target.reset();
   ajustarCadastro();
@@ -1014,6 +1035,8 @@ document.getElementById("form-add").addEventListener("submit", async (e) => {
   } else if (resp.dia_cota) {
     window.toast?.(resp.total ? `${resp.nome}: ficou com ${num(resp.cotas)} cotas, como no extrato.`
       : `${resp.nome}: ${resp.somou_fundo ? "somei" : "entraram"} ${num(resp.cotas)} cotas a ${fmtNum(resp.cota, 6)}.${resp.provisoria ? " A CVM ainda não publicou a cota do dia: usei a última, e o app acerta quando ela sair." : ""}`, "ok", 9000);
+  } else if (resp.debentures) {
+    window.toast?.(`${tk}: ${resp.somou ? "somei" : "entraram"} ${num(resp.debentures)} debêntures a ${fmtBRL(resp.unitario)}.`, "ok", 9000);
   } else if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
     window.toast?.(`${tk} já estava na carteira: somei na posição. Agora são ${num(resp.quantidade)}, preço médio ${fmtBRL(resp.preco_medio)}.`, "ok", 9000);
     if (resp.sem_data > 0) window.toast?.(`${num(resp.sem_data)} de ${tk} ainda estão sem data. Informe em Proventos, no card "Faltam as datas".`, "info", 12000);
@@ -1452,8 +1475,8 @@ document.getElementById("mov-lista-box")?.addEventListener("click", async (e) =>
   // incorporação apaga as conversões do dia inteiras (lancamentos.apagar): o botão avisa antes
   const incorp = /incorporação/.test(b.closest("tr")?.textContent || "");
   if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = incorp ? "apagar a incorporação do dia?" : "apagar mesmo?"; b.classList.add("perigo"); setTimeout(() => { if (b.isConnected) { delete b.dataset.confirma; b.textContent = "apagar"; b.classList.remove("perigo"); } }, 4000); return; }
-  await fetch(`/api/movimentacoes/${b.dataset.movApagar}`, { method: "DELETE" });
-  window.toast?.("Operação apagada.", "ok");
+  const r = await (await fetch(`/api/movimentacoes/${b.dataset.movApagar}`, { method: "DELETE" })).json();
+  window.toast?.(r.ok ? "Operação apagada." : r.erro, r.ok ? "ok" : "erro", r.ok ? undefined : 9000);
   await carregarMovimentacoesUI();
   carregarEstado();
 });

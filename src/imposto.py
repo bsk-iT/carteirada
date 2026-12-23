@@ -968,29 +968,30 @@ def _bruto_do_extrato(e: dict, ticker: str, credito: str) -> float:
 def _bens_renda_fixa(ano: int) -> list[dict]:
     """Renda fixa da carteira em Bens e Direitos, pelo valor aplicado (custo) em 31/12: o aplicado de hoje refeito com
     os aportes e resgates lançados depois de cada data. Título vencido antes de 31/12 entra zerado."""
-    import fundos_carteira
+    import lancamentos
     import regras_ir
     try:
         from db import conectar
         with conectar() as c:
-            ativos = [dict(x) for x in c.execute("SELECT ticker, nome, setor, titulo, quantidade, preco_medio, indexador, taxa_anual, data_aplicacao, "
-                                                  "data_vencimento, criado_em FROM ativos WHERE classe = 'renda_fixa' AND COALESCE(exemplo, 0) = 0")]
-            movs = [dict(x) for x in c.execute("SELECT ticker, data, tipo, preco_unitario FROM movimentacoes WHERE tipo IN ('aporte', 'resgate')")]
+            ativos = [dict(x) for x in c.execute("SELECT * FROM ativos WHERE classe = 'renda_fixa' AND COALESCE(exemplo, 0) = 0")]
+        ativos += lancamentos.encerradas()   # resgatada por inteiro no ano: a declaração ainda pede o saldo do 31/12 anterior
     except Exception:
         return []
     out = []
     for a in ativos:
-        if fundos_carteira.eh_fundo(a):
-            b = fundos_carteira.bem(a, ano)
-            out += [b] if b else []
+        encerrado = a.get("encerrado_em") or ""
+        final = f" Resgatado por inteiro em {_br_data(encerrado)}." if encerrado and encerrado <= f"{ano}-12-31" else ""
+        modulo = lancamentos._por_lancamento(a)
+        if modulo:
+            b = modulo.bem(a, ano)
+            out += [{**b, "discriminacao": b["discriminacao"] + final}] if b else []
             continue
         hoje_aplicado = float(a["quantidade"] or 0) * float(a["preco_medio"] or 0)
-        meus = [m for m in movs if m["ticker"] == a["ticker"]]
+        meus = lancamentos.movimentos_da_aplicacao(a)
         def aplicado_em(dia: str) -> float:
-            depois = sum((float(m["preco_unitario"] or 0) if m["tipo"] == "aporte" else -float(m["preco_unitario"] or 0))
-                         for m in meus if m["data"][:10] > dia)
+            depois = sum((1 if m["tipo"] == "aporte" else -1) * float(m["quantidade"] or 0) * float(m["preco_unitario"] or 0) for m in meus if m["data"][:10] > dia)
             inicio = (a["data_aplicacao"] or a["criado_em"] or "")[:10]
-            if inicio and inicio > dia:
+            if (inicio and inicio > dia) or (encerrado and encerrado <= dia):
                 return 0.0
             if a["data_vencimento"] and str(a["data_vencimento"])[:10] <= dia:
                 return 0.0
@@ -1008,7 +1009,7 @@ def _bens_renda_fixa(ano: int) -> list[dict]:
             partes.append(f"vencimento em {_br_data(str(a['data_vencimento'])[:10])}")
         out.append({"ticker": a["ticker"], "tipo": "renda_fixa", "grupo": g[0], "codigo": g[1], "codigo_nome": g[2], "cnpj": "",
                     "quantidade": float(a["quantidade"] or 0), "situacao_anterior": round(anterior, 2), "situacao_atual": round(atual, 2),
-                    "discriminacao": ", ".join(partes) + ". Valor aplicado (custo); o CNPJ da instituição emissora está no informe do banco.",
+                    "discriminacao": ", ".join(partes) + ". Valor aplicado (custo); o CNPJ da instituição emissora está no informe do banco." + final,
                     "sem_data_aplicacao": not a["data_aplicacao"]})
     return out
 

@@ -976,9 +976,13 @@ class Handler(BaseHTTPRequestHandler):
             if r["ok"] and os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
                 threading.Thread(target=lambda: ROTINAS.executar_processo("tesouro"), daemon=True).start()
             return self._send_json(r, 200 if r["ok"] else 400)
+        if p == "/api/ativos" and body.get("classe") == "debenture":
+            import debentures_carteira
+            r = debentures_carteira.cadastrar(str(body.get("papel") or ""), str(body.get("data_aplicacao") or ""), body.get("quantidade"), body.get("preco_medio"))
+            return self._send_json(r, 200 if r["ok"] else 400)
         if p == "/api/ativos" and body.get("classe") == "fundo":
             import fundos_carteira
-            r = fundos_carteira.cadastrar(str(body.get("fundo") or ""), str(body.get("data_aplicacao") or ""), body.get("preco_medio"), body.get("cotas") or "")
+            r = fundos_carteira.cadastrar(str(body.get("papel") or ""), str(body.get("data_aplicacao") or ""), body.get("preco_medio"), body.get("cotas") or "")
             return self._send_json(r, 200 if r["ok"] else 400)
         if p == "/api/ativos":
             ticker = (body.get("ticker") or "").strip().upper()
@@ -1147,7 +1151,8 @@ class Handler(BaseHTTPRequestHandler):
                 aid = int(body.get("id"))
             except (TypeError, ValueError):
                 return self._send_json({"ok": False, "erro": "Aplicação não informada."}, 400)
-            res = lancamentos.movimentar_renda_fixa(aid, str(body.get("tipo") or ""), body.get("valor"), str(body.get("data") or ""), total=bool(body.get("total")))
+            res = lancamentos.movimentar_renda_fixa(aid, str(body.get("tipo") or ""), body.get("valor"), str(body.get("data") or ""), total=bool(body.get("total")),
+                                                    quantidade=body.get("quantidade"))
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes":
             import lancamentos

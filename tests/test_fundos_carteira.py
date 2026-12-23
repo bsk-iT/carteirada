@@ -200,6 +200,15 @@ class TestFundosNaCarteira(test_etf_e_tesouro.Base):
         d = imposto.declaracao(ano)
         self.assertEqual(sum(1 for x in d["bens_e_direitos"] if x["ticker"] == b[0]["ticker"]), 1)
 
+    def test_fundo_resgatado_por_inteiro_mostra_o_saldo_anterior(self):
+        import imposto
+        ano = HOJE.year
+        fc.cadastrar(RF, f"{ano - 1}-03-10", 1000)
+        lancamentos.movimentar_renda_fixa(self.item()["id"], "resgate", 1100, f"{ano}-01-05", total=True)
+        self.assertEqual([(x["situacao_anterior"], x["situacao_atual"]) for x in imposto._bens_renda_fixa(ano)], [(1000, 0)])
+        with mock.patch.dict(os.environ, {"CARTEIRADA_FUNDOS_DB_PATH": self.p + ".nada"}):
+            self.assertEqual([(x["situacao_anterior"], x["situacao_atual"]) for x in imposto._bens_renda_fixa(ano)], [(1000, 0)])
+
     def test_carteira_ideal_crises_e_cenarios_aceitam_fundo(self):
         import carteira_avancada as ca
         import cenarios

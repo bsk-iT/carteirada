@@ -405,6 +405,26 @@ def lista(q: str = "", indice: str = "", isenta: str = "", prazo: str = "", todo
 
 
 # ------------------------------------------------------------------ histórico do papel
+def _negocios(cod: str, desde: str, hoje: date) -> list[tuple]:
+    """Negócios desde a emissão. O SND devolve erro 500 em alguns períodos (PETR26 em 2019 e 2020): aí vai ano a ano, sem o ano com defeito."""
+    try:
+        return ler_negocios(_baixar(_q(URL_NEGOCIOS, cod, desde, hoje)))
+    except urllib.error.HTTPError as erro:
+        if erro.code != 500:
+            raise
+        out, leu = [], False
+        for ano in range(int(desde[:4]), hoje.year + 1):
+            try:
+                out += ler_negocios(_baixar(_q(URL_NEGOCIOS, cod, max(desde, f"{ano}-01-01"), min(hoje.isoformat(), f"{ano}-12-31"))))
+                leu = True
+            except urllib.error.HTTPError as e:
+                if e.code != 500:
+                    raise
+        if not leu:
+            raise erro
+        return out
+
+
 def _historico(cod: str, desde: str) -> dict | None:
     """PU, pagamentos, agenda e negócios do papel, desde a emissão. Sem rede, serve o guardado."""
     nome, hoje = f"p_{cod}.json.gz", date.today()
@@ -415,7 +435,7 @@ def _historico(cod: str, desde: str) -> dict | None:
         if not etf_cvm._tentar("deb:" + cod):
             return h
         pedidos = [lambda: ler_pu(_baixar(_q(URL_PU, cod, desde, hoje))), lambda: ler_eventos(_baixar(_q(URL_EVENTOS, cod, desde, hoje))),
-                   lambda: ler_agenda(_baixar(_q(URL_AGENDA, cod, hoje, hoje + timedelta(days=40 * 365)))), lambda: ler_negocios(_baixar(_q(URL_NEGOCIOS, cod, desde, hoje)))]
+                   lambda: ler_agenda(_baixar(_q(URL_AGENDA, cod, hoje, hoje + timedelta(days=40 * 365)))), lambda: _negocios(cod, desde, hoje)]
         try:
             with ThreadPoolExecutor(4) as ex:
                 pu, ev, ag, ng = (t.result() for t in [ex.submit(f) for f in pedidos])

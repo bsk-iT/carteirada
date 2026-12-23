@@ -56,6 +56,14 @@
       return `<span title="Fonte: ${e(mm.fonte)}">cota ${n(mm.cota, 6)}</span><div class="ca-sub muted">de ${dataBR(mm.data_preco)}</div>`
         + (mm.avisos || []).map((a) => `<div class="ca-sub ca-aviso-fundo">${e(a)}</div>`).join("");
     }
+    if (p.titulo.startsWith("debentures:") && p.rf_mercado?.valor_mercado != null) {
+      const mm = p.rf_mercado;
+      return `<span title="${e(p.nome)}">${brl(mm.pu_venda)}</span><div class="ca-sub muted">${e(mm.fonte)}, ${dataBR(mm.data_preco)}</div>`
+        + (mm.taxa_hoje && !p.rf_vencido ? `<div class="ca-sub muted">hoje paga ${e(mm.taxa_hoje)}</div>` : "")
+        + (p.rf_vencido ? `<div class="ca-sub"><span class="tag" title="A empresa já pagou o papel na sua conta. Toque em Vender para tirar da carteira.">encerrada em ${dataBR(p.data_vencimento)}</span></div>` : "")
+        + (mm.juros_rs ? `<div class="ca-sub" title="O que os papéis que você ainda tem já pagaram na sua conta, antes do imposto. Entra no resultado, não no saldo.">juros recebidos <span class="pos">${brl(mm.juros_rs)}</span></div>` : "")
+        + mm.avisos.map((a) => `<div class="ca-sub ca-aviso-fundo">${e(a)}</div>`).join("");
+    }
     if (p.classe === "renda_fixa") {
       const mm = p.rf_mercado;
       const venceu = p.rf_vencido ? `<div class="ca-sub"><span class="tag" title="O dinheiro já foi pago na sua conta e parou de render. Toque em Resgatar para tirar da carteira.">venceu em ${dataBR(p.data_vencimento)}</span></div>` : "";
@@ -92,7 +100,7 @@
         <td class="num">${p.ideal_pct == null ? '<span class="muted">—</span>' : n(p.ideal_pct, 1) + "%"}</td>
         <td>${comprarHtml(p)}</td>
         <td class="num ca-acoes">${p.id != null ? (porValor(p)
-          ? `<button type="button" class="pill-btn sm" data-lancar="aporte" data-id="${e(p.id)}">Aplicar</button><button type="button" class="pill-btn sm" data-lancar="resgate" data-id="${e(p.id)}">Resgatar</button>`
+          ? `<button type="button" class="pill-btn sm" data-lancar="aporte" data-id="${e(p.id)}">${p.titulo.startsWith("debentures:") ? "Comprar" : "Aplicar"}</button><button type="button" class="pill-btn sm" data-lancar="resgate" data-id="${e(p.id)}">${p.titulo.startsWith("debentures:") ? "Vender" : "Resgatar"}</button>`
           : `<button type="button" class="pill-btn sm" data-lancar="compra" data-id="${e(p.id)}">Comprar</button><button type="button" class="pill-btn sm" data-lancar="venda" data-id="${e(p.id)}">Vender</button>`) : ""}</td>
       </tr>`).join("")}</tbody></table></div>`;
   }
@@ -328,13 +336,14 @@
 
   function abrirRendaFixa(p, tipoInicial) {
     let tipo = ["aporte", "resgate", "dados"].includes(tipoInicial) ? tipoInicial : "aporte";
-    const fundo = p.classe === "fundo", cotas = p.rf_mercado?.titulos;
-    const aplicado = fundo ? p.investido : (Number(p.quantidade) || 1) * (Number(p.preco_medio) || 0), hoje = hojeISO();
+    const fundo = p.classe === "fundo", deb = p.titulo.startsWith("debentures:"), cotas = p.rf_mercado?.titulos;
+    const aplicado = fundo || deb ? p.investido : (Number(p.quantidade) || 1) * (Number(p.preco_medio) || 0), hoje = hojeISO();
     const campos = `<input type="hidden" name="id" value="${e(p.id)}"><input type="hidden" name="tipo" value="${tipo}">
-      ${alternador([["aporte", "Apliquei mais"], ["resgate", "Resgatei"], fundo ? ["cotas", "Acertar cotas"] : ["dados", "Dados do título"]], tipo)}
+      ${alternador(deb ? [["aporte", "Comprei mais"], ["resgate", "Vendi ou recebi"]] : [["aporte", "Apliquei mais"], ["resgate", "Resgatei"], fundo ? ["cotas", "Acertar cotas"] : ["dados", "Dados do título"]], tipo)}
+      ${deb ? `<label class="fld fld-wide" data-rf="mov"><span>Quantas debêntures</span><input name="quantidade" type="number" step="1" min="1" inputmode="numeric" placeholder="10"></label>` : ""}
       <label class="fld" data-rf="mov"><span id="rf-valor-rotulo">Valor, em R$</span><input name="valor" type="number" step="any" min="0" inputmode="decimal" placeholder="1.000,00"></label>
       <label class="fld" data-rf="mov"><span>Data</span><input name="data" type="date" max="${hoje}" value="${hoje}"></label>
-      <label class="chk fld-wide" data-rf="mov" data-rf-total><input type="checkbox" name="total" value="1"> Resgatei tudo</label>
+      <label class="chk fld-wide" data-rf="mov" data-rf-total><input type="checkbox" name="total" value="1"> ${deb ? `Todas (${qtd(p.quantidade)})` : "Resgatei tudo"}</label>
       <div class="lc-conta" id="lc-conta" data-rf="mov"></div>
       <label class="fld fld-wide" data-rf="dados"><span>Indexador</span><select name="indexador">${[["", "Não informar"], ["SELIC", "Selic"], ["CDI", "% do CDI"], ["IPCA", "IPCA +"], ["PRE", "Prefixado"]].map(([v, t]) => `<option value="${v}" ${String(p.indexador || "").toUpperCase() === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="fld fld-wide" data-rf="dados"><span>Taxa ao ano (6,5 ou 110 para % do CDI)</span><input name="taxa_anual" type="number" step="any" inputmode="decimal" value="${p.taxa_anual ?? ""}"></label>
@@ -350,7 +359,7 @@
           dlg.querySelectorAll("[data-rf]").forEach((x) => { x.hidden = (x.dataset.rf === "dados") !== (tipo === "dados"); });
           dlg.querySelector("[data-rf-total]").hidden = tipo !== "resgate";
           if (p.titulo) for (const k of ["indexador", "data_vencimento"]) { form[k].disabled = true; form[k].closest(".fld").hidden = true; }   // vêm do Tesouro
-          dlg.querySelector("#rf-valor-rotulo").textContent = tipo === "cotas" ? "Cotas no extrato" : "Valor, em R$";
+          dlg.querySelector("#rf-valor-rotulo").textContent = tipo === "cotas" ? "Cotas no extrato" : deb ? "Valor total, em R$" : "Valor, em R$";
           form.valor.placeholder = tipo === "cotas" ? "1.234,567890" : "1.000,00";
           if (tipo === "cotas") {
             const v = num(form.valor.value);
@@ -363,6 +372,17 @@
             return;
           }
           const total = tipo === "resgate" && form.total.checked;
+          if (deb) {
+            form.quantidade.closest(".fld").hidden = total;
+            const q0 = Number(p.quantidade), q = total ? q0 : Number(form.quantidade.value) || 0, q1 = tipo === "resgate" ? q0 - q : q0 + q, v = num(form.valor.value);
+            dlg.querySelector("#lc-conta").innerHTML = `
+              <div><small>Hoje</small><b class="num">${qtd(q0)}</b><span class="num">vale ${brl(p.valor)}</span></div>
+              <i aria-hidden="true">→</i>
+              <div class="${q1 < 0 ? "lc-erro" : ""}"><small>Depois</small><b class="num">${q1 < 0 ? "—" : qtd(q1)}</b><span class="num">${q1 < 0 ? `você tem ${qtd(q0)}` : q1 === 0 ? "sai da carteira" : "debêntures"}</span></div>
+              <p class="lc-res"><span>Preço de cada uma</span><b class="num">${q > 0 && v > 0 ? brl(v / q) : "—"}</b></p>`;
+            form.querySelector('button[type="submit"]').textContent = tipo === "resgate" ? "Lançar venda" : "Lançar compra";
+            return;
+          }
           // no fundo, o resgate leva o custo na proporção das cotas; na renda fixa, o valor recebido inteiro
           const v = num(form.valor.value), depois = total ? 0 : tipo === "resgate" ? (fundo ? (v < p.valor ? aplicado * (1 - v / p.valor) : -1) : aplicado - v) : aplicado + v, passou = depois < -0.005;
           dlg.querySelector("#lc-conta").innerHTML = `
@@ -379,20 +399,22 @@
           dlg.querySelectorAll("[data-lc]").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", x === b); });
           pinta();
         });
-        if (p.rf_vencido && tipo === "resgate") { form.total.checked = true; form.valor.value = Number(p.valor).toFixed(2); form.data.value = p.data_vencimento.slice(0, 10); }
+        if (p.rf_vencido && tipo === "resgate" && !deb) { form.total.checked = true; form.valor.value = Number(p.valor).toFixed(2); form.data.value = p.data_vencimento.slice(0, 10); }
         form.addEventListener("input", pinta); pinta();
       },
       aoEnviar: async (v, dlg) => {
         if (v.tipo !== "resgate") delete v.total;   // marcado e depois trocado para "Apliquei mais"
+        let r;
         if (v.tipo === "dados") {
-          const r = await post("/api/ativos/editar", { id: v.id, quantidade: p.quantidade, preco_medio: p.preco_medio, indexador: v.indexador, taxa_anual: v.taxa_anual, data_aplicacao: v.data_aplicacao, data_vencimento: v.data_vencimento });
+          r = await post("/api/ativos/editar", { id: v.id, quantidade: p.quantidade, preco_medio: p.preco_medio, indexador: v.indexador, taxa_anual: v.taxa_anual, data_aplicacao: v.data_aplicacao, data_vencimento: v.data_vencimento });
           if (!r.ok) { dlg.erro(r.erro || "Não deu para salvar."); return false; }
           window.toast?.(`Dados de ${p.ticker} salvos.`, "ok");
         } else {
-          const r = await post("/api/carteira/renda-fixa/movimentar", v);
+          r = await post("/api/carteira/renda-fixa/movimentar", v);
           if (!r.ok) { dlg.erro(r.erro || "Não deu para lançar."); return false; }
-          window.toast?.(r.zerou ? `${p.ticker} resgatado por inteiro e fora da carteira.` : v.tipo === "cotas" ? `Cotas de ${p.ticker} acertadas pelo extrato.` : `${v.tipo === "resgate" ? "Resgate lançado" : "Aplicação lançada"}. Aplicado agora: ${brl(r.aplicado)}.`, "ok");
+          window.toast?.(r.zerou ? `${p.ticker} resgatado por inteiro e fora da carteira.` : deb ? `${v.tipo === "resgate" ? "Venda" : "Compra"} de ${p.ticker} lançada. Aplicado agora: ${brl(r.aplicado)}.` : v.tipo === "cotas" ? `Cotas de ${p.ticker} acertadas pelo extrato.` : `${v.tipo === "resgate" ? "Resgate lançado" : "Aplicação lançada"}. Aplicado agora: ${brl(r.aplicado)}.`, "ok");
         }
+        if (r?.aviso) window.toast?.(r.aviso, "info", 12000);
         carregar(); carregarEstado();
       },
     });
@@ -573,6 +595,7 @@
     const lb = ev.target.closest("[data-lobos]");
     if (lb && lb.closest("#cart-avancada") && window.AtivoPagina) { window.AtivoPagina.abrir(lb.dataset.lobos, "lobos"); return; }
     const ab = ev.target.closest("[data-abrir]");
+    if (ab?.dataset.titulo?.startsWith("debentures:") && window.Debentures) { window.Debentures.abrir(ab.dataset.titulo.slice(11)); return; }
     if (ab?.dataset.titulo?.startsWith("fundos:") && window.Fundos) { window.Fundos.abrir(ab.dataset.titulo.slice(7)); return; }
     if (ab?.dataset.titulo?.startsWith("tesouro:") && window.Tesouro) { window.Tesouro.abrir(ab.dataset.titulo.slice(8)); return; }
     if (ab && ab.closest("#cart-avancada") && window.AtivoPagina) { window.AtivoPagina.abrir(ab.dataset.abrir); return; }

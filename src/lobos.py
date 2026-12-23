@@ -9,6 +9,7 @@ from dados import carregar_serie_precos, registrar_snapshot_patrimonio
 from lobos_v2 import filosofias_qualitativas
 from classes_carteira import classe_de_risco
 from tesouro import avaliador, eh_tesouro, vencimento
+import debentures_carteira
 import fundos_carteira
 
 CLASSES_ROTULO = {
@@ -61,10 +62,11 @@ def _curva_rf(ativo: dict, tranches: list[tuple[str, float]], selic: float, ipca
 
 def valor_rf_por_dia(ativo: dict, selic: float, ipca: float, db_path: str | None = None):
     """Função dia -> valor da aplicação naquele dia, ou None antes dela. Mesma conta do patrimônio de hoje."""
-    fundo = ativo["classe"] == "fundo"
-    tranches = [(ativo["data_aplicacao"], ativo["investido"])] if fundo else _tranches_rf(ativo, float(ativo.get("investido") or 0), db_path)
+    fundo, deb = ativo["classe"] == "fundo", debentures_carteira.eh_debenture(ativo)
+    tranches = ([(ativo["data_aplicacao"], ativo["investido"])] if fundo else debentures_carteira.tranches(ativo, ativo["investido"], db_path) if deb
+                else _tranches_rf(ativo, float(ativo.get("investido") or 0), db_path))
     primeira = min((str(d)[:10] for d, _ in tranches if d), default="")
-    mercado = (fundos_carteira.avaliador(ativo, db_path) if fundo else avaliador(ativo, tranches, db_path)) if ((ativo.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("valor_mercado") is not None else None
+    mercado = (fundos_carteira.avaliador(ativo, db_path) if fundo else debentures_carteira.avaliador(ativo, db_path) if deb else avaliador(ativo, tranches, db_path)) if deb or ((ativo.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("valor_mercado") is not None else None
 
     def no_dia(dia) -> float | None:
         if not primeira or dia.isoformat() < primeira:
@@ -120,7 +122,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
 
     for r in rows:
         d = dict(r)
-        fundo = fundos_carteira.eh_fundo(d)
+        fundo, deb = fundos_carteira.eh_fundo(d), debentures_carteira.eh_debenture(d)
         if fundo:
             d["classe"] = "fundo"
         d = enriquecer_ativo(d, db_path=db_path)
@@ -132,7 +134,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
 
         if d["classe"] in ("renda_fixa", "fundo"):
             dia = _parse_date(d.get("data_aplicacao"))   # cadastro antigo pode ter 01/01/2025; daqui em diante, só 2025-01-01
-            d["data_aplicacao"], d["data_vencimento"] = dia.isoformat() if dia else "", vencimento(d, db_path)
+            d["data_aplicacao"], d["data_vencimento"] = dia.isoformat() if dia else "", debentures_carteira.fim(d) if deb else vencimento(d, db_path)
             rf = avaliar_renda_fixa(
                 capital_investido=investido,
                 indexador=d.get("indexador") or "PRE",
@@ -147,7 +149,8 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
             )
             # quanto R$ 1 da primeira aplicação vale hoje; sobre R$ 1 milhão, para o centavo arredondado não pesar
             rf["indice_curva"] = _curva_rf(d, [(d["data_aplicacao"], 1e6)], selic, ipca, db_path=db_path) / 1e6
-            tranches = [(d["data_aplicacao"], investido)] if fundo else _tranches_rf(d, investido, db_path)
+            tranches = ([(d["data_aplicacao"], investido)] if fundo else debentures_carteira.tranches(d, investido, db_path) if deb
+                        else _tranches_rf(d, investido, db_path))
             if len(tranches) > 1:
                 rf["valor_curva"] = round(_curva_rf(d, tranches, selic, ipca, db_path=db_path), 2)
                 rf["rendimento_curva_rs"] = round(rf["valor_curva"] - investido, 2)
@@ -174,11 +177,16 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 if mm.get("valor_mercado") is not None:
                     valor_atual, investido = mm["valor_mercado"], mm["aplicado"]
                     d["origem_preco"], d["status_preco"] = f"Cota da CVM de {mm['data_preco'][8:10]}/{mm['data_preco'][5:7]}", "OBSERVADO"
+            if deb:
+                rf["mercado"] = mm = debentures_carteira.avaliador(d, db_path)(date.today())
+                if mm.get("valor_mercado") is not None:
+                    valor_atual, investido = mm["valor_mercado"], mm["aplicado"]
+                    d["origem_preco"], d["status_preco"] = f"{mm['fonte']} de {mm['data_preco'][8:10]}/{mm['data_preco'][5:7]}", "OBSERVADO"
             # líquido se resgatasse hoje: IOF até o 29º dia e IR regressivo de cada aporte pela idade dele
             # (LCI, LCA, CRI, CRA, LIG, debênture incentivada e poupança: isentos de IR)
             try:
                 from renda_fixa import imposto_no_resgate, isento_de_ir
-                isento = isento_de_ir(d.get("ticker"), d.get("nome"))
+                isento = isento_de_ir(d["setor"]) if deb else isento_de_ir(d.get("ticker"), d.get("nome"))
                 hoje_d = date.fromisoformat(d["data_vencimento"]) if rf["vencido"] else date.today()   # venceu: a faixa parou ali
                 positivos = [(dia, v) for dia, v in tranches if v > 0 and dia]
                 ganho_total = valor_atual - investido

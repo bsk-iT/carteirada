@@ -45,7 +45,7 @@ def _tabela(c) -> None:
 
 
 def eh_tesouro(ativo: dict) -> bool:
-    if str(ativo.get("titulo") or "").startswith("fundos:"):   # "BB TESOURO SELIC FIF" é fundo, não título
+    if ativo.get("titulo") and not ativo["titulo"].startswith("tesouro:"):   # "BB TESOURO SELIC FIF" é fundo, não título
         return False
     return (ativo.get("classe") == "renda_fixa"
             and (str(ativo.get("titulo") or "").startswith("tesouro:") or "TESOURO" in str(ativo.get("ticker") or "").upper() or "TESOURO" in str(ativo.get("nome") or "").upper()))

@@ -20,6 +20,7 @@ from datetime import date
 
 import fundos
 from db import agora_iso, conectar
+from lancamentos import _invalidar, _num, encerrar, movimentos_da_aplicacao
 
 PREFIXO = "fundos:"
 FONTE = "CVM (cota diária do fundo)"
@@ -56,17 +57,6 @@ def _cadastro(chave: str) -> dict | None:
 
 
 # ------------------------------------------------------------------ cotas e custo
-def _movimentos(ativo, db_path=None) -> list[dict]:
-    """Lançamentos desta posição em ordem. Os de uma posição anterior do mesmo fundo, já encerrada, ficam de fora."""
-    tk = ativo["ticker"].upper()
-    with conectar(db_path) as c:
-        movs = [dict(r) for r in c.execute(
-            "SELECT id, data, tipo, quantidade, preco_unitario FROM movimentacoes WHERE UPPER(ticker) = ? AND tipo IN ('aporte', 'resgate', 'cotas') "
-            "AND criado_em >= ? AND id > (SELECT COALESCE(MAX(id), 0) FROM movimentacoes WHERE UPPER(ticker) = ? AND observacao = 'resgate total')",
-            (tk, ativo["criado_em"] or "", tk))]
-    return sorted(movs, key=lambda m: (m["data"], m["id"]))   # no mesmo dia, as cotas do extrato contam só o que já estava lançado
-
-
 def _cota(dias: list[str], cotas: list[float], dia: str) -> tuple[str, float]:
     """Cota que converte o pedido feito em `dia`: a do dia ou do próximo dia útil; se a CVM ainda não publicou, a última."""
     i = min(bisect.bisect_left(dias, dia), len(dias) - 1)
@@ -109,7 +99,7 @@ def _em(estados: list, dia: str) -> tuple[float, float]:
 def posicao_em(ativo, dia: str, db_path=None) -> tuple[float, float] | None:
     """(cotas, custo) no fim do dia, ou None sem as cotas da CVM no computador."""
     dias, cotas = fundos.serie(ativo["titulo"][len(PREFIXO):])
-    return _em(_estados(_movimentos(ativo, db_path), dias, cotas), dia) if dias else None
+    return _em(_estados(movimentos_da_aplicacao(ativo, db_path), dias, cotas), dia) if dias else None
 
 
 def _come_cotas_ate(dia: str) -> str:
@@ -137,7 +127,7 @@ def avaliador(ativo, db_path=None):
     if not dias:
         return lambda dia: {"motivo": SEM_BASE}
     cad = _cadastro(chave) or {}
-    movs = _movimentos(ativo, db_path)
+    movs = movimentos_da_aplicacao(ativo, db_path)
     estados = _estados(movs, dias, cotas)
     come = tem_come_cotas(ativo["nome"], ativo["setor"], cad.get("previdencia"))
 
@@ -235,10 +225,9 @@ def cadastrar(chave: str, data: str, valor, cotas_extrato="", db_path=None) -> d
     return {**out, "ticker": tk, "cotas": n or round(v / cota, 8), "total": bool(tem_cotas), "somou_fundo": bool(ja), "aplicado": r["aplicado"]}
 
 
-def movimentar(ativo, tipo: str, valor, data: str = "", total: bool = False, db_path=None) -> dict:
+def movimentar(ativo, tipo: str, valor, data: str = "", total: bool = False, db_path=None, _quantidade=None) -> dict:
     """Aplicar mais, resgatar ou acertar as cotas pelo extrato (`tipo` = cotas, `valor` = quantidade de cotas)."""
     from dividendos import registrar_movimentacao
-    from lancamentos import RESGATE_TOTAL, _num
     tk = ativo["ticker"]
     v = _numero(valor)
     if tipo not in ("aporte", "resgate", "cotas"):
@@ -248,16 +237,13 @@ def movimentar(ativo, tipo: str, valor, data: str = "", total: bool = False, db_
     dia, erro = _dia_valido(data or date.today().isoformat())
     if erro:
         return {"ok": False, "erro": erro}
-    movs = _movimentos(ativo, db_path)
+    movs = movimentos_da_aplicacao(ativo, db_path)
     if tipo != "aporte" and movs and dia < movs[0]["data"]:
         return {"ok": False, "erro": f"A primeira aplicação neste fundo é de {_br(movs[0]['data'])}. Confira a data."}
     if tipo == "resgate" and total and movs and dia < movs[-1]["data"]:
         return {"ok": False, "erro": f"Há um lançamento neste fundo em {_br(movs[-1]['data'])}, depois dessa data. Confira a data ou apague o lançamento."}
     if tipo == "resgate" and total:
-        with conectar(db_path) as c:
-            c.execute("DELETE FROM ativos WHERE id = ?", (ativo["id"],))
-        registrar_movimentacao(tk, dia, "resgate", 1, v, observacao=RESGATE_TOTAL, db_path=db_path)
-        return {"ok": True, "ticker": tk, "aplicado": 0.0, "zerou": True}
+        return encerrar(ativo, dia, v, db_path=db_path)
     dias, cotas = fundos.serie(ativo["titulo"][len(PREFIXO):])
     if not dias:
         return {"ok": False, "erro": SEM_BASE}
@@ -280,7 +266,7 @@ def refazer(ativo_id: int, db_path=None) -> dict:
     with conectar(db_path) as c:
         a = c.execute("SELECT * FROM ativos WHERE id = ?", (ativo_id,)).fetchone()
     custo = 0.0
-    movs = _movimentos(a, db_path)
+    movs = movimentos_da_aplicacao(a, db_path)
     pos = posicao_em(a, "9999", db_path) if movs else None
     with conectar(db_path) as c:
         if not any(m["tipo"] == "aporte" for m in movs):
@@ -288,16 +274,8 @@ def refazer(ativo_id: int, db_path=None) -> dict:
         elif pos or not any(m["tipo"] == "resgate" for m in movs):   # sem as cotas da CVM e sem resgate, o custo é a soma do que foi aplicado
             custo = round(pos[1] if pos else sum(m["quantidade"] * m["preco_unitario"] for m in movs if m["tipo"] == "aporte"), 2)
             c.execute("UPDATE ativos SET preco_medio = ?, data_aplicacao = ? WHERE id = ?", (custo, movs[0]["data"], ativo_id))
-    from lancamentos import _invalidar
     _invalidar()
     return {"aplicado": custo}
-
-
-def lancamento_apagado(ticker: str, db_path=None) -> None:
-    with conectar(db_path) as c:
-        a = c.execute("SELECT id FROM ativos WHERE UPPER(ticker) = ? AND titulo LIKE 'fundos:%'", (ticker.upper(),)).fetchone()
-    if a:
-        refazer(a["id"], db_path)
 
 
 def sincronizar(db_path=None) -> dict:
@@ -313,9 +291,10 @@ def sincronizar(db_path=None) -> dict:
 
 def bem(ativo, ano: int) -> dict | None:
     """Linha de Bens e Direitos: custo das cotas em 31/12 (grupo 07, fundos)."""
-    atual, anterior = (posicao_em(ativo, f"{a}-12-31") for a in (ano, ano - 1))
-    if atual is None:   # sem a base no computador: o último custo calculado
-        atual, anterior = (((0.0, float(ativo["preco_medio"] or 0)) if (ativo["data_aplicacao"] or "") <= f"{a}-12-31" else (0.0, 0.0)) for a in (ano, ano - 1))
+    fim = ativo.get("encerrado_em") or "9999"
+    atual, anterior = (posicao_em(ativo, f"{a}-12-31") if f"{a}-12-31" < fim else (0.0, 0.0) for a in (ano, ano - 1))
+    if None in (atual, anterior):   # sem a base no computador: o último custo calculado
+        atual, anterior = (((0.0, float(ativo["preco_medio"] or 0)) if (ativo["data_aplicacao"] or "") <= f"{a}-12-31" < fim else (0.0, 0.0)) for a in (ano, ano - 1))
     if not atual[1] and not anterior[1]:
         return None
     chave = ativo["titulo"][len(PREFIXO):]

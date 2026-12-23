@@ -2323,13 +2323,28 @@ window.acaoRapidaAtivo = async (acao, ticker) => {
 // Busca Global Instantanea com navegacao por teclado e menu limpo (V3.3)
 let _gsTimer = null;
 let _gsIdx = -1;
+let _gsSeq = 0;
 let _gsResultados = [];
 const _gsInput = document.getElementById("global-search");
 const _gsDD = document.getElementById("global-search-dd");
 if (_gsInput && _gsDD) {
   const atualizarDestaqueKb = () => {
-    _gsDD.querySelectorAll(".gs-item").forEach((el, i) => el.classList.toggle("kb-active", i === _gsIdx));
+    _gsDD.querySelectorAll(".gs-item").forEach((el, i) => { el.classList.toggle("kb-active", i === _gsIdx); if (i === _gsIdx) el.scrollIntoView({ block: "nearest" }); });
   };
+  // Tesouro, cripto, fundos, debêntures, CRI e CRA: não têm código na bolsa, cada um abre na ficha da própria aba
+  const OUTROS = { tesouro: ["Tesouro Direto", () => window.Tesouro], cripto: ["Cripto", () => window.Cripto], fundos: ["Fundos de investimento", () => window.Fundos],
+    debentures: ["Debêntures", () => window.Debentures], credito: ["CRI e CRA", () => window.Credito] };
+  const abrirOutro = (aba, id) => { _gsDD.classList.add("hidden"); OUTROS[aba][1]()?.abrir(id); };
+  const outroHtml = (g) => `<div class="gs-grupo" data-gs-grupo="${g.aba}">${OUTROS[g.aba][0]}<span class="muted">${g.total > g.itens.length ? `${g.itens.length} de ${fmtNum(g.total, 0)}` : ""}</span></div>` + g.itens.map((x) => `
+    <div class="gs-item" data-gs-aba="${g.aba}" data-gs-id="${esc(x.id)}"><div style="flex:1;min-width:0">${x.codigo ? `<strong>${esc(x.codigo)}</strong> <span class="muted">${esc(x.nome)}</span>` : `<strong>${esc(x.nome)}</strong>`}
+      ${x.detalhe ? `<div class="muted" style="font-size:12px">${esc(x.detalhe)}</div>` : ""}</div>
+      ${x.preco != null ? `<div class="num" style="white-space:nowrap"><strong>${x.preco < 1 ? "R$ " + Number(x.preco).toLocaleString("pt-BR", { maximumSignificantDigits: 4 }) : fmtBRL(x.preco)}</strong><div class="${(x.variacao_pct || 0) >= 0 ? "pos" : "neg"}" style="font-size:12px">${x.variacao_pct != null ? fmtNum(x.variacao_pct, 2) + "%" : ""}</div></div>` : ""}</div>`).join("");
+  _gsDD.addEventListener("click", (e) => {
+    const it = e.target.closest("[data-gs-aba]");
+    if (it) return abrirOutro(it.dataset.gsAba, it.dataset.gsId);
+    const ir = e.target.closest("[data-gs-ir]");
+    if (ir) _gsDD.scrollTop = _gsDD.querySelector(`[data-gs-grupo="${ir.dataset.gsIr}"]`).offsetTop - _gsDD.querySelector(".gs-atalhos").offsetHeight;
+  });
   _gsInput.addEventListener("keydown", (e) => {
     if (_gsDD.classList.contains("hidden") || !_gsResultados.length) return;
     if (e.key === "ArrowDown") {
@@ -2342,26 +2357,35 @@ if (_gsInput && _gsDD) {
       atualizarDestaqueKb();
     } else if (e.key === "Enter" && _gsIdx >= 0 && _gsResultados[_gsIdx]) {
       e.preventDefault();
-      definirAtivoContexto(_gsResultados[_gsIdx].ticker);
-      acaoRapidaAtivo("raiox", _gsResultados[_gsIdx].ticker);
+      const r = _gsResultados[_gsIdx];
+      if (r.aba) return abrirOutro(r.aba, r.id);
+      definirAtivoContexto(r.ticker);
+      acaoRapidaAtivo("raiox", r.ticker);
     } else if (e.key === "Escape") {
       _gsDD.classList.add("hidden");
     }
   });
   _gsInput.addEventListener("input", () => {
     clearTimeout(_gsTimer);
-    const q = _gsInput.value.trim();
-    if (!q) { _gsDD.classList.add("hidden"); _gsResultados = []; _gsIdx = -1; return; }
-    _gsTimer = setTimeout(async () => {
-      const r = await fetch(`/api/mercado/buscar?q=${encodeURIComponent(q)}&limite=10`);
-      const d = await r.json();
-      const itens = d.itens || [];
-      _gsResultados = itens;
-      _gsIdx = itens.length ? 0 : -1;
-      if (!itens.length) {
-        _gsDD.innerHTML = `<div class="muted" style="padding:10px;font-size:12px">Nenhum ativo encontrado para "${esc(q)}" (${d.tempo_ms} ms).</div>`;
+    const q = _gsInput.value.trim(), seq = ++_gsSeq;
+    _gsResultados = []; _gsIdx = -1; atualizarDestaqueKb();   // Enter não abre resultado do texto anterior
+    if (!q) { _gsDD.classList.add("hidden"); return; }
+    const buscar = async (tentativa = 0) => {
+      const [d, o] = await Promise.all([`/api/mercado/buscar?q=${encodeURIComponent(q)}&limite=10`, `/api/mercado/buscar-outros?q=${encodeURIComponent(q)}`]
+        .map((u) => fetch(u).then((r) => r.json()).catch(() => null)));
+      if (seq !== _gsSeq) return;   // a pessoa já digitou outra coisa
+      const grupos = o?.grupos || [], antes = grupos.filter((g) => g.forte), depois = grupos.filter((g) => !g.forte);
+      const itens = (d?.itens || []).slice(0, grupos.length ? 6 : 10);   // sobra lugar para as outras classes aparecerem
+      const plano = (gs) => gs.flatMap((g) => g.itens.map((x) => ({ aba: g.aba, id: x.id })));
+      const chave = (x) => x && (x.aba ? x.aba + x.id : x.ticker), marcado = chave(_gsResultados[_gsIdx]);   // grupo novo não troca o que está marcado
+      _gsResultados = [...plano(antes), ...itens, ...plano(depois)];
+      _gsIdx = _gsResultados.length ? Math.max(0, _gsResultados.findIndex((x) => chave(x) === marcado)) : -1;
+      const lendo = o?.preparando && tentativa < 15;
+      const nota = lendo ? '<div class="muted gs-nota">Lendo Tesouro, cripto e crédito privado…</div>' : "";
+      if (!_gsResultados.length) {
+        _gsDD.innerHTML = nota || `<div class="muted gs-nota">Nenhum ativo encontrado para "${esc(q)}".</div>`;
       } else {
-        _gsDD.innerHTML = `<div class="muted" style="padding:4px 8px;font-size:12px">${d.total_encontrados} resultado(s) em ${d.tempo_ms} ms · ↑↓ navegar · Enter abre o ativo</div>` + itens.map((x, idx) => `<div class="gs-item${idx === 0 ? " kb-active" : ""}">
+        const bolsa = !itens.length ? "" : `<div class="gs-grupo" data-gs-grupo="bolsa">Bolsa<span class="muted">${d.total_encontrados > itens.length ? `${itens.length} de ${fmtNum(d.total_encontrados, 0)}` : ""}</span></div>` + itens.map((x) => `<div class="gs-item">
           <div style="flex:1;min-width:0">
             <div onclick="definirAtivoContexto('${esc(x.ticker)}');acaoRapidaAtivo('raiox','${esc(x.ticker)}')" style="cursor:pointer">
               <strong>${esc(x.ticker)}</strong> <span class="muted">${esc(x.nome)}</span>
@@ -2386,10 +2410,15 @@ if (_gsInput && _gsDD) {
             <div class="${(x.variacao_pct || 0) >= 0 ? "pos" : "neg"}" style="font-size:12px">${x.variacao_pct != null ? fmtNum(x.variacao_pct, 2) + "%" : ""}</div>
           </div>
         </div>`).join("");
+        const partes = [...antes.map((g) => [g.aba, OUTROS[g.aba][0], g.total]), ...(itens.length ? [["bolsa", "Bolsa", d.total_encontrados]] : []), ...depois.map((g) => [g.aba, OUTROS[g.aba][0], g.total])];
+        _gsDD.innerHTML = (partes.length > 1 ? `<div class="gs-atalhos">${partes.map(([k, nome, total]) => `<button type="button" class="gs-act-btn" data-gs-ir="${k}">${nome} ${fmtNum(total, 0)}</button>`).join("")}</div>` : '<div class="muted gs-nota">↑↓ navegar · Enter abre o ativo</div>') + antes.map(outroHtml).join("") + bolsa + depois.map(outroHtml).join("") + nota;
+        atualizarDestaqueKb();
       }
-      _gsDD.classList.remove("hidden");
+      if (!tentativa) _gsDD.classList.remove("hidden");
       window.aoBuscarGlobal?.(q, _gsDD);   // orçamento: atalho "Buscar no orçamento" no fim da lista
-    }, 120);
+      if (lendo && !_gsDD.classList.contains("hidden")) _gsTimer = setTimeout(() => buscar(tentativa + 1), 1500);
+    };
+    _gsTimer = setTimeout(buscar, 120);
   });
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-box")) _gsDD.classList.add("hidden");

@@ -653,6 +653,9 @@ class Handler(BaseHTTPRequestHandler):
                 escopo=(qs.get("escopo") or ["mercado"])[0],
                 limite=int((qs.get("limite") or ["30"])[0]),
             ))
+        if p == "/api/mercado/buscar-outros":
+            import busca_geral
+            return self._send_json(busca_geral.buscar((qs.get("q") or [""])[0].strip()[:120]))
         if p == "/api/mercado/favoritos":
             return self._send_json({"ok": True, "favoritos": listar_favoritos()})
         if p == "/api/radar/inteligente":

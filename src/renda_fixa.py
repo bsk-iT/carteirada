@@ -272,10 +272,13 @@ def avaliar_renda_fixa(
     """
     hoje = data_ref or date.today()
     idx = (indexador or "PRE").strip().upper()
+    d_venc = _parse_date(data_vencimento)
+    vencido = bool(d_venc and d_venc <= hoje)
+    if vencido:
+        hoje = d_venc   # venceu: o dinheiro foi pago e parou de render
     taxa_dec, formula_taxa = calcular_taxa_efetiva_aa(idx, taxa_anual, selic_aa, ipca_12m)
 
     d_apl = _parse_date(data_aplicacao)
-    d_venc = _parse_date(data_vencimento)
 
     # 1) Marcacao na curva desde a aplicacao (prioriza serie historica real por competencia!)
     if d_apl and d_apl < hoje:
@@ -357,6 +360,7 @@ def avaliar_renda_fixa(
 
     return {
         "indexador": idx,
+        "vencido": vencido,
         "taxa_efetiva_aa": round(taxa_dec * 100.0, 2),
         "formula_taxa": formula_taxa,
         "dias_uteis_corridos": du_corridos,

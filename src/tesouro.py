@@ -12,9 +12,13 @@ atualizado a cada dia útil com o fechamento da manhã). Uma linha por título p
 Quantos títulos a pessoa tem sai do que ela aplicou e de quando: R$ aplicados ÷ PU de compra do dia da aplicação,
 somando os aportes e tirando os resgates (R$ resgatados ÷ PU de venda do dia). Assim funciona igual para quem
 cadastrou "1 × R$ 15.000" e para quem cadastrou "2,35 títulos × PU pago".
+
+Título que paga juros no caminho cai de preço no dia do pagamento. O que já foi pago entra no resultado, não no patrimônio:
+o dinheiro saiu do título e foi para a conta da corretora.
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import io
 import re
@@ -42,7 +46,7 @@ def _tabela(c) -> None:
 
 def eh_tesouro(ativo: dict) -> bool:
     return (ativo.get("classe") == "renda_fixa"
-            and ("TESOURO" in str(ativo.get("ticker") or "").upper() or "TESOURO" in str(ativo.get("nome") or "").upper()))
+            and (str(ativo.get("titulo") or "").startswith("tesouro:") or "TESOURO" in str(ativo.get("ticker") or "").upper() or "TESOURO" in str(ativo.get("nome") or "").upper()))
 
 
 def tem_tesouro_na_carteira(db_path: str | None = None) -> bool:
@@ -134,10 +138,20 @@ def _tipo(nome: str, indexador: str) -> list[str]:
 
 def achar_titulo(ativo: dict, db_path: str | None = None) -> tuple[str, str] | None:
     """(tipo, vencimento) do título do Tesouro Direto que corresponde à aplicação."""
+    titulo = str(ativo.get("titulo") or "")
+    if titulo.startswith("tesouro:"):   # escolhido na lista: não depende do nome
+        import titulos_publicos
+        chave = titulos_publicos._chave(titulo[8:])
+        with conectar(db_path) as c:
+            _tabela(c)
+            tem = chave and c.execute("SELECT 1 FROM tesouro_precos WHERE tipo = ? AND vencimento = ? LIMIT 1", chave).fetchone()
+        return chave if tem else None
     tipos = _tipo(ativo.get("nome") or ativo.get("ticker") or "", ativo.get("indexador") or "")
     if not tipos:
         return None
-    venc = str(ativo.get("data_vencimento") or "")[:10]
+    from renda_fixa import _parse_date
+    d = _parse_date(ativo.get("data_vencimento"))
+    venc = d.isoformat() if d else ""
     with conectar(db_path) as c:
         _tabela(c)
         for t in tipos:
@@ -155,44 +169,151 @@ def achar_titulo(ativo: dict, db_path: str | None = None) -> tuple[str, str] | N
     return None
 
 
-def _pu(c, tipo: str, venc: str, dia: str, campo: str):
-    r = c.execute(f"SELECT {campo}, data FROM tesouro_precos WHERE tipo = ? AND vencimento = ? AND data <= ? "
-                  f"AND {campo} > 0 ORDER BY data DESC LIMIT 1", (tipo, venc, dia)).fetchone()
-    return (float(r[0]), r[1]) if r else (None, None)
+def vencimento(ativo: dict, db_path: str | None = None) -> str:
+    """Vencimento ISO da aplicação, ou "". No Tesouro, o oficial do título reconhecido vale mais que o digitado."""
+    from renda_fixa import _parse_date
+    titulo = achar_titulo(ativo, db_path) if eh_tesouro(ativo) else None
+    d = _parse_date(ativo.get("data_vencimento"))
+    return titulo[1] if titulo else d.isoformat() if d else ""
 
 
-def valor_a_mercado(ativo: dict, tranches: list[tuple[str, float]], db_path: str | None = None,
-                    hoje: date | None = None) -> dict:
-    """tranches: [(data ISO, valor em R$)], positivo = aplicação/aporte, negativo = resgate.
-    Devolve {"valor_mercado", "titulos", "pu_venda", "data_preco", "titulo"} ou {"motivo"} quando não dá para calcular."""
+DIAS_SEM_PRECO = 10   # o arquivo para poucos dias antes do vencimento (7 no máximo, fora um título de 2013); mais que isso é buraco
+
+
+def _br(dia: str) -> str:
+    return f"{dia[8:10]}/{dia[5:7]}/{dia[:4]}"
+
+
+def avaliador(ativo: dict, tranches: list[tuple[str, float]], db_path: str | None = None):
+    """Lê os preços uma vez e devolve a função dia -> valor a mercado naquele dia. O patrimônio de hoje e o gráfico do
+    passado usam esta mesma conta: com duas contas diferentes, o último ponto do gráfico daria um salto que não houve.
+    tranches: [(data ISO, valor em R$)], positivo = aplicação/aporte, negativo = resgate."""
     tit = achar_titulo(ativo, db_path)
     if not tit:
         with conectar(db_path) as c:
             _tabela(c)
             vazio = c.execute("SELECT 1 FROM tesouro_precos LIMIT 1").fetchone() is None
-        return {"motivo": "Os preços do Tesouro ainda não chegaram." if vazio else
-                "Não achei esse título no Tesouro Direto: confira o nome (ex.: Tesouro IPCA+ 2035) e o vencimento."}
+        motivo = ("Os preços do Tesouro ainda não chegaram." if vazio else
+                  "Não achei esse título no Tesouro Direto: confira o nome (ex.: Tesouro IPCA+ 2035) e o vencimento.")
+        return lambda dia: {"motivo": motivo}
+    import titulos_publicos as tp
     tipo, venc = tit
-    rotulo = f"{tipo} {venc[8:10]}/{venc[5:7]}/{venc[:4]}"
-    hoje_s = (hoje or date.today()).isoformat()
-    if venc <= hoje_s:
-        return {"motivo": f"{rotulo} já venceu: o Tesouro pagou o valor na conta.", "titulo": rotulo}
-    titulos = 0.0
+    rotulo = f"{tipo} {_br(venc)}"
     with conectar(db_path) as c:
-        for dia, valor in tranches:
-            if not dia:
-                return {"motivo": "Falta a data da aplicação: com ela dá para saber quantos títulos você comprou.", "titulo": rotulo}
-            pu, _ = _pu(c, tipo, venc, dia[:10], "pu_compra" if valor > 0 else "pu_venda")
-            if not pu:
-                return {"motivo": f"Sem preço do {rotulo} em {dia[8:10]}/{dia[5:7]}/{dia[:4]}.", "titulo": rotulo}
-            titulos += valor / pu
-        pu_hoje, data_preco = _pu(c, tipo, venc, hoje_s, "pu_venda")
-        taxa = c.execute("SELECT taxa_venda FROM tesouro_precos WHERE tipo = ? AND vencimento = ? AND data = ?",
-                         (tipo, venc, data_preco)).fetchone() if data_preco else None
-    if not pu_hoje:
-        return {"motivo": f"Sem preço de venda do {rotulo}.", "titulo": rotulo}
-    if titulos <= 0:
-        return {"motivo": "Os resgates passam do que foi aplicado: confira os lançamentos.", "titulo": rotulo}
-    return {"valor_mercado": round(titulos * pu_hoje, 2), "titulos": round(titulos, 4), "pu_venda": pu_hoje,
-            "data_preco": data_preco, "titulo": rotulo, "taxa_mercado_aa": float(taxa[0]) if taxa and taxa[0] is not None else None,
-            "fonte": FONTE}
+        linhas = c.execute("SELECT data, pu_compra, pu_venda, taxa_venda FROM tesouro_precos WHERE tipo = ? AND vencimento = ? "
+                           "ORDER BY data", (tipo, venc)).fetchall()
+    compra = [(r[0], float(r[1])) for r in linhas if r[1] and r[1] > 0]
+    venda = [(r[0], float(r[2]), r[3]) for r in linhas if r[2] and r[2] > 0]
+    dias_compra, dias_venda = [x[0] for x in compra], [x[0] for x in venda]
+    lotes, erro = [], ""   # (dia, títulos comprados ou vendidos)
+    for dia, valor in tranches:
+        dia = str(dia or "")[:10]
+        if not dia:
+            erro = "Falta a data da aplicação: com ela dá para saber quantos títulos você comprou."
+            break
+        tabela, dias = (compra, dias_compra) if valor > 0 else (venda, dias_venda)
+        i = bisect.bisect_right(dias, dia) - 1
+        if i < 0:
+            erro = f"Sem preço do {rotulo} em {_br(dia)}."
+            break
+        lotes.append((dia, valor / tabela[i][1]))
+    primeiro = min((d for d, _ in lotes), default="")
+    datas = tp.datas_de_pagamento(tipo, venc, venda[0][0], venda[-1][0]) if lotes and venda and not erro else []
+    niveis = tp._niveis("IGP-M" if tipo == IGPM else "IPCA") if datas and tipo != PRE_J else {}
+    # (dia, R$ por título, preço já sem esse pagamento); R$ None = falta o índice de inflação
+    pagos = [(d, tp._pagamento(tipo, venc, d, niveis), venda[bisect.bisect_left(dias_venda, d)][1]) for d in datas]
+
+    def no_dia(dia: date) -> dict:
+        d = dia.isoformat()
+        if erro:
+            return {"motivo": erro, "titulo": rotulo}
+        i = bisect.bisect_right(dias_venda, d) - 1
+        if i < 0:
+            return {"motivo": f"Sem preço de venda do {rotulo}.", "titulo": rotulo}
+        data_preco, pu, taxa = venda[i]
+        vencido = venc <= d
+        if vencido and (date.fromisoformat(venc) - date.fromisoformat(data_preco)).days > DIAS_SEM_PRECO:
+            return {"motivo": f"{rotulo} já venceu: o Tesouro pagou o valor na conta.", "titulo": rotulo, "vencido": True}
+        titulos = sum(q for x, q in lotes if x <= d)
+        if titulos <= 0:
+            return {"motivo": "Os resgates passam do que foi aplicado: confira os lançamentos.", "titulo": rotulo}
+        juros, fator, falta = 0.0, 1.0, ""
+        for x, v, sem_juros in pagos:
+            if x > data_preco:   # o preço ainda é de antes do pagamento, com os juros dentro
+                break
+            if v is None:
+                falta = falta or (x if x > primeiro else "")
+                continue
+            fator *= 1 + v / sem_juros
+            juros += v * max(0.0, sum(q for y, q in lotes if y < x))   # quem compra no dia do pagamento já paga o preço sem os juros
+        return {"valor_mercado": round(titulos * pu, 2), "titulos": round(titulos, 4), "pu_venda": pu, "data_preco": data_preco,
+                "titulo": rotulo, "taxa_mercado_aa": float(taxa) if taxa is not None and not vencido else None, "fonte": FONTE,
+                "vencido": vencido, "vencimento": venc, "paga_juros": tipo in (PRE_J, IPCA_J, IGPM, RENDA, EDUCA),
+                "juros_rs": round(juros, 2),
+                "cota": pu * fator,   # preço com os juros reinvestidos: mede a rentabilidade sem depender de quando a pessoa comprou
+                "juros_aviso": f"Falta a inflação para calcular o pagamento de {_br(falta)}." if falta else ""}
+    return no_dia
+
+
+def valor_a_mercado(ativo: dict, tranches: list[tuple[str, float]], db_path: str | None = None,
+                    hoje: date | None = None) -> dict:
+    """Devolve {"valor_mercado", "titulos", "pu_venda", "data_preco", "titulo", "juros_rs"...} ou {"motivo"} quando não dá para calcular."""
+    return avaliador(ativo, tranches, db_path)(hoje or date.today())
+
+
+# ------------------------------------------------------------------ cadastro pela lista
+INDEXADOR = {SELIC: "SELIC", IPCA_P: "IPCA", IPCA_J: "IPCA", RENDA: "IPCA", EDUCA: "IPCA", PRE_P: "PRE", PRE_J: "PRE", IGPM: "IGPM"}
+
+
+def cadastrar(id_: str, data: str, valor, db_path: str | None = None) -> dict:
+    """Põe na carteira um título escolhido na lista. Nome, taxa e vencimento vêm do Tesouro; a pessoa só diz quando e quanto.
+    Quem já tem o título faz um novo aporte nele."""
+    import titulos_publicos as tp
+    chave = tp._chave(str(id_ or "").strip().upper())
+    if not chave or chave[0] not in INDEXADOR:
+        return {"ok": False, "erro": "Escolha um título da lista."}
+    try:
+        v = float(str(valor).replace(",", "."))
+    except ValueError:
+        v = 0.0
+    if not 0 < v < 1e12:
+        return {"ok": False, "erro": "Informe quanto você aplicou, em reais."}
+    dia = str(data or "").strip()[:10]
+    try:
+        if date.fromisoformat(dia) > date.today():
+            return {"ok": False, "erro": "A data da aplicação está no futuro."}
+    except ValueError:
+        return {"ok": False, "erro": "Informe a data em que você aplicou: é dela que sai a quantidade de títulos."}
+    tipo, venc = chave
+    nome = tp._nome(tipo, venc)
+    if venc <= dia:
+        return {"ok": False, "erro": f"O {nome} venceu em {_br(venc)}: não dava para aplicar nele em {_br(dia)}."}
+    serie = (tp._precos() or {}).get(chave)
+    if not serie:
+        return {"ok": False, "erro": f"O Tesouro não mandou os preços do {nome} agora. Tente de novo em alguns minutos."}
+    linha = next((x for x in reversed(serie) if x[0] <= dia), None)   # fim de semana e feriado: o dia útil anterior
+    if not linha or not linha[3] or (date.fromisoformat(dia) - date.fromisoformat(linha[0])).days > DIAS_SEM_PRECO:
+        return {"ok": False, "erro": f"O {nome} não estava à venda em {_br(dia)}. Confira a data e o título."}
+    out = {"ok": True, "nome": nome, "titulos": round(v / linha[3], 4), "pu": linha[3], "dia_preco": linha[0], "taxa_texto": tp._texto(tipo, linha[1])}
+    titulo = f"tesouro:{tp.SIGLA[tipo]}-{venc.replace('-', '')}"
+    with conectar(db_path) as c:
+        # preços deste título já: a rotina baixa o arquivo inteiro em seguida, e até lá a tela mostraria valor sem mercado
+        _tabela(c)
+        c.executemany("INSERT OR IGNORE INTO tesouro_precos VALUES (?, ?, ?, ?, ?, ?, ?)", [(tipo, venc, *x) for x in serie])
+        posicoes = [dict(r) for r in c.execute("SELECT * FROM ativos WHERE classe = 'renda_fixa' AND COALESCE(exemplo, 0) = 0")]
+    ja = next((a for a in posicoes if eh_tesouro(a) and achar_titulo(a, db_path) == chave), None)   # inclui o cadastrado antes, pelo nome
+    if not ja:
+        with conectar(db_path) as c:
+            tk = f"{tp.SIGLA[tipo]}-{nome[-4:]}"
+            if c.execute("SELECT 1 FROM ativos WHERE UPPER(ticker) = ?", (tk,)).fetchone():
+                tk = f"TESOURO-{tp.SIGLA[tipo]}-{nome[-4:]}"   # o código é livre: a pessoa pode já ter usado este
+            cupom = {PRE_J: 10.0, IPCA_J: 6.0, IGPM: 12.0 if venc == "2031-01-01" else 6.0}.get(tipo, 0.0)
+            c.execute("INSERT INTO ativos (ticker, nome, classe, setor, quantidade, preco_medio, indexador, taxa_anual, exemplo, criado_em, "
+                      "data_aplicacao, data_vencimento, cupom_anual, frequencia_cupom, titulo) "
+                      "VALUES (?, ?, 'renda_fixa', 'Tesouro Direto', 1, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+                      (tk, nome, v, INDEXADOR[tipo], linha[1] or 0.0, agora_iso(), dia, venc, cupom, 2 if cupom else 0, titulo))
+    if ja:
+        from lancamentos import movimentar_renda_fixa
+        r = movimentar_renda_fixa(ja["id"], "aporte", v, dia, db_path=db_path)
+        return {**out, "ticker": r["ticker"], "aplicado": r["aplicado"], "somou_titulo": True} if r.get("ok") else r
+    return {**out, "ticker": tk}

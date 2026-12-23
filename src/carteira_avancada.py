@@ -167,14 +167,14 @@ def _cdi_entre(d0: str, d1: str) -> float | None:
 def _retorno_do_dia(p0: dict, p1: dict) -> float | None:
     """Rentabilidade de um dia só com os papéis dos dois dias, pelo preço por unidade (compra/venda não vira ganho)."""
     base = soma = 0.0
-    for tk, (q0, v0) in p0.items():
+    for tk, (q0, v0, *cota0) in p0.items():
         if tk not in p1:
             continue
-        q1, v1 = p1[tk]
+        q1, v1, *cota1 = p1[tk]
         if not q0 or not q1 or not v0 or v0 <= 0 or v1 is None:
             continue
         base += v0
-        soma += v0 * ((v1 / q1) / (v0 / q0))
+        soma += v0 * (cota1[0] / cota0[0] if cota0 and cota1 else (v1 / q1) / (v0 / q0))   # o peso é o saldo; a cota só mede a variação
     return (soma / base - 1) if base > 0 else None
 
 
@@ -463,13 +463,15 @@ def visao_avancada() -> dict:
             # Tesouro: na curva (levando até o vencimento) e a mercado (vendendo hoje); o saldo usa o a mercado
             "rf_curva": (it.get("renda_fixa_detalhe") or {}).get("valor_curva"),
             "rf_mercado": (it.get("renda_fixa_detalhe") or {}).get("mercado"),
+            "rf_vencido": (it.get("renda_fixa_detalhe") or {}).get("vencido"), "titulo": it.get("titulo") or "",
         }
         posicoes.append(p)
         c = classes.setdefault(cl, {"classe": cl, "rotulo": ROTULO_CLASSES.get(cl, it.get("classe_rotulo") or cl), "ativos": 0,
-                                    "valor": 0.0, "investido": 0.0, "ideal_pct": None, "posicoes": []})
+                                    "valor": 0.0, "investido": 0.0, "resultado_rs": 0.0, "ideal_pct": None, "posicoes": []})
         c["ativos"] += 1
         c["valor"] += p["valor"] or 0.0
         c["investido"] += p["investido"] or 0.0
+        c["resultado_rs"] += p["resultado_rs"] or 0.0   # no Tesouro, conta também os juros já pagos
         if ideal is not None:
             c["ideal_pct"] = (c["ideal_pct"] or 0.0) + ideal
         c["posicoes"].append(p)
@@ -479,7 +481,8 @@ def visao_avancada() -> dict:
         c["peso_pct"] = round(c["valor"] / total * 100, 2) if total else 0.0
         if cl in ideal_classe:
             c["ideal_pct"] = ideal_classe[cl]
-        c["resultado_pct"] = round((c["valor"] / c["investido"] - 1) * 100, 2) if c["investido"] else None
+        c["resultado_pct"] = round(c["resultado_rs"] / c["investido"] * 100, 2) if c["investido"] else None
+        c["resultado_rs"] = round(c["resultado_rs"], 2)
         c["valor"], c["investido"] = round(c["valor"], 2), round(c["investido"], 2)
         c["posicoes"].sort(key=lambda p: -(p["valor"] or 0))
         lista_classes.append(c)

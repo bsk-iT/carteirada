@@ -968,6 +968,12 @@ class Handler(BaseHTTPRequestHandler):
                 r = ROTINAS.executar_processo(str(body["executar"]))
                 return self._send_json({"ok": True, "resultado": r, "status": ROTINAS.status_publico()})
             return self._send_json({"ok": True, "status": ROTINAS.status_publico()})
+        if p == "/api/ativos" and body.get("titulo"):   # Tesouro escolhido na lista
+            import tesouro
+            r = tesouro.cadastrar(str(body["titulo"]), str(body.get("data_aplicacao") or ""), body.get("preco_medio"))
+            if r["ok"] and os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
+                threading.Thread(target=lambda: ROTINAS.executar_processo("tesouro"), daemon=True).start()
+            return self._send_json(r, 200 if r["ok"] else 400)
         if p == "/api/ativos":
             ticker = (body.get("ticker") or "").strip().upper()
             nome = (body.get("nome") or ticker).strip()
@@ -1135,7 +1141,7 @@ class Handler(BaseHTTPRequestHandler):
                 aid = int(body.get("id"))
             except (TypeError, ValueError):
                 return self._send_json({"ok": False, "erro": "Aplicação não informada."}, 400)
-            res = lancamentos.movimentar_renda_fixa(aid, str(body.get("tipo") or ""), body.get("valor"), str(body.get("data") or ""))
+            res = lancamentos.movimentar_renda_fixa(aid, str(body.get("tipo") or ""), body.get("valor"), str(body.get("data") or ""), total=bool(body.get("total")))
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes":
             import lancamentos

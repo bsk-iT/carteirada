@@ -504,8 +504,12 @@ def apagar(mov_id: int, db_path: str | None = None) -> dict:
     return r
 
 
-def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = "", db_path: str | None = None) -> dict:
-    """Renda fixa: aplicar mais ou resgatar muda o valor aplicado e fica registrado no livro."""
+RESGATE_TOTAL = "resgate total"   # fecha a aplicação: o que veio antes não é da próxima com o mesmo código
+
+
+def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = "", db_path: str | None = None, total: bool = False) -> dict:
+    """Renda fixa: aplicar mais ou resgatar muda o valor aplicado e fica registrado no livro.
+    `total`: resgatou tudo. O valor recebido passa do aplicado quando houve ganho, e a aplicação sai da carteira."""
     from dividendos import registrar_movimentacao
     tipo = (tipo or "").strip().lower()
     if tipo not in ("aporte", "resgate"):
@@ -518,18 +522,23 @@ def movimentar_renda_fixa(ativo_id: int, tipo: str, valor: float, data: str = ""
         return {"ok": False, "erro": "O valor precisa ser maior que zero."}
     dia = (data or "").strip()[:10] or date.today().isoformat()
     with conectar(db_path) as conn:
-        a = conn.execute("SELECT id, ticker, quantidade, preco_medio FROM ativos WHERE id = ? AND classe = 'renda_fixa'", (int(ativo_id),)).fetchone()
+        a = conn.execute("SELECT * FROM ativos WHERE id = ? AND classe = 'renda_fixa'", (int(ativo_id),)).fetchone()
         if not a:
             return {"ok": False, "erro": "Essa aplicação não existe mais."}
+        from renda_fixa import _parse_date
+        from tesouro import vencimento
+        venc = _parse_date(vencimento(dict(a), db_path))
+        if tipo == "aporte" and venc and (_parse_date(dia) or date.today()) >= venc:
+            return {"ok": False, "erro": f"Este título venceu em {venc:%d/%m/%Y}: não dá para aplicar nele depois disso."}
         q = float(a["quantidade"] or 1) or 1.0
         aplicado = q * float(a["preco_medio"] or 0)
-        novo = aplicado + v if tipo == "aporte" else aplicado - v
+        novo = aplicado + v if tipo == "aporte" else 0.0 if total else aplicado - v
         if novo < -0.005:
-            return {"ok": False, "erro": f"O valor aplicado é R$ {_num(round(aplicado, 2))}. Não dá para resgatar mais que isso."}
+            return {"ok": False, "erro": f"O valor aplicado é R$ {_num(round(aplicado, 2))}. Se você resgatou tudo com o rendimento, marque \"Resgatei tudo\"."}
         if novo <= 0.005:
             conn.execute("DELETE FROM ativos WHERE id = ?", (a["id"],))
         else:
             conn.execute("UPDATE ativos SET preco_medio = ? WHERE id = ?", (round(novo / q, 6), a["id"]))
-    registrar_movimentacao(a["ticker"], dia, tipo, 1, v, db_path=db_path)
+    registrar_movimentacao(a["ticker"], dia, tipo, 1, v, observacao=RESGATE_TOTAL if novo <= 0.005 else "", db_path=db_path)
     _invalidar()
     return {"ok": True, "ticker": a["ticker"], "aplicado": round(max(novo, 0.0), 2), "zerou": novo <= 0.005}

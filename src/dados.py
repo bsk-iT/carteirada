@@ -27,7 +27,6 @@ from datetime import date, datetime, timezone, timedelta
 
 import rede  # noqa: F401  (conexão que não empaca em endereço morto)
 from db import conectar, agora_iso, hoje_iso
-from renda_fixa import avaliar_renda_fixa
 from regras_ir import TICKER_B3
 
 BRT = timezone(timedelta(hours=-3))
@@ -749,6 +748,8 @@ def reconstruir_historico_patrimonio(
     serie_ibov = {p["data"]: p["preco"] for p in carregar_serie_precos("IBOV", dias=dias + 30, db_path=db_path)}
 
     # 3) Carrega serie real de cada ativo de renda variavel (SEM preencher datas anteriores a 1a cotacao!)
+    from lobos import valor_rf_por_dia   # lobos importa este módulo
+    renda_fixa = {id(it): valor_rf_por_dia(it, selic, ipca, db_path) for it in itens_consolidados if it["classe"] == "renda_fixa"}
     series_ativos = {}
     primeira_data_ativo = {}
     datas_uniao = set()
@@ -826,27 +827,12 @@ def reconstruir_historico_patrimonio(
             val_ref_peso = float(it.get("valor_atual") or 0)
 
             if it["classe"] == "renda_fixa":
-                d_apl_str = it.get("data_aplicacao") or ""
-                if d_apl_str and d_str < d_apl_str[:10]:
-                    # Antes da aplicacao o titulo nao existia na carteira
+                # antes da aplicação o título não existia na carteira; sem data, não inventa rendimento passado
+                valor_dia = renda_fixa[id(it)](d_obj)
+                if valor_dia is None:
                     ativos_sem_dados_dia.append(tk)
                     continue
-                rf_info = avaliar_renda_fixa(
-                    capital_investido=float(it.get("investido") or 0),
-                    indexador=it.get("indexador") or "PRE",
-                    taxa_anual=float(it.get("taxa_anual") or 0),
-                    selic_aa=selic,
-                    ipca_12m=ipca,
-                    data_aplicacao=d_apl_str,
-                    data_vencimento=it.get("data_vencimento") or "",
-                    data_ref=d_obj,
-                    db_path=db_path,
-                )
-                if not d_apl_str:
-                    # Sem data_aplicacao, nao inventa taxa passada sobre historico
-                    ativos_sem_dados_dia.append(tk)
-                    continue
-                total_dia += rf_info["valor_curva"]
+                total_dia += valor_dia
                 peso_coberto_dia += val_ref_peso
                 ativos_cobertos_dia.append(tk)
             elif tk in series_ativos:

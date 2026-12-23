@@ -907,7 +907,7 @@ document.getElementById("btn-atualizar").addEventListener("click", async (e) => 
 // Cadastro de ativo: uma gaveta só, chamada de qualquer lugar (Início, card "Suas posições")
 function abrirCadastroAtivo() {
   const f = document.getElementById("form-add");
-  f.classList.toggle("rf", f.classe.value === "renda_fixa");
+  ajustarCadastro();
   f._abrirFicha?.();
 }
 window.abrirCadastroAtivo = abrirCadastroAtivo;
@@ -944,18 +944,47 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("#div-dashboard-box [data-fd-abrir]")) window.FaltamDatas?.abrir(() => carregarDividendos());
 });
 // os campos de renda fixa só aparecem quando a classe é renda fixa
-document.getElementById("form-add").addEventListener("change", (e) => { const f = e.currentTarget; f.classList.toggle("rf", f.classe.value === "renda_fixa"); });
+// com um título do Tesouro escolhido, bastam a data e o valor: o resto vem do Tesouro
+function ajustarCadastro() {
+  const f = document.getElementById("form-add"), rf = f.classe.value === "renda_fixa";
+  f.classList.toggle("rf", rf);
+  if (rf) carregarTitulosTesouro();
+  const tesouro = rf && f.titulo.value !== "";
+  for (const k of ["ticker", "nome", "quantidade", "setor", "indexador", "taxa_anual", "data_vencimento"]) f[k].disabled = tesouro;
+  f.titulo.disabled = !rf;
+  f.data_aplicacao.required = tesouro;
+  f.data_aplicacao.max = tesouro ? new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : "";
+  document.getElementById("add-preco-rotulo").textContent = tesouro ? "Quanto você aplicou, em R$" : "Preço médio pago, em R$";
+}
+let _titulosTesouro = null;
+function carregarTitulosTesouro() {
+  const sel = document.getElementById("form-add").titulo, dica = document.getElementById("add-titulo-dica");
+  if (_titulosTesouro) return;
+  const texto = "Escolha o título e o app busca a taxa, o vencimento e o preço de cada dia.";
+  dica.textContent = "Buscando a lista de títulos no Tesouro...";
+  _titulosTesouro = fetch("/api/tesouro/lista").then((r) => r.json()).then((d) => {
+    if (!d.ok) throw new Error(d.erro);
+    const grupos = Object.groupBy ? Object.groupBy(d.itens, (x) => x.tipo) : d.itens.reduce((g, x) => ((g[x.tipo] ||= []).push(x), g), {});
+    delete grupos["Tesouro Reserva"];   // o Tesouro ainda não publica o histórico de preços dele
+    sel.insertAdjacentHTML("beforeend", Object.entries(grupos).map(([tipo, xs]) => `<optgroup label="${esc(tipo)}">${xs.map((x) =>
+      `<option value="${esc(x.id)}">${esc(x.nome)} · vence em ${esc(x.venc.split("-").reverse().join("/"))}</option>`).join("")}</optgroup>`).join(""));
+    dica.textContent = texto;
+  }).catch(() => { _titulosTesouro = null; dica.textContent = "A lista do Tesouro não respondeu agora. Feche e abra o cadastro para tentar de novo."; });
+}
+document.getElementById("form-add").addEventListener("change", ajustarCadastro);
 document.getElementById("form-add").addEventListener("submit", async (e) => {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
   let resp = {};
   try { resp = await (await fetch("/api/ativos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); } catch (_) {}
-  const tk = String(body.ticker || "").toUpperCase();
+  const tk = String(resp.nome || body.ticker || "").toUpperCase();
   if (resp.ok === false) { window.toast?.(resp.erro || `Não deu para salvar ${tk}. Tente de novo.`, "erro", 9000); return; }   // o que a pessoa digitou fica no formulário
   e.target.reset();
-  e.target.classList.remove("rf");
+  ajustarCadastro();
   const num = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 6 });
-  if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
+  if (resp.titulos) {
+    window.toast?.(`${resp.nome}: ${resp.somou_titulo ? "somei" : "entraram"} ${num(resp.titulos)} títulos a ${fmtBRL(resp.pu)}, taxa ${resp.taxa_texto}.${resp.dia_preco !== body.data_aplicacao ? ` Sem preço no dia da aplicação: usei o de ${resp.dia_preco.split("-").reverse().join("/")}.` : ""}`, "ok", 9000);
+  } else if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
     window.toast?.(`${tk} já estava na carteira: somei na posição. Agora são ${num(resp.quantidade)}, preço médio ${fmtBRL(resp.preco_medio)}.`, "ok", 9000);
     if (resp.sem_data > 0) window.toast?.(`${num(resp.sem_data)} de ${tk} ainda estão sem data. Informe em Proventos, no card "Faltam as datas".`, "info", 12000);
   } else window.toast?.(`${tk} entrou na carteira.`, "ok");

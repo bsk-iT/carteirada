@@ -858,6 +858,7 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
 
         _migrar_v2(conn)
         # corretora de cada negócio: day trade só se casa dentro da mesma corretora (Lei 9.959/2000, art. 8º)
+        _garantir_coluna(conn, "ativos", "titulo", "TEXT DEFAULT ''")   # título escolhido na lista, ex.: tesouro:IPCA-20350515
         _garantir_coluna(conn, "movimentacoes", "instituicao", "TEXT DEFAULT ''")
         _garantir_coluna(conn, "movimentacoes", "custos", "REAL DEFAULT 0")   # custos da nota: corretagem, emolumentos, liquidação
         # compra ou venda de ação que veio do exercício de uma opção: o código da opção (o prêmio entra no custo ou na venda)

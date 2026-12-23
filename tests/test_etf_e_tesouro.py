@@ -189,6 +189,178 @@ class TestTesouroAMercado(Base):
         self.assertNotIn("mercado", rf)
         self.assertEqual(it["valor_atual"], rf["valor_curva"])
 
+    def test_titulo_escolhido_na_lista_nao_depende_do_nome(self):
+        aid = self.ativo("X", "renda_fixa", 1, 4100, nome="aposentadoria", indexador="IPCA", taxa=7, aplicacao="2025-06-02", vencimento="2035-05-15")
+        with db.conectar() as c:
+            c.execute("UPDATE ativos SET titulo = 'tesouro:IPCAJ-20350515' WHERE id = ?", (aid,))
+        it, _ = self.mercado("X")
+        self.assertAlmostEqual(it["valor_atual"], 4280.00, places=2)
+
+    def test_juros_pagos_entram_no_resultado_e_nao_no_saldo(self):
+        self.ativo("NTNB35", "renda_fixa", 1, 8200, nome="Tesouro IPCA+ com Juros Semestrais 2035", indexador="IPCA", taxa=7,
+                   aplicacao="2025-06-02", vencimento="2035-05-15")   # 2 títulos
+        niveis = {"2000-06": 1.0, "2025-10": 4.5, "2026-04": 4.6, "2026-10": 4.7}
+        with mock.patch("titulos_publicos._niveis", return_value=niveis):
+            it, rf = self.mercado("NTNB35")
+            from lobos import consolidar_carteira
+            resumo = consolidar_carteira()["resumo"]
+            import carteira_avancada
+            classe = next(c for c in carteira_avancada.visao_avancada()["classes"] if c["classe"] == "renda_fixa")
+        juros = 2 * 0.0295630141 * (4500 + 4600 + 4700)   # 15/11/2025, 15/05/2026 e 15/11/2026: 6% ao ano sobre o valor corrigido
+        self.assertAlmostEqual(rf["mercado"]["juros_rs"], juros, places=1)
+        self.assertAlmostEqual(it["valor_atual"], 8560.0, places=2)
+        self.assertAlmostEqual(it["lucro_rs"], 360 + juros, places=1)
+        self.assertAlmostEqual(resumo["lucro_rs"], it["lucro_rs"], places=2)
+        self.assertAlmostEqual(classe["resultado_pct"], it["lucro_pct"], places=2)
+
+    def test_aporte_antigo_lancado_depois_nao_vira_rentabilidade_e_juros_nao_contam_duas_vezes(self):
+        from carteira_avancada import _retorno_do_dia
+        from lobos import _posicao_do_dia
+        import lancamentos
+        k = "Tesouro Prefixado com Juros Semestrais;01/01/2031;"
+        self.t.gravar_csv(CSV + "".join(f"{k}{d};13,00;13,10;{c};{v};{v}\n" for d, c, v in (
+            ("30/06/2026", "1000,00", "998,00"), ("01/07/2026", "952,00", "950,00"), ("18/12/2026", "1000,00", "998,00"))))
+        a = {"classe": "renda_fixa", "titulo": "tesouro:PREJ-20310101", "data_vencimento": "2031-01-01"}
+        conta = self.t.avaliador(a, [("2026-06-30", 1000.0)])
+        antes, no_dia = conta(date(2026, 6, 30)), conta(date(2026, 7, 1))
+        self.assertEqual((antes["juros_rs"], no_dia["juros_rs"]), (0, 48.81))
+        self.assertAlmostEqual(no_dia["cota"] / antes["cota"], (950 + 48.8088) / 998, places=6)
+        with db.conectar() as c:
+            c.execute("DELETE FROM tesouro_precos WHERE data > '2026-06-30' AND tipo = 'Tesouro Prefixado com Juros Semestrais'")
+        self.assertEqual(self.t.avaliador(a, [("2026-06-30", 1000.0)])(date(2026, 7, 1))["juros_rs"], 0)   # preço da véspera ainda tem os juros
+        self.t.gravar_csv(CSV + "".join(f"{k}{d};13,00;13,10;{c};{v};{v}\n" for d, c, v in (
+            ("30/06/2026", "1000,00", "998,00"), ("01/07/2026", "952,00", "950,00"), ("18/12/2026", "1000,00", "998,00"))))
+        aid = self.ativo("PREJ31", "renda_fixa", 1, 1000, nome="Tesouro Prefixado com Juros Semestrais 2031", indexador="PRE", taxa=13,
+                         aplicacao="2026-07-02", vencimento="2031-01-01")
+        x = dict([_posicao_do_dia(self.mercado("PREJ31")[0])])
+        lancamentos.movimentar_renda_fixa(aid, "aporte", 1000, "2026-06-30")
+        self.assertAlmostEqual(_retorno_do_dia(x, dict([_posicao_do_dia(self.mercado("PREJ31")[0])])), 0, places=9)
+
+    def test_peso_do_titulo_na_rentabilidade_e_o_saldo(self):
+        from carteira_avancada import _retorno_do_dia
+        antes = {"T@titulos": [1, 950.0, 1400.0], "PETR4": [10, 950.0]}
+        self.assertAlmostEqual(_retorno_do_dia(antes, {"T@titulos": [1, 950.0, 1400.0], "PETR4": [10, 1045.0]}), 0.05)
+        self.assertAlmostEqual(_retorno_do_dia(antes, {"T@titulos": [1, 900.0, 1400.0 * 1.01], "PETR4": [10, 950.0]}), 0.005)   # pagou juros
+
+    def test_sem_a_inflacao_do_mes_a_tela_diz_o_que_falta(self):
+        self.ativo("NTNB35", "renda_fixa", 1, 4100, nome="Tesouro IPCA+ com Juros Semestrais 2035", indexador="IPCA", taxa=7,
+                   aplicacao="2025-06-02", vencimento="2035-05-15")
+        with mock.patch("titulos_publicos._niveis", return_value={}):
+            _, rf = self.mercado("NTNB35")
+        self.assertIn("15/11/2025", rf["mercado"]["juros_aviso"])
+
+    def test_vencido_fica_no_ultimo_preco_e_para_de_render(self):
+        a = {"classe": "renda_fixa", "nome": "Tesouro Prefixado 2026", "indexador": "PRE", "data_vencimento": "2026-01-01"}
+        self.t.gravar_csv(CSV + "Tesouro Prefixado;01/01/2026;02/01/2025;14,00;14,10;875,00;874,00;874,00\n"
+                                "Tesouro Prefixado;01/01/2026;30/12/2025;14,94;15,06;999,44;998,88;998,88\n")
+        r = self.t.valor_a_mercado(a, [("2025-01-02", 8750.0)], hoje=date(2026, 12, 20))
+        self.assertEqual((r["valor_mercado"], r["vencido"]), (9988.8, True))
+        from renda_fixa import avaliar_renda_fixa
+        no_dia, depois = (avaliar_renda_fixa(1000, "PRE", 12, 12, 4, "2023-01-02", "2025-01-01", data_ref=d)
+                          for d in (date(2025, 1, 1), date(2026, 12, 23)))
+        self.assertEqual(no_dia["valor_curva"], depois["valor_curva"])
+
+    def test_grafico_do_patrimonio_termina_no_valor_de_hoje(self):
+        aid = self.ativo("TESOURO-IPCA35", "renda_fixa", 1, 8000, nome="Tesouro IPCA+ 2035", indexador="IPCA", taxa=7.16,
+                         aplicacao="2025-06-02", vencimento="2035-05-15")
+        import lancamentos
+        from dados import reconstruir_historico_patrimonio
+        from lobos import consolidar_carteira
+        lancamentos.movimentar_renda_fixa(aid, "aporte", 2000, "2025-11-03")
+        cart = consolidar_carteira()
+        pontos = reconstruir_historico_patrimonio(cart["itens"], cart["macro"], "1y")["simulacao_retrospectiva"]
+        self.assertEqual(pontos[-1]["valor"], cart["resumo"]["total_atual"])
+
+    def test_aplicar_mais_nao_vira_rentabilidade(self):
+        from carteira_avancada import _retorno_do_dia
+        from lobos import _posicao_do_dia
+        aid = self.ativo("TESOURO-IPCA35", "renda_fixa", 1, 8000, nome="Tesouro IPCA+ 2035", indexador="IPCA", taxa=7.16,
+                         aplicacao="2025-06-02", vencimento="2035-05-15")
+        antes = dict([_posicao_do_dia(self.mercado("TESOURO-IPCA35")[0])])
+        import lancamentos
+        lancamentos.movimentar_renda_fixa(aid, "aporte", 8000, "2026-12-18")
+        depois = dict([_posicao_do_dia(self.mercado("TESOURO-IPCA35")[0])])
+        self.assertAlmostEqual(_retorno_do_dia(antes, depois), 0, places=5)
+        aid = self.ativo("POUCO", "renda_fixa", 1, 26.41, nome="Tesouro IPCA+ 2035", indexador="IPCA", taxa=7.42, aplicacao="2026-12-18", vencimento="2035-05-15")
+        antes = dict([_posicao_do_dia(self.mercado("POUCO")[0])])
+        lancamentos.movimentar_renda_fixa(aid, "aporte", 26.41, "2026-12-19")
+        self.assertAlmostEqual(_retorno_do_dia(antes, dict([_posicao_do_dia(self.mercado("POUCO")[0])])), 0, places=9)
+        cdb = self.ativo("CDB-X", "renda_fixa", 1, 26.41, nome="CDB Banco X", indexador="PRE", taxa=12, aplicacao="2025-01-02")
+        antes = dict([_posicao_do_dia(self.mercado("CDB-X")[0])])
+        lancamentos.movimentar_renda_fixa(cdb, "aporte", 26.41, "2026-06-01")   # sem preço de mercado: conta pela curva
+        depois = dict([_posicao_do_dia(self.mercado("CDB-X")[0])])
+        self.assertAlmostEqual(_retorno_do_dia(antes, depois), 0, places=9)
+
+    def test_cadastrar_pela_lista_somar_e_resgatar_tudo(self):
+        serie = {("Tesouro IPCA+", "2035-05-15"): [("2025-06-02", 7.16, 7.28, 2279.12, 2253.15), ("2025-11-03", 7.48, 7.60, 2306.35, 2281.37),
+                                                    ("2026-12-18", 7.42, 7.54, 2640.67, 2613.47)]}
+        import lancamentos
+        with mock.patch("titulos_publicos._precos", return_value=serie):
+            for id_, dia, valor, erro in (("IPCA-20350515", "2024-01-02", 1000, "não estava à venda"), ("IPCA-20350515", "", 1000, "Informe a data"),
+                                          ("IPCA-20350515", "2999-01-01", 1000, "futuro"), ("IPCA-20350515", "2025-06-02", "nan", "quanto você aplicou"),
+                                          ("IPCA-20350515", "2025-06-02", 0, "quanto você aplicou"), ("XX", "2025-06-02", 1000, "da lista"),
+                                          ("SELIC-20310301", "2025-06-02", 1000, "não mandou os preços")):
+                r = self.t.cadastrar(id_, dia, valor)
+                self.assertFalse(r["ok"])
+                self.assertIn(erro, r["erro"])
+            r = self.t.cadastrar("IPCA-20350515", "2025-11-04", 2000)
+            self.assertEqual((r["ticker"], r["titulos"], r["taxa_texto"]), ("IPCA-2035", 0.8672, "IPCA + 7,48%"))
+            self.assertTrue(self.t.cadastrar("IPCA-20350515", "2025-06-02", 8000)["somou_titulo"])   # aplicação mais antiga, lançada depois
+        it, rf = self.mercado("IPCA-2035")
+        self.assertEqual((it["investido"], rf["mercado"]["titulos"]), (10000.0, round(2000 / 2306.35 + 8000 / 2279.12, 4)))
+        self.assertFalse(lancamentos.movimentar_renda_fixa(it["id"], "resgate", 11460, "2026-12-18")["ok"])
+        self.assertTrue(lancamentos.movimentar_renda_fixa(it["id"], "resgate", 11460, "2026-12-18", total=True)["zerou"])
+        with db.conectar() as c:   # o mesmo título de novo, tempos depois: os lançamentos antigos não podem entrar na conta
+            c.execute("UPDATE movimentacoes SET criado_em = '2999-01-01'")   # nem no mesmo segundo
+        with mock.patch("titulos_publicos._precos", return_value=serie):
+            self.t.cadastrar("IPCA-20350515", "2026-12-18", 2640.67)
+        self.assertEqual(self.mercado("IPCA-2035")[1]["mercado"]["titulos"], 1.0)
+
+    def test_cadastrar_soma_no_que_foi_cadastrado_pelo_nome_e_recusa_dia_sem_venda(self):
+        self.ativo("MEU-IPCA", "renda_fixa", 1, 8000, nome="Tesouro IPCA+", indexador="IPCA", taxa=7.16, aplicacao="2025-06-02", vencimento="15/05/2035")
+        self.assertIn("venceu em 01/01/2026", self.t.cadastrar("PRE-20260101", "2026-01-02", 500)["erro"])
+        serie = {("Tesouro IPCA+", "2035-05-15"): [("2025-11-03", 7.48, 7.60, 2306.35, 2281.37), ("2025-11-04", None, 7.60, None, 2281.90)]}
+        with mock.patch("titulos_publicos._precos", return_value=serie):
+            self.assertIn("não estava à venda", self.t.cadastrar("IPCA-20350515", "2025-11-04", 2000)["erro"])
+            self.assertEqual(self.t.cadastrar("IPCA-20350515", "2025-11-03", 2000)["ticker"], "MEU-IPCA")
+        serie[("Tesouro IPCA+", "2035-05-15")].pop()   # dia suspenso some da série: usa o anterior e devolve de que dia é o preço
+        with mock.patch("titulos_publicos._precos", return_value=serie):
+            self.assertEqual(self.t.cadastrar("IPCA-20350515", "2025-11-04", 2000)["dia_preco"], "2025-11-03")
+
+    def test_aplicacao_de_verdade_nao_entra_na_posicao_de_exemplo(self):
+        aid = self.ativo("TESOURO-IPCA35", "renda_fixa", 1, 8000, nome="Tesouro IPCA+ 2035", indexador="IPCA", taxa=7.16, aplicacao="2025-06-02", vencimento="2035-05-15")
+        with db.conectar() as c:
+            c.execute("UPDATE ativos SET exemplo = 1 WHERE id = ?", (aid,))
+        with mock.patch("titulos_publicos._precos", return_value={("Tesouro IPCA+", "2035-05-15"): [("2025-11-03", 7.48, 7.60, 2306.35, 2281.37)]}):
+            self.assertEqual(self.t.cadastrar("IPCA-20350515", "2025-11-03", 1000)["ticker"], "IPCA-2035")
+        with db.conectar() as c:
+            c.execute("DELETE FROM ativos WHERE exemplo = 1")
+        self.assertEqual(self.mercado("IPCA-2035")[0]["investido"], 1000)
+
+    def test_cdb_vencido_com_data_escrita_no_formato_brasileiro_tem_imposto(self):
+        aid = self.ativo("CDB-V", "renda_fixa", 1, 1000, nome="CDB Banco X", indexador="PRE", taxa=12, aplicacao="02/01/2023", vencimento="01/01/2025")
+        it, rf = self.mercado("CDB-V")
+        self.assertEqual(rf["imposto_resgate"]["iof_rs"], 0)
+        from lobos import valor_rf_por_dia
+        self.assertEqual(valor_rf_por_dia(it, 12.0, 4.5)(date.today()), it["valor_atual"])   # o gráfico também entende a data
+        import lancamentos
+        self.assertIn("venceu em 01/01/2025", lancamentos.movimentar_renda_fixa(aid, "aporte", 500, "2025-01-01")["erro"])
+        self.assertEqual(rf["imposto_resgate"]["aliquota_ir_pct"], 15.0)
+        import carteira_avancada
+        p = carteira_avancada.visao_avancada()["classes"][0]["posicoes"][0]
+        self.assertEqual((p["data_aplicacao"], p["data_vencimento"]), ("2023-01-02", "2025-01-01"))
+
+    def test_tesouro_antigo_sem_vencimento_usa_o_do_titulo_reconhecido(self):
+        aid = self.ativo("LTN24", "renda_fixa", 1, 900, nome="Tesouro Prefixado 2024", indexador="PRE", taxa=12, aplicacao="2023-01-02")
+        it, rf = self.mercado("LTN24")
+        self.assertEqual((it["data_vencimento"], rf["vencido"]), ("2024-01-01", True))
+        self.assertAlmostEqual(it["valor_atual"], 1006.19, places=2)
+        import lancamentos
+        self.assertIn("venceu", lancamentos.movimentar_renda_fixa(aid, "aporte", 100, "2025-01-02")["erro"])
+        with db.conectar() as c:   # data digitada errada: vale a oficial
+            c.execute("UPDATE ativos SET data_vencimento = '2024-12-31' WHERE id = ?", (aid,))
+        self.assertIn("venceu em 01/01/2024", lancamentos.movimentar_renda_fixa(aid, "aporte", 100, "2024-06-03")["erro"])
+
     def test_titulo_vencido_nao_inventa_preco(self):
         r = self.t.valor_a_mercado({"classe": "renda_fixa", "nome": "Tesouro Prefixado 2024", "indexador": "PRE",
                                     "data_vencimento": "2024-01-01"}, [("2023-01-02", 900.0)], hoje=date(2026, 12, 20))

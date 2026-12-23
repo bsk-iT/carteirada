@@ -50,14 +50,16 @@
   function precoHtml(p) {
     if (p.classe === "renda_fixa") {
       const mm = p.rf_mercado;
+      const venceu = p.rf_vencido ? `<div class="ca-sub"><span class="tag" title="O dinheiro já foi pago na sua conta e parou de render. Toque em Resgatar para tirar da carteira.">venceu em ${dataBR(p.data_vencimento)}</span></div>` : "";
+      const juros = mm && (mm.juros_rs > 0 || mm.juros_aviso) ? `<div class="ca-sub" title="Soma do que o título já pagou na sua conta, antes do imposto. Entra no resultado, não no saldo.">juros recebidos <span class="pos">${brl(mm.juros_rs)}</span>${mm.juros_aviso ? ` <span class="muted">${e(mm.juros_aviso)}</span>` : ""}</div>` : "";
       // Tesouro: o saldo é o preço de resgate de hoje; a curva é o que ele paga se você levar até o vencimento
       const mercado = !mm ? ""
         : mm.valor_mercado != null
-          ? `<div class="ca-sub rf-mm" title="${e(`${mm.titulo} · ${n(mm.titulos, 4)} títulos × ${brl(mm.pu_venda)} (preço de resgate de ${dataBR(mm.data_preco)}). Valor bruto, antes do IR e da taxa da B3. Fonte: ${mm.fonte}`)}">a mercado ${brl(mm.valor_mercado)}${mm.taxa_mercado_aa != null ? ` <span class="muted">· taxa de hoje ${/IPCA/.test(mm.titulo) ? "IPCA + " : /Selic/.test(mm.titulo) ? "Selic + " : ""}${n(mm.taxa_mercado_aa)}%</span>` : ""}</div>
-             <div class="ca-sub muted">na curva ${brl(p.rf_curva)} <span class="${cls(mm.valor_mercado - p.rf_curva)}">(${mm.valor_mercado >= p.rf_curva ? "+" : "−"}${brl(Math.abs(mm.valor_mercado - p.rf_curva))})</span></div>`
+          ? `<div class="ca-sub rf-mm" title="${e(`${mm.titulo} · ${n(mm.titulos, 4)} títulos × ${brl(mm.pu_venda)} (preço de resgate de ${dataBR(mm.data_preco)}). Valor bruto, antes do IR e da taxa da B3. Fonte: ${mm.fonte}`)}">a mercado ${brl(mm.valor_mercado)}${mm.taxa_mercado_aa != null ? ` <span class="muted">· taxa de hoje ${/IPCA|Renda|Educa/.test(mm.titulo) ? "IPCA + " : /Selic/.test(mm.titulo) ? "Selic + " : ""}${n(mm.taxa_mercado_aa)}%</span>` : ""}</div>
+             ${mm.paga_juros || mm.vencido ? "" /* a curva supõe os juros reinvestidos: não compara com o preço, que cai a cada pagamento */ : `<div class="ca-sub muted">na curva ${brl(p.rf_curva)} <span class="${cls(mm.valor_mercado - p.rf_curva)}">(${mm.valor_mercado >= p.rf_curva ? "+" : "−"}${brl(Math.abs(mm.valor_mercado - p.rf_curva))})</span></div>`}`
           : `<div class="ca-sub muted" title="${e(mm.motivo || "")}">a mercado: ${e(mm.motivo || "indisponível")}</div>`;
       return `${e(p.indexador || "PRE")}${p.taxa_estimada_aa ? ` <span class="muted">~${n(p.taxa_estimada_aa)}% a.a.</span>` : ""}`
-        + (p.duration != null ? `<div class="ca-sub muted">dur. ${n(p.duration)} a · ${e(p.status_rf || "")}</div>` : "") + mercado;
+        + venceu + juros + (p.duration != null && !p.rf_vencido ? `<div class="ca-sub muted">dur. ${n(p.duration)} a · ${e(p.status_rf || "")}</div>` : "") + mercado;
     }
     const api = p.preco_api != null ? `<div class="ca-sub muted" title="Preço da sua API configurada">${e(p.fonte_api || "Sua API")}: ${brl(p.preco_api)}</div>` : "";
     return brl(p.preco) + (p.horario_preco ? `<div class="ca-sub muted">${e(String(p.horario_preco).slice(11, 16) || p.horario_preco)}</div>` : "") + api;
@@ -69,10 +71,10 @@
         <th class="num">Resultado</th><th class="num">Saldo</th><th class="num" title="Lentes dos Lobos que aprovam ÷ lentes calculadas">Lobos</th>
         <th class="num">% carteira</th><th class="num" title="A fatia ideal da classe dividida por igual entre os ativos dela">% ideal</th><th>Comprar?</th><th></th></tr></thead>
       <tbody>${c.posicoes.map((p) => `<tr${p.id != null ? ` class="ca-editavel" data-lancar="" data-id="${e(p.id)}" title="${p.classe === "renda_fixa" ? "Aplicar mais ou resgatar" : "Lançar compra ou venda de " + e(p.ticker)}"` : ""}>
-        <td><button class="link-btn ca-tk" data-abrir="${e(p.ticker)}">${e(p.ticker)}</button>${p.exemplo ? ' <span class="tag">exemplo</span>' : ""}
-          <div class="muted ca-sub">${e(p.setor || p.nome || "")}</div></td>
-        <td class="num">${qtd(p.quantidade)}</td>
-        <td class="num">${brl(p.preco_medio)}</td>
+        <td><button class="link-btn ca-tk" data-abrir="${e(p.ticker)}" data-titulo="${e(p.titulo)}">${e(p.ticker)}</button>${p.exemplo ? ' <span class="tag">exemplo</span>' : ""}
+          <div class="muted ca-sub">${e((p.titulo ? p.nome : p.setor || p.nome) || "")}</div></td>
+        <td class="num">${qtd(p.titulo && p.rf_mercado?.titulos ? p.rf_mercado.titulos : p.quantidade)}</td>
+        <td class="num">${brl(p.preco_medio)}${p.titulo ? '<div class="ca-sub muted">aplicado</div>' : ""}</td>
         <td class="num" title="${e((p.fonte_preco || "") + (p.horario_preco ? " · " + p.horario_preco : ""))}">${precoHtml(p)}</td>
         <td class="num ${cls(p.variacao_dia_pct)}">${pct(p.variacao_dia_pct)}</td>
         <td class="num ${cls(p.resultado_pct)}">${pct(p.resultado_pct)}<div class="ca-sub ${cls(p.resultado_rs)}">${brl(p.resultado_rs)}</div></td>
@@ -323,6 +325,7 @@
       ${alternador([["aporte", "Apliquei mais"], ["resgate", "Resgatei"], ["dados", "Dados do título"]], tipo)}
       <label class="fld" data-rf="mov"><span>Valor, em R$</span><input name="valor" type="number" step="any" min="0" inputmode="decimal" placeholder="1.000,00"></label>
       <label class="fld" data-rf="mov"><span>Data</span><input name="data" type="date" max="${hoje}" value="${hoje}"></label>
+      <label class="chk fld-wide" data-rf="mov" data-rf-total><input type="checkbox" name="total" value="1"> Resgatei tudo</label>
       <div class="lc-conta" id="lc-conta" data-rf="mov"></div>
       <label class="fld fld-wide" data-rf="dados"><span>Indexador</span><select name="indexador">${[["", "Não informar"], ["SELIC", "Selic"], ["CDI", "% do CDI"], ["IPCA", "IPCA +"], ["PRE", "Prefixado"]].map(([v, t]) => `<option value="${v}" ${String(p.indexador || "").toUpperCase() === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="fld fld-wide" data-rf="dados"><span>Taxa ao ano (6,5 ou 110 para % do CDI)</span><input name="taxa_anual" type="number" step="any" inputmode="decimal" value="${p.taxa_anual ?? ""}"></label>
@@ -336,11 +339,14 @@
       aoAbrir: (dlg, form) => {
         const pinta = () => {
           dlg.querySelectorAll("[data-rf]").forEach((x) => { x.hidden = (x.dataset.rf === "dados") !== (tipo === "dados"); });
-          const v = num(form.valor.value), depois = tipo === "resgate" ? aplicado - v : aplicado + v, passou = depois < -0.005;
+          dlg.querySelector("[data-rf-total]").hidden = tipo !== "resgate";
+          if (p.titulo) for (const k of ["indexador", "data_vencimento"]) { form[k].disabled = true; form[k].closest(".fld").hidden = true; }   // vêm do Tesouro
+          const total = tipo === "resgate" && form.total.checked;
+          const v = num(form.valor.value), depois = total ? 0 : tipo === "resgate" ? aplicado - v : aplicado + v, passou = depois < -0.005;
           dlg.querySelector("#lc-conta").innerHTML = `
             <div><small>Aplicado hoje</small><b class="num">${brl(aplicado)}</b><span class="num">vale ${brl(p.valor)}</span></div>
             <i aria-hidden="true">→</i>
-            <div class="${passou ? "lc-erro" : ""}"><small>Depois</small><b class="num">${passou ? "—" : brl(Math.max(0, depois))}</b><span class="num">${passou ? "maior que o aplicado" : depois <= 0.005 && v > 0 ? "sai da carteira" : "valor aplicado"}</span></div>`;
+            <div class="${passou ? "lc-erro" : ""}"><small>Depois</small><b class="num">${passou ? "—" : brl(Math.max(0, depois))}</b><span class="num">${passou ? "maior que o aplicado: se resgatou tudo, marque acima" : depois <= 0.005 && v > 0 ? "sai da carteira" : "valor aplicado"}</span></div>`;
           form.querySelector('button[type="submit"]').textContent = tipo === "dados" ? "Salvar dados" : tipo === "resgate" ? "Lançar resgate" : "Lançar aplicação";
         };
         dlg.addEventListener("click", (ev) => {
@@ -350,9 +356,11 @@
           dlg.querySelectorAll("[data-lc]").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", x === b); });
           pinta();
         });
+        if (p.rf_vencido && tipo === "resgate") { form.total.checked = true; form.valor.value = Number(p.valor).toFixed(2); form.data.value = p.data_vencimento.slice(0, 10); }
         form.addEventListener("input", pinta); pinta();
       },
       aoEnviar: async (v, dlg) => {
+        if (v.tipo !== "resgate") delete v.total;   // marcado e depois trocado para "Apliquei mais"
         if (v.tipo === "dados") {
           const r = await post("/api/ativos/editar", { id: v.id, quantidade: p.quantidade, preco_medio: p.preco_medio, indexador: v.indexador, taxa_anual: v.taxa_anual, data_aplicacao: v.data_aplicacao, data_vencimento: v.data_vencimento });
           if (!r.ok) { dlg.erro(r.erro || "Não deu para salvar."); return false; }
@@ -542,6 +550,7 @@
     const lb = ev.target.closest("[data-lobos]");
     if (lb && lb.closest("#cart-avancada") && window.AtivoPagina) { window.AtivoPagina.abrir(lb.dataset.lobos, "lobos"); return; }
     const ab = ev.target.closest("[data-abrir]");
+    if (ab?.dataset.titulo?.startsWith("tesouro:") && window.Tesouro) { window.Tesouro.abrir(ab.dataset.titulo.slice(8)); return; }
     if (ab && ab.closest("#cart-avancada") && window.AtivoPagina) { window.AtivoPagina.abrir(ab.dataset.abrir); return; }
     const ed = ev.target.closest("[data-lancar]");
     if (ed && ed.closest("#cart-avancada") && !window.getSelection().toString()) abrirLancamento(ed.dataset.id, ed.dataset.lancar || "");

@@ -245,10 +245,13 @@
               <option value="cripto">Cripto</option>
               <option value="renda_fixa">Renda fixa</option>
             </select></label>
+          <label class="fld fld-wide so-rf"><span>Título do Tesouro Direto</span>
+            <select name="titulo"><option value="">Não é Tesouro (CDB, LCI, LCA, debênture...)</option></select>
+            <small class="fld-dica" id="add-titulo-dica">Escolha o título e o app busca a taxa, o vencimento e o preço de cada dia.</small></label>
           <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" placeholder="100" required inputmode="decimal" /></label>
           <label class="fld fld-wide nao-rf"><span>Desde quando você tem</span><input name="desde" type="date" />
             <small class="fld-dica" id="add-desde-dica">É dessa data em diante que os proventos e o imposto contam este papel.</small></label>
-          <label class="fld"><span>Preço médio pago, em R$</span><input name="preco_medio" type="number" step="any" min="0" placeholder="32,50" required inputmode="decimal" /></label>
+          <label class="fld"><span id="add-preco-rotulo">Preço médio pago, em R$</span><input name="preco_medio" type="number" step="any" min="0" placeholder="32,50" required inputmode="decimal" /></label>
           <label class="fld"><span>Setor (opcional)</span><input name="setor" placeholder="Petróleo e gás" autocomplete="off" /></label>
           <label class="fld fld-wide so-rf"><span>Indexador da renda fixa</span>
             <select name="indexador">

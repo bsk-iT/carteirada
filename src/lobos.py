@@ -1,13 +1,14 @@
 """Consolidação da carteira e ponte para o Motor Quantitativo + Lente dos Lobos 2.0."""
 import math
+from datetime import date
 from db import conectar
 from identidade import enriquecer_ativo
-from renda_fixa import avaliar_renda_fixa
+from renda_fixa import _parse_date, avaliar_renda_fixa
 from quant import concentracao_multidimensional, markowitz_carteira, retornos_simples
 from dados import carregar_serie_precos, registrar_snapshot_patrimonio
 from lobos_v2 import filosofias_qualitativas
 from classes_carteira import classe_de_risco
-from tesouro import eh_tesouro, valor_a_mercado
+from tesouro import avaliador, eh_tesouro, vencimento
 
 CLASSES_ROTULO = {
     "acao_br": "Ações Brasil",
@@ -36,8 +37,11 @@ def _tranches_rf(ativo: dict, aplicado: float, db_path=None) -> list[tuple[str, 
             if c.execute("SELECT COUNT(*) FROM ativos WHERE classe = 'renda_fixa' AND UPPER(ticker) = ?", (tk,)).fetchone()[0] != 1:
                 movs = []   # duas aplicações com o mesmo código: não dá para saber de qual é cada aporte
             else:
+                # lançamento mais antigo que o cadastro é de uma aplicação anterior com o mesmo código, já resgatada
                 movs = c.execute("SELECT data, tipo, COALESCE(NULLIF(valor_total, 0), quantidade * preco_unitario) AS v FROM movimentacoes "
-                                 "WHERE UPPER(ticker) = ? AND tipo IN ('aporte', 'resgate') ORDER BY data, id", (tk,)).fetchall()
+                                 "WHERE UPPER(ticker) = ? AND tipo IN ('aporte', 'resgate') AND criado_em >= ? "
+                                 "AND id > (SELECT COALESCE(MAX(id), 0) FROM movimentacoes WHERE UPPER(ticker) = ? AND observacao = 'resgate total') ORDER BY data, id",
+                                 (tk, str(ativo.get("criado_em") or ""), tk)).fetchall()
     except Exception:
         movs = []
     extra = [(m["data"], float(m["v"] or 0) * (1 if m["tipo"] == "aporte" else -1)) for m in movs if float(m["v"] or 0) > 0]
@@ -45,10 +49,45 @@ def _tranches_rf(ativo: dict, aplicado: float, db_path=None) -> list[tuple[str, 
     return [(str(ativo.get("data_aplicacao") or ""), inicial)] + extra if inicial > 0.005 else extra or [(str(ativo.get("data_aplicacao") or ""), aplicado)]
 
 
+def _curva_rf(ativo: dict, tranches: list[tuple[str, float]], selic: float, ipca: float, dia=None, db_path=None) -> float:
+    """Cada aporte rende na curva desde o dia em que entrou; resgate tira o que aquele dinheiro valeria no dia."""
+    return max(0.0, sum((1 if v > 0 else -1) * avaliar_renda_fixa(
+        capital_investido=abs(v), indexador=ativo.get("indexador") or "PRE", taxa_anual=float(ativo.get("taxa_anual") or 0),
+        selic_aa=selic, ipca_12m=ipca, data_aplicacao=d, data_vencimento=ativo.get("data_vencimento") or "", data_ref=dia, db_path=db_path)["valor_curva"]
+        for d, v in tranches if dia is None or str(d)[:10] <= dia.isoformat()))
+
+
+def valor_rf_por_dia(ativo: dict, selic: float, ipca: float, db_path: str | None = None):
+    """Função dia -> valor da aplicação naquele dia, ou None antes dela. Mesma conta do patrimônio de hoje."""
+    tranches = _tranches_rf(ativo, float(ativo.get("investido") or 0), db_path)
+    primeira = min((str(d)[:10] for d, _ in tranches if d), default="")
+    mercado = avaliador(ativo, tranches, db_path) if ((ativo.get("renda_fixa_detalhe") or {}).get("mercado") or {}).get("valor_mercado") is not None else None
+
+    def no_dia(dia) -> float | None:
+        if not primeira or dia.isoformat() < primeira:
+            return None
+        v = mercado(dia).get("valor_mercado") if mercado else None
+        return v if v is not None else _curva_rf(ativo, tranches, selic, ipca, dia, db_path)
+    return no_dia
+
+
 def carregar_macro_dict(db_path: str | None = None) -> dict:
     with conectar(db_path) as conn:
         rows = conn.execute("SELECT * FROM macro").fetchall()
     return {r["chave"]: dict(r) for r in rows}
+
+
+def _posicao_do_dia(it: dict) -> tuple[str, list]:
+    """(papel, [quantidade, valor, cota opcional]) do registro diário. Na renda fixa a quantidade cadastrada não muda, e aplicar mais pareceria
+    ganho: no Tesouro vale a cota, o preço com os juros pagos reinvestidos; no resto, cotas da própria curva.
+    A chave é outra para não comparar com registro antigo."""
+    rf = it.get("renda_fixa_detalhe") or {}
+    mm = rf.get("mercado") or {}
+    if mm.get("titulos"):
+        return f"{it['ticker']}@titulos", [mm["titulos"], it["valor_atual"], mm["cota"]]
+    if rf:
+        return f"{it['ticker']}@curva", [it["valor_atual"] / rf["indice_curva"], it["valor_atual"]]
+    return it["ticker"], [it.get("quantidade"), round(it.get("valor_atual") or 0.0, 2)]
 
 
 def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = False) -> dict:
@@ -71,6 +110,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
     itens = []
     total_atual = 0.0
     total_investido = 0.0
+    total_juros = 0.0
     por_classe = {}
     por_setor = {}
     tem_exemplos = False
@@ -84,6 +124,8 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
         investido = qtd * pm
 
         if d["classe"] == "renda_fixa":
+            dia = _parse_date(d.get("data_aplicacao"))   # cadastro antigo pode ter 01/01/2025; daqui em diante, só 2025-01-01
+            d["data_aplicacao"], d["data_vencimento"] = dia.isoformat() if dia else "", vencimento(d, db_path)
             rf = avaliar_renda_fixa(
                 capital_investido=investido,
                 indexador=d.get("indexador") or "PRE",
@@ -96,15 +138,11 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 frequencia_cupom=int(d.get("frequencia_cupom") or 0),
                 db_path=db_path,
             )
+            # quanto R$ 1 da primeira aplicação vale hoje; sobre R$ 1 milhão, para o centavo arredondado não pesar
+            rf["indice_curva"] = _curva_rf(d, [(d["data_aplicacao"], 1e6)], selic, ipca, db_path=db_path) / 1e6
             tranches = _tranches_rf(d, investido, db_path)
             if len(tranches) > 1:
-                # cada aporte rende na curva desde o dia em que entrou; resgate tira o que aquele dinheiro valeria hoje
-                curva = 0.0
-                for dia, v in tranches:
-                    curva += (1 if v > 0 else -1) * avaliar_renda_fixa(
-                        capital_investido=abs(v), indexador=d.get("indexador") or "PRE", taxa_anual=float(d.get("taxa_anual") or 0),
-                        selic_aa=selic, ipca_12m=ipca, data_aplicacao=dia, db_path=db_path)["valor_curva"]
-                rf["valor_curva"] = round(max(curva, 0.0), 2)
+                rf["valor_curva"] = round(_curva_rf(d, tranches, selic, ipca, db_path=db_path), 2)
                 rf["rendimento_curva_rs"] = round(rf["valor_curva"] - investido, 2)
                 rf["rendimento_curva_pct"] = round((rf["valor_curva"] / investido - 1) * 100, 2) if investido > 0 else 0.0
             valor_atual = rf["valor_curva"]
@@ -114,7 +152,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 # Tesouro Direto: o patrimônio usa o preço de resgate de hoje (o dinheiro que existe se vender);
                 # a curva continua no detalhe, para quem vai levar até o vencimento
                 try:
-                    mm = valor_a_mercado(d, tranches, db_path=db_path)
+                    mm = avaliador(d, tranches, db_path)(date.today())
                 except Exception as e:
                     mm = {"motivo": f"Preço do Tesouro indisponível ({e.__class__.__name__})."}
                 rf["mercado"] = mm
@@ -126,10 +164,9 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
             # líquido se resgatasse hoje: IOF até o 29º dia e IR regressivo de cada aporte pela idade dele
             # (LCI, LCA, CRI, CRA, LIG, debênture incentivada e poupança: isentos de IR)
             try:
-                from datetime import date
                 from renda_fixa import imposto_no_resgate, isento_de_ir
                 isento = isento_de_ir(d.get("ticker"), d.get("nome"))
-                hoje_d = date.today()
+                hoje_d = date.fromisoformat(d["data_vencimento"]) if rf["vencido"] else date.today()   # venceu: a faixa parou ali
                 positivos = [(dia, v) for dia, v in tranches if v > 0 and dia]
                 ganho_total = valor_atual - investido
                 curvas = []
@@ -139,7 +176,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                     except ValueError:
                         dias = 0
                     peso = (avaliar_renda_fixa(capital_investido=v, indexador=d.get("indexador") or "PRE", taxa_anual=float(d.get("taxa_anual") or 0),
-                                               selic_aa=selic, ipca_12m=ipca, data_aplicacao=dia, db_path=db_path)["valor_curva"] - v) if len(positivos) > 1 else 1.0
+                                               selic_aa=selic, ipca_12m=ipca, data_aplicacao=dia, data_vencimento=d.get("data_vencimento") or "", db_path=db_path)["valor_curva"] - v) if len(positivos) > 1 else 1.0
                     curvas.append((dias, max(0.0, peso)))
                 soma = sum(p_ for _, p_ in curvas)
                 iof = ir = 0.0
@@ -183,7 +220,9 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
             d["taxa_estimada_aa"] = None
             d["renda_fixa_detalhe"] = None
 
-        lucro_rs = valor_atual - investido
+        juros = float(((d["renda_fixa_detalhe"] or {}).get("mercado") or {}).get("juros_rs") or 0.0)   # já pagos pelo título: ganho que não está mais nele
+        total_juros += juros
+        lucro_rs = valor_atual + juros - investido
         lucro_pct = (lucro_rs / investido * 100.0) if investido > 0 else 0.0
 
         d["investido"] = round(investido, 2)
@@ -254,7 +293,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 total_investido,
                 {"qtd_ativos": len(itens), "hhi_emissor": hhi_emissor,
                  # posição por papel: permite medir a rentabilidade dia a dia sem confundir aporte com ganho
-                 "posicoes": {i["ticker"]: [i.get("quantidade"), round(i.get("valor_atual") or 0.0, 2)] for i in itens}},
+                 "posicoes": dict(_posicao_do_dia(i) for i in itens)},
                 db_path=db_path,
             )
         except Exception:
@@ -264,8 +303,8 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
         "resumo": {
             "total_atual": round(total_atual, 2),
             "total_investido": round(total_investido, 2),
-            "lucro_rs": round(total_atual - total_investido, 2),
-            "lucro_pct": round(((total_atual - total_investido) / total_investido * 100.0), 2)
+            "lucro_rs": round(total_atual + total_juros - total_investido, 2),
+            "lucro_pct": round(((total_atual + total_juros - total_investido) / total_investido * 100.0), 2)
             if total_investido > 0
             else 0.0,
             "qtd_ativos": len(itens),
